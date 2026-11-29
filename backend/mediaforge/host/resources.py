@@ -186,3 +186,32 @@ class ResourceLeaseBridge(Protocol):
     async def activate(self, lease_id: str) -> dict[str, Any]: ...
     async def renew(self, lease_id: str) -> dict[str, Any]: ...
     async def release(self, lease_id: str) -> dict[str, Any]: ...
+
+
+def wait_info(status: dict[str, Any]) -> dict[str, Any]:
+    """Resource Broker の返事から、画面に出す「待ち」を取り出す。
+
+    理由は enum のまま運ぶ（日本語・英語の文は画面の辞書が持つ）。場所をふさいで
+    いる相手は owner の名前だけを渡し、量や内部の ID は出さない。SonicForge の
+    `wait_info` と同じ形にしてあり、共通の UI キットの JobCard がそのまま読む。
+    """
+    info: dict[str, Any] = {"reason": str(status.get("reason") or "queue_position")}
+    position = status.get("queue_position")
+    if isinstance(position, int) and not isinstance(position, bool) and position >= 1:
+        info["queue_position"] = position
+    eta = status.get("eta_sec")
+    if isinstance(eta, (int, float)) and not isinstance(eta, bool) and eta >= 0:
+        info["eta_sec"] = int(eta)
+        confidence = status.get("eta_confidence")
+        if confidence in {"measured", "estimated", "low"}:
+            info["eta_confidence"] = confidence
+    blocking = status.get("blocking")
+    if isinstance(blocking, list):
+        owners = []
+        for item in blocking[:8]:
+            owner = item.get("owner") if isinstance(item, dict) else None
+            if isinstance(owner, str) and owner:
+                owners.append(owner.split(":", 1)[0][:64])
+        if owners:
+            info["blocking"] = sorted(set(owners))
+    return info

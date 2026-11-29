@@ -4879,6 +4879,24 @@ def create_app(
         return await pipeline_action(pipeline_id, value.action, standalone_identity(),
                                      expected_job_id=value.expected_job_id)
 
+    # 単体表示（ControlDeck を通さずに開いたとき）の好み。以前は口が無く、画面は
+    # メモリに持つだけで、読み込み直すたびにエキスパートも最後の入口も忘れていた。
+    @app.get("/workspace-api/preferences", include_in_schema=False)
+    async def standalone_preferences() -> dict[str, Any]:
+        return {"values": preferences.merged(store.get_preferences(preferences.STANDALONE_SUBJECT))}
+
+    @app.put("/workspace-api/preferences", include_in_schema=False)
+    async def standalone_set_preferences(payload: dict[str, Any]) -> dict[str, Any]:
+        values = payload.get("values")
+        try:
+            if len(json.dumps(values, ensure_ascii=False).encode()) > preferences.MAX_PAYLOAD_BYTES:
+                raise PreferenceError("preferences_too_large", "preferences exceed the stored bound")
+            stored = preferences.merged(store.get_preferences(preferences.STANDALONE_SUBJECT))
+            stored.update(preferences.validate(values))
+        except PreferenceError as exc:
+            raise HTTPException(status_code=422, detail={"code": exc.code, "message": str(exc)[:300]}) from exc
+        return {"values": store.set_preferences(preferences.STANDALONE_SUBJECT, stored)}
+
     @app.get("/workspace-api/scenes", include_in_schema=False)
     async def standalone_scenes() -> dict[str, Any]:
         return {
@@ -5646,13 +5664,35 @@ def create_app(
                 detail={"code": "workspace_request_rejected", "message": str(exc)[:300]},
             ) from exc
 
+    # 画面は 1 枚の HTML で返す。埋め込みの枠は不透明 origin で、最初の文書が取りに行く
+    # 外部の CSS / JS は枠の認証 Cookie を持てない。共通の UI キット（vendor/forge-kit.*）と
+    # MediaForge の画面（app.css / app.js。frontend/build.mjs の成果物）をここで差し込む。
+    frontend_inlines = (
+        ("<!-- FORGE_KIT_STYLE -->", "vendor/forge-kit.css", "style"),
+        ("<!-- MEDIA_FORGE_INLINE_STYLE -->", "app.css", "style"),
+        ("<!-- FORGE_KIT_SCRIPT -->", "vendor/forge-kit.js", "script"),
+        ("<!-- MEDIA_FORGE_INLINE_SCRIPT -->", "app.js", "script"),
+    )
+
+    def inlined_frontend() -> str:
+        document = (FRONTEND_DIR / "index.html").read_text(encoding="utf-8")
+        for marker, name, tag in frontend_inlines:
+            content = (FRONTEND_DIR / name).read_text(encoding="utf-8")
+            # 閉じタグが混ざると、そこで <script> / <style> が終わって HTML が壊れる。
+            # `<!--` は script の中で「二重エスケープ」の状態を作り、閉じタグが効かなくなる。
+            if f"</{tag}" in content.lower() or (tag == "script" and "<!--" in content):
+                raise RuntimeError(f"frontend asset contains an unsafe inline sequence: {name}")
+            if document.count(marker) != 1:
+                raise RuntimeError(f"frontend entry point has an unexpected marker count: {marker}")
+            document = document.replace(marker, f"<{tag}>\n{content}\n</{tag}>")
+        return document
+
+    # 旧い 5 タブ時代の /jobs /models /profiles は 0.34.0 で外した（画面に無い場所を
+    # 同じ HTML で返していた）。/web-blender は共有された URL のために残し、3D の入口を開く。
     @app.get("/")
     @app.get("/create")
     @app.get("/library")
     @app.get("/activity")
-    @app.get("/jobs")
-    @app.get("/models")
-    @app.get("/profiles")
     @app.get("/settings")
     @app.get("/web-blender")
     async def workspace() -> HTMLResponse:
@@ -5661,9 +5701,7 @@ def create_app(
         workspace_test_delay_pending = False
         if delay_sec:
             await asyncio.sleep(delay_sec)
-        html = (FRONTEND_DIR / "index.html").read_text(encoding="utf-8")
-        stylesheet = (FRONTEND_DIR / "styles.css").read_text(encoding="utf-8")
-        script = (FRONTEND_DIR / "app.js").read_text(encoding="utf-8")
+        html = inlined_frontend()
         creative_templates = json.dumps(
             creative_compiler.catalog.public_document(), ensure_ascii=False, separators=(",", ":")
         ).replace("</", "<\\/")
@@ -5673,7 +5711,6 @@ def create_app(
             ensure_ascii=False,
             separators=(",", ":"),
         ).replace("</", "<\\/")
-        html = html.replace("<!-- MEDIA_FORGE_INLINE_STYLE -->", f"<style>{stylesheet}</style>")
         html = html.replace(
             "<!-- MEDIA_FORGE_WORKSPACE_CONFIG -->",
             f'<script type="application/json" id="workspace-config-data">{workspace_config}</script>',
@@ -5682,7 +5719,6 @@ def create_app(
             "<!-- MEDIA_FORGE_CREATIVE_TEMPLATES -->",
             f'<script type="application/json" id="creative-template-data">{creative_templates}</script>',
         )
-        html = html.replace("<!-- MEDIA_FORGE_INLINE_SCRIPT -->", f"<script>{script}</script>")
         return HTMLResponse(html, headers={"Cache-Control": "no-store"})
 
     return app

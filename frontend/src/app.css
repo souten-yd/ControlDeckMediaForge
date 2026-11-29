@@ -1,0 +1,258 @@
+/* MediaForge の見た目。共通のものは共通の UI キット（vendor/forge-kit.css）が持つ。
+   ここは (1) 中身（legacy/workspace.js が描く素の DOM）のレイアウト = legacy.css と、
+   (2) その中身をキットの部品と同じ見た目に載せる層（このファイル）。
+   色・角・間隔は必ず --fk-* を読む。ここで色を決めない。 */
+@import "./legacy.css";
+
+#app[aria-busy="true"] #root { display: none; }
+#app { min-height: 100dvh; }
+.mf-clamp { overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
+.mf-views { min-width: 0; }
+[data-purposes] { margin-bottom: calc(var(--fk-unit) * 5); }
+.view { max-width: none; margin: 0; }
+
+/* 線の絵（HTML に直接書いた SVG）。キットの .fk-icon と同じ線幅。 */
+:where(#legacy-views, dialog:not(.fk-sheet)) svg:not(.fk-icon) {
+  width: 1.25em; height: 1.25em; fill: none; stroke: currentColor; stroke-width: 1.7;
+  stroke-linecap: round; stroke-linejoin: round;
+}
+
+/* ── エキスパート ─────────────────────────────────────────────────────────
+   普段は使うものだけを見せる。細かい設定は data-expert を付けた塊で、切のあいだは出さない
+   （殻の ExpertHint が名前を 1 行で知らせる）。詳細の断片（data-adv-slot）は DOM からも外れる。 */
+#app[data-mode="simple"] [data-expert] { display: none !important; }
+#create-expert-hint:empty { display: none; }
+#app[data-mode="advanced"] :is(.advanced, [data-scene-advanced]) { border: 1px dashed var(--fk-border); border-radius: var(--fk-radius); padding: calc(var(--fk-unit) * 3); }
+
+/* ── 作る: 入力（左）と、進み具合・結果・最近作ったもの（右。携帯では下） ── */
+#view-create { display: grid; grid-template-columns: minmax(0, 1fr); gap: calc(var(--fk-unit) * 5); align-items: start; }
+@media (min-width: 900px) { #view-create { grid-template-columns: minmax(0, 11fr) minmax(0, 9fr); } }
+#app[data-create-media="3d"] #scene-studio { grid-template-columns: minmax(0, 1fr); gap: calc(var(--fk-unit) * 4); }
+@media (min-width: 900px) { #app[data-create-media="3d"] #scene-studio { grid-template-columns: minmax(280px, 9fr) minmax(0, 11fr); } }
+#stage { gap: calc(var(--fk-unit) * 3); min-width: 0; }
+#stage > #stage-progress { padding: 0; border: 0; background: none; box-shadow: none; }
+#stage > #stage-progress:empty { display: none; }
+
+/* ── 面 ─────────────────────────────────────────────────────────────────── */
+.panel, #stage > div, .info {
+  background: var(--fk-surface); border: 1px solid var(--fk-border);
+  border-radius: calc(var(--fk-radius) + 4px); box-shadow: var(--fk-shadow); min-width: 0;
+}
+.panel { padding: calc(var(--fk-unit) * 4); gap: calc(var(--fk-unit) * 3); }
+#stage > div { padding: calc(var(--fk-unit) * 4); }
+.panel h2, #view-settings h2, dialog:not(.fk-sheet) h2 { font-size: 16px; font-weight: 700; line-height: 1.4; }
+dialog:not(.fk-sheet) h3, .panel h3 { font-size: 14px; font-weight: 700; margin: 0; }
+.sub-field, #director-understanding, #scene-framing, #scene-simplify-tools {
+  border: 1px solid var(--fk-border); border-radius: var(--fk-radius); background: var(--fk-sunk);
+}
+.sub-field { padding: calc(var(--fk-unit) * 3); gap: calc(var(--fk-unit) * 2); font-size: 13px; }
+#scene-framing { background: var(--fk-sunk); }
+details > summary { cursor: pointer; min-height: 36px; display: flex; align-items: center; gap: 6px; font-size: 13px; font-weight: 600; }
+details > summary::before { content: "▸"; color: var(--fk-muted); font-size: 11px; width: 12px; flex: none; }
+details[open] > summary::before { content: "▾"; }
+details > summary::-webkit-details-marker { display: none; }
+details > summary { list-style: none; }
+
+/* ── 言葉 ───────────────────────────────────────────────────────────────── */
+.field-label, .section-label, .form-row label, .advanced > label, .creative-selects label, .scene-file-picker, .director-control label,
+#legacy-views label:not(.check):not(.checkbox):not(.dropzone):not(.fk-check), dialog:not(.fk-sheet) label:not(.check):not(.checkbox):not(.dropzone) {
+  font-size: 13px; font-weight: 600; color: var(--fk-text); letter-spacing: 0; text-transform: none;
+}
+.section-label:not(:first-child) { margin-top: calc(var(--fk-unit) * 3); }
+.settings-section > .section-label:first-child, #view-settings > .section-label, .model-management-head .section-label, .runtime-heading .section-label { font-size: 16px; font-weight: 700; }
+.hint { font-size: 12px; line-height: 1.6; color: var(--fk-muted); }
+.guarantee { font-size: 12px; color: var(--fk-accent-text); }
+
+/* ── 入力 ───────────────────────────────────────────────────────────────── */
+:where(#legacy-views, dialog:not(.fk-sheet)) :is(textarea, select, input[type="text"], input[type="number"], input[type="search"], input:not([type])) {
+  width: 100%; min-height: var(--fk-control); padding: 10px 12px; border: 1px solid var(--fk-border);
+  border-radius: var(--fk-radius); background: var(--fk-surface); color: var(--fk-text); font-size: 16px; line-height: 1.5;
+  transition: border-color var(--fk-motion), box-shadow var(--fk-motion);
+}
+:where(#legacy-views, dialog:not(.fk-sheet)) :is(textarea, select, input):focus {
+  outline: none; border-color: var(--fk-accent); box-shadow: 0 0 0 3px color-mix(in srgb, var(--fk-accent) 22%, transparent);
+}
+:where(#legacy-views, dialog:not(.fk-sheet)) :is(input[type="checkbox"], input[type="radio"]):focus { box-shadow: none; outline: 2px solid var(--fk-accent); outline-offset: 2px; }
+:where(#legacy-views, dialog:not(.fk-sheet)) :is(input[type="checkbox"], input[type="radio"]) { width: 18px; height: 18px; accent-color: var(--fk-accent); flex: none; }
+:where(#legacy-views, dialog:not(.fk-sheet)) input[type="range"] { accent-color: var(--fk-accent); min-height: var(--fk-control); }
+:where(#legacy-views, dialog:not(.fk-sheet)) ::placeholder { color: color-mix(in srgb, var(--fk-muted) 75%, transparent); }
+@media (min-width: 720px) {
+  :where(#legacy-views, dialog:not(.fk-sheet)) :is(textarea, select, input[type="text"], input[type="number"], input[type="search"], input:not([type])) { font-size: 14px; }
+}
+.check, .checkbox { display: flex; align-items: flex-start; gap: 10px; min-height: 32px; font-size: 14px; font-weight: 400; cursor: pointer; }
+.dropzone {
+  display: flex; align-items: center; justify-content: center; flex-wrap: wrap; gap: 4px 10px; min-height: 52px;
+  border: 1px dashed var(--fk-border); border-radius: var(--fk-radius); padding: 10px 12px; font-size: 14px; font-weight: 600;
+  color: var(--fk-accent-text); background: var(--fk-surface); transition: border-color var(--fk-motion), background var(--fk-motion);
+}
+.dropzone:hover, .dropzone.dragging { border-color: var(--fk-accent); background: var(--fk-accent-soft); }
+.dropzone.filled { border-style: solid; color: var(--fk-text); }
+progress { width: 100%; height: 6px; accent-color: var(--fk-accent); }
+
+/* ── ボタン（キットの .fk-btn と同じ形） ───────────────────────────────── */
+:where(#legacy-views, dialog:not(.fk-sheet)) button:not([class^="fk-"]):not(.primary):not(.chip):not(.icon):not(.edit-action):not(.thumb):not(.card) {
+  display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-height: 40px; padding: 0 14px;
+  border: 1px solid var(--fk-border); border-radius: var(--fk-radius); background: var(--fk-surface); color: var(--fk-text);
+  font-size: 13px; font-weight: 600; line-height: 1.3; cursor: pointer; max-width: 100%;
+  transition: background var(--fk-motion), border-color var(--fk-motion), opacity var(--fk-motion);
+}
+:where(#legacy-views, dialog:not(.fk-sheet)) button:not([class^="fk-"]):not(.primary):not(.chip):not(.icon):not(.edit-action):not(.thumb):not(.card):hover:not(:disabled) {
+  border-color: color-mix(in srgb, var(--fk-text) 35%, var(--fk-border));
+}
+:where(#legacy-views, dialog:not(.fk-sheet)) button:disabled { opacity: 0.45; cursor: not-allowed; }
+:where(#legacy-views, dialog:not(.fk-sheet)) button.primary {
+  display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-height: var(--fk-control); padding: 0 18px;
+  border: 1px solid var(--fk-accent); border-radius: var(--fk-radius); background: var(--fk-accent); color: var(--fk-accent-ink);
+  font-size: 14px; font-weight: 700; cursor: pointer; transition: background var(--fk-motion), opacity var(--fk-motion);
+}
+:where(#legacy-views, dialog:not(.fk-sheet)) button.primary:hover:not(:disabled) { background: color-mix(in srgb, var(--fk-accent) 88%, #000); }
+#create-submit { width: 100%; min-height: 48px; font-size: 15px; }
+:where(#legacy-views, dialog:not(.fk-sheet)) button.danger:not(.icon) { border-color: color-mix(in srgb, var(--fk-danger) 45%, var(--fk-border)); color: var(--fk-danger); background: var(--fk-surface); }
+:where(#legacy-views, dialog:not(.fk-sheet)) button.cta-secondary { border-color: color-mix(in srgb, var(--fk-accent) 55%, var(--fk-border)) !important; color: var(--fk-accent-text) !important; background: var(--fk-accent-soft); }
+:where(#legacy-views, dialog:not(.fk-sheet)) button.icon {
+  position: relative; display: inline-grid; place-items: center; flex: none; width: 40px; height: 40px; min-width: 40px; min-height: 40px; padding: 0;
+  border: 0; border-radius: 50%; background: transparent; color: var(--fk-muted); cursor: pointer;
+  transition: background var(--fk-motion), color var(--fk-motion);
+}
+:where(#legacy-views, dialog:not(.fk-sheet)) button.icon:hover:not(:disabled) { background: var(--fk-hover); color: var(--fk-text); }
+:where(#legacy-views, dialog:not(.fk-sheet)) button.icon[aria-pressed="true"] { background: var(--fk-accent-soft); color: var(--fk-accent-text); }
+:where(#legacy-views, dialog:not(.fk-sheet)) button.icon.primary { background: var(--fk-accent); color: var(--fk-accent-ink); }
+.dialog-actions, .mask-actions, .actions, .runtime-actions, .selection-actions { gap: 8px; }
+
+/* ── チップ・切り替え ───────────────────────────────────────────────────── */
+.chips { gap: 6px; }
+:is(#legacy-views, dialog:not(.fk-sheet)) :is(.chip, .chips > button) {
+  display: inline-flex; align-items: center; gap: 6px; min-height: 36px; padding: 0 13px; border: 1px solid var(--fk-border);
+  border-radius: 18px; background: var(--fk-surface); color: var(--fk-text); font-size: 13px; font-weight: 500; cursor: pointer; white-space: nowrap;
+  transition: background var(--fk-motion), border-color var(--fk-motion);
+}
+:is(#legacy-views, dialog:not(.fk-sheet)) :is(.chip, .chips > button):is([aria-checked="true"], [aria-pressed="true"]) {
+  background: var(--fk-accent-soft); border-color: color-mix(in srgb, var(--fk-accent) 55%, var(--fk-border)); color: var(--fk-accent-text); font-weight: 700;
+}
+/* 3D の作業の切り替え（画像から作る / 作った 3D を編集 / ファイルを取り込む）はキットの Tabs と同じ形。 */
+#scene-workflow-tabs { display: flex; gap: 4px; padding: 4px; border-radius: var(--fk-radius); background: var(--fk-sunk); grid-template-columns: none; }
+#scene-workflow-tabs > button {
+  flex: 1 1 0; min-width: 0; min-height: 40px; padding: 0 8px; border: 0 !important; border-radius: var(--fk-radius-sm) !important;
+  background: transparent !important; color: var(--fk-muted) !important; font-size: 13px; font-weight: 600; white-space: normal; line-height: 1.25;
+}
+#scene-workflow-tabs > button[aria-pressed="true"] { background: var(--fk-surface) !important; color: var(--fk-text) !important; box-shadow: 0 1px 2px rgb(0 0 0 / 0.12); }
+.edit-action {
+  border: 1px solid var(--fk-border); border-radius: var(--fk-radius); background: var(--fk-surface); color: var(--fk-text);
+  min-height: var(--fk-control); padding: 8px 12px; font-size: 14px; font-weight: 500; cursor: pointer;
+}
+.edit-action[aria-checked="true"] { background: var(--fk-accent-soft); border-color: color-mix(in srgb, var(--fk-accent) 55%, var(--fk-border)); color: var(--fk-accent-text); font-weight: 700; }
+.edit-action .why { font-size: 12px; }
+
+/* ── 知らせ ─────────────────────────────────────────────────────────────── */
+.error {
+  display: flex; align-items: center; gap: 10px; flex-wrap: wrap; padding: 10px 12px; border-radius: var(--fk-radius);
+  border: 1px solid color-mix(in srgb, var(--fk-danger) 40%, var(--fk-border)); background: var(--fk-danger-soft);
+  color: var(--fk-text); font-size: 13px; font-weight: 500; line-height: 1.6;
+}
+.error .exit { border-color: color-mix(in srgb, var(--fk-danger) 45%, var(--fk-border)) !important; color: var(--fk-danger) !important; background: var(--fk-surface) !important; }
+.state {
+  display: inline-flex; align-items: center; min-height: 22px; padding: 0 8px; border-radius: 11px; background: var(--fk-accent-soft);
+  color: var(--fk-accent-text); font-size: 11px; font-weight: 700; white-space: nowrap;
+}
+.row[data-status="failed"] .state { background: var(--fk-danger-soft); color: var(--fk-danger); }
+#blender-session-banner { margin-bottom: calc(var(--fk-unit) * 4); border-color: color-mix(in srgb, var(--fk-warn) 40%, var(--fk-border)); background: var(--fk-warn-soft); }
+
+/* ── 一覧 ───────────────────────────────────────────────────────────────── */
+.rows { gap: 8px; }
+.row { background: var(--fk-surface); border: 1px solid var(--fk-border); border-radius: var(--fk-radius); padding: 12px 14px; }
+.row .t { font-size: 14px; font-weight: 600; }
+.row .s { font-size: 12px; }
+.facts div { grid-template-columns: minmax(96px, auto) minmax(0, 1fr); gap: 6px 16px; padding: 8px 0; }
+.facts dt { font-size: 13px; font-weight: 500; color: var(--fk-muted); }
+.facts dd { font-size: 13px; color: var(--fk-text); }
+.table-wrap { border: 1px solid var(--fk-border); border-radius: var(--fk-radius); background: var(--fk-surface); }
+table.catalog { font-size: 13px; }
+table.catalog th { color: var(--fk-muted); font-weight: 600; font-size: 12px; }
+
+/* ── ライブラリ（キットの AssetGrid / AssetCard と同じ形） ──────────────── */
+.grid { grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: calc(var(--fk-unit) * 3); }
+:where(#legacy-views) .card {
+  border: 1px solid var(--fk-border); background: var(--fk-surface); border-radius: calc(var(--fk-radius) + 2px); padding: 10px; gap: 8px;
+  color: var(--fk-text); cursor: pointer; transition: border-color var(--fk-motion), box-shadow var(--fk-motion); min-width: 0;
+}
+:where(#legacy-views) .card:hover { border-color: color-mix(in srgb, var(--fk-text) 35%, var(--fk-border)); }
+.card img, .card .model-placeholder { border-radius: var(--fk-radius-sm); }
+.card .sum { font-size: 13px; font-weight: 600; line-height: 1.45; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.card .meta { font-size: 12px; }
+.grid.selecting .card[aria-selected="true"] { outline: 0; border-color: var(--fk-accent); box-shadow: 0 0 0 2px color-mix(in srgb, var(--fk-accent) 30%, transparent); }
+.grid.selecting .card[aria-selected="true"]::after { background: var(--fk-accent); border-color: var(--fk-accent); color: var(--fk-accent-ink); }
+.view-head { margin-bottom: calc(var(--fk-unit) * 3); }
+.library-media-kinds, .library-grouping, .library-thumbnails { margin-bottom: calc(var(--fk-unit) * 3); }
+.selection-bar {
+  bottom: calc(var(--fk-tabbar) + var(--fk-safe-bottom) + 8px); z-index: 20; flex-wrap: wrap; gap: 8px; padding: 8px 8px 8px 14px;
+  border: 1px solid var(--fk-accent); border-radius: var(--fk-radius); background: var(--fk-surface); box-shadow: var(--fk-shadow-pop);
+  font-size: 13px; font-weight: 600;
+}
+@media (min-width: 720px) { .selection-bar { bottom: calc(var(--fk-safe-bottom) + 12px); } }
+.selection-actions { flex-wrap: wrap; justify-content: flex-end; }
+.thumb { border: 1px solid var(--fk-border); border-radius: var(--fk-radius-sm); background: var(--fk-sunk); cursor: pointer; }
+.thumb[aria-current="true"] { border-color: var(--fk-accent); box-shadow: 0 0 0 2px color-mix(in srgb, var(--fk-accent) 30%, transparent); }
+#recent-strip .thumb { width: 96px; height: 96px; }
+
+/* ── 進み具合 ───────────────────────────────────────────────────────────── */
+.track { height: 6px; border-radius: 3px; background: var(--fk-sunk); }
+.track i { background: var(--fk-accent); border-radius: 3px; }
+
+/* ── 設定 ───────────────────────────────────────────────────────────────── */
+#view-settings { display: flex; flex-direction: column; gap: calc(var(--fk-unit) * 3); }
+#view-settings > .settings-page-head { margin: 0; }
+#view-settings > .settings-page-head .section-label { font-size: 18px; font-weight: 700; }
+.settings-section, #view-settings > .model-management-head { margin-top: calc(var(--fk-unit) * 3); padding-top: calc(var(--fk-unit) * 5); border-top: 1px solid var(--fk-border); }
+#settings-display-section { margin-top: 0; padding-top: 0; border-top: 0; max-width: 420px; }
+#model-downloads-block, #blender-runtime-details { border: 1px solid var(--fk-border); border-radius: var(--fk-radius); padding: 4px 12px; background: var(--fk-surface); }
+#model-downloads-block { margin-top: calc(var(--fk-unit) * 3); }
+
+/* ── ダイアログ（キットの Sheet と同じ形。PC は中央、携帯は下から） ───── */
+dialog:not(.fk-sheet):not(#viewer):not(#scene-blender-dialog) {
+  border: 1px solid var(--fk-border); border-radius: calc(var(--fk-radius) + 6px); background: var(--fk-surface); color: var(--fk-text);
+  box-shadow: var(--fk-shadow-pop); padding: 18px;
+}
+dialog:not(.fk-sheet)::backdrop { background: rgb(0 0 0 / 0.45); }
+@media (max-width: 719px) {
+  dialog:not(.fk-sheet):not(#viewer):not(#scene-blender-dialog) {
+    width: 100vw; max-width: 100vw; margin: auto 0 0; border-radius: 20px 20px 0 0; border-width: 1px 0 0; max-height: 92dvh;
+    padding: 16px 16px calc(16px + var(--fk-safe-bottom));
+  }
+  .dialog-actions > button { flex: 1 1 auto; }
+}
+
+/* ── 携帯 ───────────────────────────────────────────────────────────────── */
+@media (max-width: 719px) {
+  .grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+  .form-row:not(.search) { grid-template-columns: minmax(0, 1fr); }
+  #recent-strip .thumb { width: 80px; height: 80px; }
+  .panel { padding: calc(var(--fk-unit) * 3.5); }
+}
+@media (max-width: 359px) {
+  .grid { grid-template-columns: minmax(0, 1fr); }
+  .creative-selects { grid-template-columns: minmax(0, 1fr); }
+  .director-control { grid-template-columns: minmax(0, 1fr); }
+}
+
+/* ── ライブラリの頭 ─────────────────────────────────────────────────────── */
+.view-head.one-line > :first-child { flex: 1 1 auto; min-width: 0; }
+.library-media-kinds { margin: 0; }
+.library-grouping { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.library-grouping .hint { margin: 0; }
+.library-grouping #library-group-hint { flex: 1 1 auto; }
+:where(#legacy-views) :is(#library-group, #library-trash-toggle, #library-select) { min-height: 36px; padding: 0 12px; border-radius: var(--fk-radius-sm); }
+:where(#legacy-views) :is(#library-group, #library-trash-toggle, #library-select)[aria-pressed="true"] {
+  background: var(--fk-accent-soft); border-color: color-mix(in srgb, var(--fk-accent) 55%, var(--fk-border)); color: var(--fk-accent-text);
+}
+#profile-manage { border: 1px solid var(--fk-border); border-radius: var(--fk-radius); padding: 2px 12px; background: var(--fk-surface); }
+.profile-manage-body { display: grid; gap: 8px; padding: 4px 0 12px; }
+#settings-expert-hint:empty { display: none; }
+#view-settings > #settings-expert-hint { margin-top: calc(var(--fk-unit) * 2); }
+.advanced > label:has(> input[type="checkbox"]), #legacy-views label:has(> input[type="checkbox"]):not(.fk-check) { display: flex; align-items: center; gap: 10px; font-weight: 500; }
+
+/* ビューアの下の帯。狭い画面では、操作の並びを次の行へ送る（はみ出させない）。 */
+@media (max-width: 479px) {
+  #viewer-bar { flex-wrap: wrap; row-gap: 6px; }
+  #viewer-bar .viewer-meta { flex: 1 1 100%; order: -2; }
+  #viewer-bar .viewer-actions { flex: 1 1 auto; justify-content: flex-end; gap: 4px; }
+}

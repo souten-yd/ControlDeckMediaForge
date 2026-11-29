@@ -545,18 +545,22 @@ def test_context_image_bound_is_enforced_before_content_transfer(tmp_path: Path,
 
 
 def test_workspace_uses_host_bridge_without_browser_storage(tmp_path: Path):
+    """最初の文書が自己完結していて（キットと画面が差し込まれている）、橋の合図を持ち、
+    ブラウザの保存領域を使っていないこと。埋め込みの枠は不透明 origin で、どちらも効かない。"""
     client, _headers, _state = host_client(tmp_path)
     with client:
         index = client.get("/")
         script = client.get("/static/app.js")
     assert index.status_code == 200 and 'data-bridge="waiting"' in index.text
-    assert "MEDIA_FORGE_INLINE_STYLE" not in index.text
-    assert "MEDIA_FORGE_INLINE_SCRIPT" not in index.text
-    assert "control-deck-addon.connect" in index.text
+    for marker in ("FORGE_KIT_STYLE", "FORGE_KIT_SCRIPT", "MEDIA_FORGE_INLINE_STYLE", "MEDIA_FORGE_INLINE_SCRIPT"):
+        assert marker not in index.text
+    assert "control-deck-addon.connect" in index.text and "ForgeKit" in index.text
     assert script.status_code == 200
-    assert "control-deck-addon.connect" in script.text
-    assert "theme.changed" in script.text and "route.sync" in script.text and "disable.pending" in script.text
-    assert "localStorage" not in script.text and "sessionStorage" not in script.text and "document.cookie" not in script.text
+    # 橋の handshake・route.sync はキットが持ち、MediaForge に固有の知らせは画面側が受ける。
+    assert "theme.changed" in index.text and "host.route.sync" in index.text
+    assert "route.changed" in script.text and "disable.pending" in script.text
+    for text in (index.text, script.text):
+        assert "localStorage" not in text and "sessionStorage" not in text and "document.cookie" not in text
 
 
 def test_workspace_embeds_creative_catalog_and_standalone_validation_is_private(tmp_path: Path):

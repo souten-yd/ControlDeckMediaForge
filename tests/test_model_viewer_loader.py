@@ -10,7 +10,7 @@ def test_viewer_module_uses_scoped_header_and_releases_blob_on_success_and_failu
     node = shutil.which("node")
     if node is None:
         pytest.skip("Node is required for the browser loader behavior probe")
-    script = (Path(__file__).parents[1] / "frontend/app.js").read_text()
+    script = (Path(__file__).parents[1] / "frontend/src/legacy/workspace.js").read_text()
     loader = script[script.index("let modelViewerModulePromise = null;"):script.index("const VIEWER_3D_TEXT =")]
     harness = r'''
 const assert = require('node:assert/strict');
@@ -19,7 +19,7 @@ const loader = JSON.parse(require('node:fs').readFileSync(0, 'utf8'));
 function setup({embedded=true, nonce='fixture-session', responses=[200], scriptFail=false}={}) {
   const calls=[], urls=[], revoked=[], scripts=[];
   const window={};window.parent=embedded?{}:window;
-  const context={window,state:{nonce},workspaceFrameRoot:()=>embedded?'/addon-frame/media-forge':'',
+  const context={window,state:{},standalone:!embedded,host:{nonce:()=>nonce},workspaceFrameRoot:()=>embedded?'/addon-frame/media-forge':'',
     fetch:async(url,options)=>{calls.push({url,options});const status=responses.shift()??200;
       if(status==='network')throw Error('private network details');
       return {ok:[200,'html','large'].includes(status),status,blob:async()=>({type:status==='html'?'text/html':'text/javascript',size:status==='large'?3*1024*1024:100})};},

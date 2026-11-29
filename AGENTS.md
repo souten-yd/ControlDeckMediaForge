@@ -72,7 +72,7 @@ manifest や API を推測で書かず、上記を読んでから書く。
 
 - core: Python 3.11+ / FastAPI / Uvicorn / Pydantic v2 / SQLAlchemy / Pillow / httpx
 - worker: PyTorch(ROCm) / Diffusers ほか。**core とは別の venv**
-- frontend: 埋め込み workspace（opaque sandbox iframe 内で動作）
+- frontend: 埋め込み workspace（opaque sandbox iframe 内で動作）。共通の UI キット（Forge UI Kit）+ React の殻 + 素の DOM の中身。下の「フロントの作り」を読む
 - 対象ハード: Linux + AMD GPU / ROCm。ただし公開 API に ROCm 前提を持ち込まない
 
 ## 環境
@@ -140,6 +140,34 @@ asset / provenance の必須フィールド
 - 簡単さは段階開示で作る。機能削除で作らない。詳細モードから全機能へ到達できること
 - 画面構成・レイアウト・文言表の正は `docs/design-workspace-ux.md`
 - 詳細は `ControlDeck/docs/addon-ux-guidelines.md`
+
+## フロントの作り（0.34.0〜）
+
+```text
+frontend/vendor/forge-kit.{js,css,json}  共通の UI キット。正本は ControlDeckSonicForge/frontend/kit。**ここでは編集しない**
+frontend/vendor/forge-kit-types/         同じ版のキットから作った型定義（tsc --declaration）
+frontend/src/main.tsx activity.tsx       殻（Shell・PurposeBar・状況・進捗・案内）。React はキットの中のものを使う
+frontend/src/platform.ts transport.ts    橋・通信（WS の RPC / 単体表示は HTTP）・殻と中身が共有する状態・文の辞書
+frontend/src/messages.ts                 殻の言葉（鍵 → 日英）
+frontend/src/legacy/workspace.js         中身（作る・ライブラリ・設定・3D・ビューア）。素の DOM
+frontend/src/legacy/en.ts en-templates.ts 中身の文とサーバーが返す選択肢の英語（日本語の文が鍵）
+frontend/src/legacy.css app.css          中身のレイアウトと、キットの形に載せる層。色は --fk-* だけ
+frontend/app.js app.css                  ビルドの成果物（コミットする）
+frontend/build.mjs i18n-tool.cjs         ビルドと辞書の検査
+```
+
+- 作る・確かめる: `node frontend/build.mjs`、`node frontend/build.mjs --check`（型・辞書・成果物の古さ）。
+  esbuild・typescript・playwright はリポジトリ直下の `node_modules` から読む。ControlDeck 本体の
+  `frontend/node_modules` への symlink で足りる（**npm の取得はしない**）。three-viewer.js は別のビルドで、触らない。
+- **新しい画面・部品は React + キットで `frontend/src/` に書く。`legacy/workspace.js` へは足さない**（直すのは可）。
+- 画面に出す文は必ず日英にする。殻は `t("鍵")`、中身は `L("日本語の文")` / `L("…{0}…", [値])`。
+  足したら `node frontend/i18n-tool.cjs missing` で漏れを見て `legacy/en.ts` へ足す。
+  モジュール直下の表は `localized({...})` で包む（読み込み時には言語が決まっていない）。
+- 普段使うものだけを出し、細かい設定・実験的な機能はエキスパート（`data-expert` / `data-adv-template`）へ。
+  要対応の印と、効いている隠し設定は、エキスパートが切でも出す。
+- ホストの橋の名前はホストの表にあるものだけ（`host.file.export`。複数形は無い）。
+- 実画面の確認は `scripts/ui_e2e.mjs`（別ポート・別 data dir・fake worker。稼働中の 9130 に向けない）。
+  **`playwright install` はしない**（共有の置き場の他の版のブラウザを消す）。
 
 ## コード規約
 
