@@ -193,6 +193,9 @@ class Job(BaseModel):
     request: SerializeAsAny[JobRequest | StoredJobRequest]
     asset_ids: list[str] = Field(default_factory=list)
     error: ErrorDetail | None = None
+    # 順番待ちの中身（理由・順番・見込み・場所をふさいでいる相手）。待っている間だけ入る。
+    # 保存はしない——再起動をまたいで残ると、もう待っていない job が「順番待ち」に見える。
+    wait: dict[str, Any] | None = None
     # 現在の版で request を厳格に読めなかった行は degraded として残す。
     # 黙って一覧から消さない。
     record_state: Literal["ok", "degraded"] = "ok"

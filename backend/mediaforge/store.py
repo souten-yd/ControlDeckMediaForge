@@ -654,7 +654,27 @@ class Store:
             row = connection.execute("SELECT * FROM jobs WHERE id = ?", (job_id,)).fetchone()
         if row is None:
             raise KeyError(job_id)
-        return self._job(row)
+        return self._with_wait(self._job(row))
+
+    def set_job_wait(self, job_id: str, wait: dict[str, Any] | None) -> None:
+        """順番待ちの中身を覚える（None で消す）。メモリだけに持つ。"""
+        waits = self.__dict__.setdefault("_job_waits", {})
+        if wait:
+            waits[job_id] = dict(wait)
+        else:
+            waits.pop(job_id, None)
+
+    def _with_wait(self, job: Job) -> Job:
+        waits = self.__dict__.get("_job_waits")
+        if not waits:
+            return job
+        wait = waits.get(job.id)
+        if wait is None:
+            return job
+        if job.status not in {JobStatus.QUEUED, JobStatus.RUNNING}:
+            waits.pop(job.id, None)
+            return job
+        return job.model_copy(update={"wait": dict(wait)})
 
     def executable_job(self, job_id: str) -> Job:
         """実行経路用。現在の契約で読めない行は実行させない。
@@ -673,7 +693,7 @@ class Store:
         query += " ORDER BY created_at DESC LIMIT ?"
         with self._connect() as connection:
             rows = connection.execute(query, (limit,)).fetchall()
-        return [self._job(row) for row in rows]
+        return [self._with_wait(self._job(row)) for row in rows]
 
     def clear_finished_jobs(self) -> int:
         """Drop settled runs from the activity list without destroying anything.

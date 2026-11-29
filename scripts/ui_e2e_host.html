@@ -1,0 +1,63 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>fake ControlDeck host</title>
+<style>html,body{margin:0;height:100%}iframe{border:0;width:100%;height:100%;display:block}</style>
+<iframe id="frame" allow="microphone"></iframe>
+<script>
+// ControlDeck の EmbeddedAddonView の橋をまねる検証用の親ページ。
+// 知っているメソッドは backend/app/addons/bridge.py の METHOD_CAPABILITY と同じ。知らない名前は 422 相当で断る。
+const q = new URLSearchParams(location.search);
+const dark = q.get("scheme") === "dark";
+const theme = {
+  token_version: "1.0", color_scheme: dark ? "dark" : "light", accent: q.get("accent") || "#8b5cf6",
+  bg: dark ? "#09090b" : "#fafafa", surface: dark ? "#18181b" : "#ffffff", text: dark ? "#f4f4f5" : "#18181b",
+  border: dark ? "#3f3f46" : "#e4e4e7", muted: dark ? "#a1a1aa" : "#71717a",
+  radius_sm: Number(q.get("radius_sm") || 8), radius_md: Number(q.get("radius_md") || 12), spacing_unit: Number(q.get("unit") || 4),
+  density: q.get("density") || "comfortable", locale: q.get("locale") || "ja",
+  safe_area: { top: 0, right: 0, bottom: 0, left: 0 }, motion_reduced: q.get("motion") === "reduce",
+};
+const METHODS = ["host.context.get","host.theme.get","host.route.open","host.route.sync","host.title.set","host.file.pick","host.file.export","host.project.pick","host.job.open","host.job.subscribe","host.notification.show","host.permission.has","host.busy.set","host.audio.record.start","host.audio.record.stop"];
+window.__calls = [];
+const nonce = "n".repeat(40);
+let port = null, recordTimer = 0;
+const frame = document.getElementById("frame");
+frame.src = q.get("src") || "http://127.0.0.1:19131/";
+window.__event = (event, data) => port && port.postMessage({ type: "event", event, data });
+function handle(request) {
+  const p = request.params || {};
+  window.__calls.push({ method: request.method, params: p });
+  if (!METHODS.includes(request.method)) throw { code: "method_not_supported", message: "未対応のBridge methodです" };
+  switch (request.method) {
+    case "host.theme.get": return theme;
+    case "host.file.export":
+      if (typeof p.suggested_name !== "string" || !p.suggested_name || /[\\/]/.test(p.suggested_name)) throw { code: "invalid_params", message: "suggested_nameが不正です" };
+      if (q.get("picker") === "cancel") throw { code: "picker_canceled", message: "picker_canceled" };
+      return { grant_id: "grant:harness-export", name: p.suggested_name, kind: "dir" };
+    case "host.audio.record.start": {
+      const id = "rec-1"; let n = 0;
+      recordTimer = setInterval(() => {
+        const pcm = new Int16Array(320); for (let i = 0; i < 320; i++) pcm[i] = Math.round(Math.sin((n * 320 + i) / 6) * 9000); n++;
+        const bytes = new Uint8Array(pcm.buffer); let s = ""; for (const b of bytes) s += String.fromCharCode(b);
+        window.__event("audio.frame", { recording_id: id, pcm: btoa(s), peak: 0.3 });
+      }, 20);
+      return { recording_id: id, sample_rate: 16000 };
+    }
+    case "host.audio.record.stop": clearInterval(recordTimer); return { stopped: true };
+    default: return {};
+  }
+}
+addEventListener("message", (event) => {
+  if (event.source !== frame.contentWindow || event.data?.type !== "control-deck-addon.connect") return;
+  const channel = new MessageChannel(); port = channel.port1;
+  port.onmessage = (message) => {
+    const request = message.data; if (!request || typeof request.id !== "string") return;
+    if (request.session_nonce !== nonce) { port.postMessage({ type: "response", id: request.id, ok: false, error: { code: "invalid_session" } }); return; }
+    try { port.postMessage({ type: "response", id: request.id, ok: true, result: handle(request) }); }
+    catch (error) { port.postMessage({ type: "response", id: request.id, ok: false, error }); }
+  };
+  port.start();
+  frame.contentWindow.postMessage({ type: "control-deck-host.connected", bridge_version: "1.0", session_nonce: nonce, theme }, "*", [channel.port2]);
+  window.__event("locale.changed", { locale: theme.locale });
+  window.__event("safe_area.changed", theme.safe_area);
+});
+</script>

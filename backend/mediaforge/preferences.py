@@ -14,8 +14,14 @@ MAX_PAYLOAD_BYTES = 4 * 1024
 STANDALONE_SUBJECT = "local"
 
 ALLOWED: dict[str, tuple[type, tuple[Any, ...] | None]] = {
+    # 旧い画面の「簡易 / 詳細」。0.34.0 からは expert が正で、これは読むだけ
+    # （詳細にしていた人を、最初の 1 回だけエキスパート入りで迎えるため）。
     "mode": (str, ("simple", "advanced")),
-    "create_media": (str, ("image", "video", "3d")),
+    # エキスパート。細かい設定と実験的な機能を開く。キーの名前は SonicForge と同じ。
+    "expert": (bool, None),
+    # 画面の言語を自分で選んだとき。空は「ControlDeck（単体ならブラウザ）に合わせる」。
+    "locale": (str, ("", "ja", "en")),
+    "create_media": (str, ("image", "photo", "video", "3d")),
     "last_preset": (str, ("square", "landscape", "portrait", "wide", "tall", "cinema", "custom")),
     "last_count": (int, (1, 2, 3, 4, 5, 6, 7, 8)),
     "last_custom_width": (int, None),
@@ -39,6 +45,7 @@ MAX_SPEC_VALUE_LENGTH = 128
 
 DEFAULTS: dict[str, Any] = {
     "mode": "simple",
+    "locale": "",
     "create_media": "image",
     "last_custom_width": 0,
     "last_custom_height": 0,
@@ -69,7 +76,7 @@ def validate(values: object) -> dict[str, Any]:
         if rule is None:
             raise PreferenceError("invalid_preference_key", f"unsupported preference: {key!r}"[:120])
         expected, choices = rule
-        if isinstance(value, bool) or not isinstance(value, expected):
+        if (isinstance(value, bool) and expected is not bool) or not isinstance(value, expected):
             raise PreferenceError("invalid_preference_value", f"preference {key} has an unsupported type")
         if choices is not None and value not in choices:
             raise PreferenceError("invalid_preference_value", f"preference {key} has an unsupported value")

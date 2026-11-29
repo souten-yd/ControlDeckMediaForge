@@ -601,6 +601,7 @@ Usage:
   ./mf.sh model download flux2-klein-4b
   ./mf.sh model download minimax-h3-gguf --accept-license
   ./mf.sh model remove flux2-klein-4b
+  ./mf.sh ui-build [--check]
   ./mf.sh bundle build <version> <output-dir>
   ./mf.sh test
 EOF
@@ -652,6 +653,12 @@ main() {
         remove) [ "$#" -eq 3 ] || die "model remove requires one model name"; remove_model "$3" ;;
         *) usage; exit 2 ;;
       esac
+      ;;
+    ui-build)
+      # 画面のビルド。取得はしない（node_modules は ControlDeck の frontend/node_modules への symlink で足りる）。
+      command -v node >/dev/null || die "node was not found"
+      shift
+      node "$REPO_ROOT/frontend/build.mjs" "$@"
       ;;
     bundle)
       case "${2:-}" in

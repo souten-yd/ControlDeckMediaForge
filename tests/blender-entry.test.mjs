@@ -4,7 +4,10 @@ import {test} from "node:test";
 import vm from "node:vm";
 
 // Execute the product renderer, not a duplicate of its state logic.
-const source = readFileSync(new URL("../frontend/app.js", import.meta.url), "utf8");
+// 中身のソース（React を使っていない部分）。ビルド後の app.js ではなく、こちらを読む。
+const source = readFileSync(new URL("../frontend/src/legacy/workspace.js", import.meta.url), "utf8");
+// 文の辞書（L）と表の遅延翻訳（localized）は、日本語では何もしない。
+const L = (text, args = []) => args.reduce((out, value, index) => out.split(`{${index}}`).join(String(value)), text);
 const renderer = source.slice(source.indexOf("const ACTIVE_BLENDER_SESSION_STATES"),
   source.indexOf("async function forkSceneRecovery"));
 const translations = source.slice(source.indexOf("const SCENE_TEXT ="),
@@ -21,7 +24,8 @@ function fixture(language = "ja") {
     if (!elements.has(id)) elements.set(id, {});
     return elements.get(id);
   };
-  const context = vm.createContext({state, byId, language,
+  const context = vm.createContext({state, byId, language, L, localized: (table) => table, standalone: true,
+    host: {isConnected: () => false, nonce: () => ""}, ui: {set: () => {}, get: () => ({})}, touch: () => {},
     sceneRuntimeReady: () => state.blenderRuntime?.state === "ready",
     setBlenderSessionBusy: () => {}, renderSceneBackupControls: () => {},
     closeBlenderView: () => {},

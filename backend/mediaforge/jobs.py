@@ -32,7 +32,7 @@ from .evaluator import CreativeEvaluationError, CreativeEvaluator
 from .host.client import ControlDeckHostClient, HostApiError, HostIdentity
 from .host.jobs import HostExecution, HostJobReporter
 from .hosted_job_terminals import HostedJobTerminals, terminal_owner
-from .host.resources import HOST_DEVICE, fake_image_request, image_model_request
+from .host.resources import HOST_DEVICE, fake_image_request, image_model_request, wait_info
 from .image_edit import StrictEditError, strict_edit_plan, validate_strict_edit
 from .m5_companion import (
     M5CompanionError,
@@ -88,6 +88,17 @@ from .validators import validate_png
 # Add-on. Reuse its configured application logger so bounded worker telemetry
 # is visible without configuring a second handler or leaking worker stderr.
 logger = logging.getLogger("uvicorn.error")
+
+# 順番待ちの間、Host に一時的に届かなくても待ち続ける時間。Host の受理は LLM の退避を
+# 含むと数十秒ブロックするので、1 回の timeout（既定 10 秒）で諦めない。
+RESOURCE_POLL_GRACE_SEC = 90.0
+
+
+def _transient_host_failure(exc: HostApiError) -> bool:
+    """待ち直せば通る種類の失敗か。409（Host 側で終端済み）と 4xx は違う。"""
+    return exc.code == "host_unreachable" or (
+        exc.status_code >= 500 and exc.code == "host_request_rejected"
+    )
 
 
 class BriefDefectError(RuntimeError):
@@ -2839,9 +2850,13 @@ class JobManager:
         return [str(item)[:200] for item in constraints if isinstance(item, str) and item.strip()]
 
     @staticmethod
-    def _admission_failure(reason: str) -> ErrorDetail:
+    def _admission_failure(reason: str, *, state: str = "") -> ErrorDetail:
+        # 時間切れと拒否は、画面で別の文と別の出口になる（待てば通る / 空きを作る）。
+        code = {"expired": "resource_wait_expired", "rejected": "resource_rejected"}.get(
+            state, "resource_unavailable"
+        )
         return ErrorDetail(
-            code="resource_unavailable",
+            code=code,
             message=f"ControlDeck admission failed: {reason}"[:300],
         )
 
@@ -2863,8 +2878,11 @@ class JobManager:
             if not isinstance(request_id, str) or not request_id:
                 raise HostApiError("invalid_host_response", "ControlDeck did not return a resource request ID")
             execution.request_id = request_id
+            last_contact = time.monotonic()
             while status.get("state") == "waiting":
                 reason = status.get("reason")
+                # 画面は理由・順番・見込み・相手をここから読む（Host へは理由だけを送る）。
+                self.store.set_job_wait(job.id, wait_info(status))
                 await self._update(
                     job.id,
                     reporter,
@@ -2872,14 +2890,36 @@ class JobManager:
                     progress=max(self.store.get_job(job.id).progress, 0.03),
                     wait_reason=reason if isinstance(reason, str) else None,
                 )
-                if await self._host_or_local_cancel_requested(job.id, execution):
-                    await self._finish_canceled(job.id, reporter)
-                    return False
-                # A waiting request does not need a high-frequency busy poll.
-                # Keeping this at two checks per second bounds Host traffic for
-                # multi-cut jobs while retaining responsive cancellation.
-                await asyncio.sleep(0.5)
-                status = await self.host_client.resource_status(execution.identity, request_id)
+                # 並んでいる間の一時的な不達（Host が別の受理で手一杯・再起動中）で、
+                # 順番待ちごと捨てない。以前は 1 回の timeout で FAILED にしていたので、
+                # 音楽の生成が GPU を使っている間に画像を頼むと host_unreachable で落ちた。
+                try:
+                    if await self._host_or_local_cancel_requested(job.id, execution):
+                        await self._finish_canceled(job.id, reporter)
+                        return False
+                    # A waiting request does not need a high-frequency busy poll.
+                    # Keeping this at two checks per second bounds Host traffic for
+                    # multi-cut jobs while retaining responsive cancellation.
+                    await asyncio.sleep(0.5)
+                    status = await self.host_client.resource_status(execution.identity, request_id)
+                    last_contact = time.monotonic()
+                except HostApiError as exc:
+                    if not _transient_host_failure(exc):
+                        raise
+                    if time.monotonic() - last_contact >= RESOURCE_POLL_GRACE_SEC:
+                        raise
+                    logger.info(
+                        "host poll failed while waiting for a lease; still queued job=%s code=%s",
+                        job.id, exc.code,
+                    )
+                    if self.store.cancel_requested(job.id):
+                        await self._finish_canceled(job.id, reporter)
+                        return False
+                    await asyncio.sleep(1.0)
+            self.store.set_job_wait(job.id, None)
+            if status.get("state") == "canceled":
+                await self._finish_canceled(job.id, reporter)
+                return False
             if status.get("state") != "granted" or not isinstance(status.get("lease_id"), str):
                 reason = str(status.get("reason") or status.get("state") or "unknown")
                 await self._update(
@@ -2887,7 +2927,7 @@ class JobManager:
                     reporter,
                     status=JobStatus.FAILED,
                     phase="waiting_resource",
-                    error=self._admission_failure(reason),
+                    error=self._admission_failure(reason, state=str(status.get("state") or "")),
                 )
                 return False
             execution.lease_id = status["lease_id"]
@@ -2905,6 +2945,13 @@ class JobManager:
             await self._update(job.id, reporter, phase="starting", progress=0.04)
             return True
         except HostApiError as exc:
+            self.store.set_job_wait(job.id, None)
+            if exc.status_code == 409:
+                # Host 側でこの Job がもう終わっている（利用者が Host で中止した等）。
+                # こちらの失敗ではないので、「失敗」ではなく中止として静かに閉じる。
+                logger.info("host job is already terminal while waiting for a lease job=%s", job.id)
+                await self._finish_canceled(job.id, None)
+                return False
             await self._update(
                 job.id,
                 # Admission can fail while the Host Job API remains reachable.
@@ -3120,6 +3167,17 @@ class JobManager:
                         await asyncio.to_thread(self.store.acknowledge_owned_job_terminal, job_id, payload, sent=True)
                 else:
                     await reporter.finish_attached(phase=phase, progress=normalized_progress)
+            except HostApiError as exc:
+                if exc.status_code == 409:
+                    # Host 側が先に終端にしている（Host での中止など）。食い違いではない。
+                    logger.info(
+                        "host job was already terminal job=%s status=%s", job_id, status.value if status else None,
+                    )
+                else:
+                    logger.exception(
+                        "host job final update failed job=%s status=%s phase=%s progress=%s",
+                        job_id, status.value if status else None, phase, normalized_progress,
+                    )
             except Exception:
                 logger.exception(
                     "host job final update failed job=%s status=%s phase=%s progress=%s",

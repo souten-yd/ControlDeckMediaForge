@@ -1,5 +1,34 @@
 # 実装引き継ぎ状態
 
+## 2026-11-30 画面の刷新 0.34.0（共通の UI キット。署名済み bundle まで。未 push・未公開・未導入）
+
+branch feat/ui-redesign（base 79527ca）。SonicForge 0.7.0 と同じ Forge UI Kit 1.0.0 に載せ替えた。
+決めたことは [design-workspace-ux.md](../design-workspace-ux.md) の先頭、変更の一覧は [CHANGELOG.md](../../CHANGELOG.md)。
+
+実行して観測したこと（すべて別ポート 19131・空の data dir・fake worker。稼働中の 9130 と ControlDeck には触れていない）:
+- `pytest`: 2451 件中 4 件失敗。4 件は刷新前の main（2592 件）でも同じ名前で失敗する
+  （test_ipc_scope_denies_external_peers…・test_evaluation_cancel_terminates_process…・
+  test_sigterm_produces_canceled_json・test_invalid_grant_or_lost_lease…[pixal3d-renew_failure]）。件数の差は
+  tests/test_frontend_contract.py（文字列の一致 160 件）を tests/test_ui_redesign.py（19 件）へ置き換えた分。
+- `node frontend/build.mjs --check`: 型・辞書（文 890 件 + 選択肢 111 件）・成果物の古さ、合格。
+- `node scripts/ui_e2e.mjs`: 191 項目合格（PC 1280・390・320px、ライト / ダーク、日英、待ちと失敗の差し替え、
+  橋をまねた親ページでのテーマ・route.sync・host.file.export・言語とテーマの途中変更・/web-blender）。
+- bundle: control-deck-media-forge-0.34.0-linux-x86_64.tar.gz 39,121,814 bytes、
+  sha256 6eddf24b8d5dc5506b70fbcbcc57b1f9cfb3e2a7fda32b1645af2ab2021eb0f0。既存の publisher 鍵で署名し、
+  ControlDeck の trusted-catalog の公開鍵で検証 OK、manifest 改ざんの否定試験 OK。展開した bundle を 19133 で起動し、
+  health と画面（キット入りの 1 枚の HTML）を確認して停止。
+
+NOT TESTED:
+- **ControlDeck の中（不透明 origin の iframe・プロキシ経由の WebSocket RPC）での新しい画面**。通信の張り直し・
+  nonce の更新・3D ビューア / Web Blender の読み込みは、旧コードを移した実装で、実ホストでは未確認。
+- 実モデルでの生成・編集・動画・3D（fake worker は画像の生成だけ。編集の capability は 0 件だった）。
+- 実機のスマホ（iPhone の WebView）、Web Blender の実セッション、モデルの導入・削除・評価の実操作。
+- tests/blender-entry.test.mjs（4 件）と tests/model-animation.test.mjs は刷新前から失敗している
+  （前者は renderBlenderFinishControls 未定義、後者は three が無い）。今回は読む場所を直しただけ。
+
+次の手: Claude（司令塔）が差分と実ホストでの画面を確かめる → push・PR・Release・本番導入。
+新しい画面は `frontend/src/` に React + キットで書く（AGENTS.md「フロントの作り」）。
+
 ## 2026-09-23 複数面の方向選択0.33.24を公開・通常導入
 
 PR662/b0e2185を既存鍵で署名公開・再取得検証し、通常feature updateでcurrent0.33.24、
