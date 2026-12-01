@@ -31,7 +31,7 @@ mode = "ids"
 
 # 画面の 3D 部品の試験（node --test。TAP）
 [suite.node]
-command = ["node", "--test", "--test-reporter=tap", "tests/"]
+command = ["node", "--test", "--test-reporter=tap", "tests/*.test.mjs"]
 cwd = "."
 result = "tap"
 timeout = 10
