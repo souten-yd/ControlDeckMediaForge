@@ -2,7 +2,9 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import os
 from pathlib import Path
+import signal
 import subprocess
 import sys
 
@@ -120,6 +122,22 @@ def test_ipc_scope_denies_external_peers_but_preserves_children_and_rename(tmp_p
     program = r'''
 import importlib.util,os,signal,socket,sys
 from pathlib import Path
+# 親（systemd・シェル・試験の起動元）から signal マスクを引き継ぐと SIGTERM が
+# 保留のまま届かず、孫の signal.pause()/waitpid が永久に止まる。必ず解除する。
+signal.pthread_sigmask(signal.SIG_SETMASK,set())
+signal.signal(signal.SIGTERM,signal.SIG_DFL)
+signal.alarm(20)  # どこで止まっても自分で終わる
+def wait_bounded(pid,limit=10.0):
+    import time
+    end=time.monotonic()+limit
+    while time.monotonic()<end:
+        done,status=os.waitpid(pid,os.WNOHANG)
+        if done:
+            return status
+        time.sleep(0.02)
+    os.kill(pid,signal.SIGKILL)
+    os.waitpid(pid,0)
+    raise TimeoutError('waitpid timed out for %d'%pid)
 spec=importlib.util.spec_from_file_location('runner',sys.argv[1])
 runner=importlib.util.module_from_spec(spec)
 spec.loader.exec_module(runner)
@@ -160,19 +178,31 @@ if child==0:
     assert (root/'saved').read_text()=='saved'
     grandchild=os.fork()
     if grandchild==0:
+        signal.alarm(10)
         signal.pause()
         os._exit(4)
     os.kill(grandchild,signal.SIGTERM)
-    assert os.waitpid(grandchild,0)[1]==signal.SIGTERM
+    assert wait_bounded(grandchild)==signal.SIGTERM
     os._exit(0)
-assert os.waitpid(child,0)[1]==0
+assert wait_bounded(child,15)==0
 assert not received
 server.close()
 print('IPC scope denied outside, allowed internal socket/signal and staged save')
 '''
-    result = subprocess.run([sys.executable, "-c", program, str(RUNNER), str(tmp_path)],
-                            capture_output=True, text=True, timeout=15, check=True)
-    assert "IPC scope denied outside" in result.stdout
+    # 独立したプロセスグループで起こし、成否にかかわらず子・孫を必ず片付ける。
+    process = subprocess.Popen([sys.executable, "-c", program, str(RUNNER), str(tmp_path)],
+                               stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+                               start_new_session=True)
+    try:
+        stdout, stderr = process.communicate(timeout=30)
+    finally:
+        try:
+            os.killpg(process.pid, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
+        process.communicate()
+    assert process.returncode == 0, stderr
+    assert "IPC scope denied outside" in stdout
 
 
 def test_ipc_scope_fails_closed_without_required_abi(monkeypatch) -> None:
