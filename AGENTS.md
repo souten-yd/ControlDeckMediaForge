@@ -84,6 +84,7 @@ manifest や API を推測で書かず、上記を読んでから書く。
 ./mf.sh env list         # core / runtime の一覧・サイズ・参照
 ./mf.sh env prune        # 参照ゼロの runtime を確認付き削除
 ./mf.sh test             # テスト
+./mf.sh tests run --suite backend|node   # 試験は tests run で（囲い・時間の上限・結果の台帳。道具は ControlDeck の tools/testharness・設定は testharness.toml。GPU を使う試験は suite に入れない）
 ```
 
 - core venv はリポジトリ直下 `.venv/`。`mf.sh` が自動構築する

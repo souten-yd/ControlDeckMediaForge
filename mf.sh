@@ -604,6 +604,7 @@ Usage:
   ./mf.sh ui-build [--check]
   ./mf.sh bundle build <version> <output-dir>
   ./mf.sh test
+  ./mf.sh tests run|report|failures|catalog ...   (test harness: ledger, cordon; see testharness.toml)
 EOF
 }
 
@@ -613,6 +614,16 @@ main() {
   case "${1:-serve}" in
     serve) [ "$#" -eq 1 ] || die "serve takes no arguments"; export_cache_paths yes; serve ;;
     doctor) [ "$#" -eq 1 ] || die "doctor takes no arguments"; export_cache_paths no; doctor ;;
+    # 試験の管理（囲い・時間の上限・結果の台帳）。ControlDeck の tools/testharness を呼ぶだけ（道具は写さない・venv も作らない）。
+    # 道具の場所は TESTHARNESS_TOOL（既定: 常駐の ControlDeck の checkout）。例: ./mf.sh tests run --suite backend
+    tests)
+      shift
+      local tool="${TESTHARNESS_TOOL:-/data1tb/ControlDeck/app-strata/tools/testharness}"
+      [ -d "$tool" ] || die "試験の道具が見つかりません: $tool（TESTHARNESS_TOOL で指定）"
+      [ -x "$VENV/bin/python" ] || die "先に ./mf.sh test などで .venv を作ってください"
+      cd "$REPO_ROOT"
+      exec "$VENV/bin/python" "$tool" --config "$REPO_ROOT/testharness.toml" "$@"
+      ;;
     test) [ "$#" -eq 1 ] || die "test takes no arguments"; export_cache_paths yes; ensure_env "$VENV" "$REPO_ROOT/requirements.txt" "core"; "$VENV/bin/python" -m pytest ;;
     env)
       export_cache_paths yes
