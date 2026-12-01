@@ -28,9 +28,12 @@ function fixture(language = "ja") {
     host: {isConnected: () => false, nonce: () => ""}, ui: {set: () => {}, get: () => ({})}, touch: () => {},
     sceneRuntimeReady: () => state.blenderRuntime?.state === "ready",
     setBlenderSessionBusy: () => {}, renderSceneBackupControls: () => {},
-    closeBlenderView: () => {},
+    closeBlenderView: () => {}, renderBlenderFinishControls: () => {},
+    document: {documentElement: {lang: language}},
   });
-  vm.runInContext(translations + '\nfunction sceneText() { return SCENE_TEXT[language]; }\n' + renderer, context);
+  // 試験の対象は Blender の入口の状態。簡略化・リグ・パイプライン・対象選択の描画は別の画面部品なので、ここでは無効にする。
+  vm.runInContext(translations + '\nfunction sceneText() { return SCENE_TEXT[language]; }\n' + renderer
+    + '\nrenderSceneSimplify = () => {}; renderSceneRig = () => {}; renderPipeline = () => {}; renderBlenderTarget = () => {};\n', context);
   const render = () => vm.runInContext("renderBlenderSessionControls()", context);
   return {state, byId, render};
 }
@@ -39,7 +42,7 @@ test("no selection is disabled even with both runtimes ready; selection and clea
   const {state, byId, render} = fixture();
   render();
   assert.equal(byId("scene-blender-open").disabled, true);
-  assert.equal(byId("scene-blender-selection").textContent, "編集するシーンを選んでください。");
+  assert.equal(byId("scene-blender-selection").textContent, "編集するものを選んでください。");
   state.selectedSceneId = "a";
   render();
   assert.equal(byId("scene-blender-open").disabled, false);
