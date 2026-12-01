@@ -22,8 +22,6 @@ command = ["{python}", "-m", "pytest", "-q", "-o", "faulthandler_timeout={case_t
 cwd = "."
 result = "junit:{out}/junit.xml"
 dump_on_timeout = true
-# blender の session の試験は Unix ソケットの経路（100 字未満）を /tmp の pytest の置き場から作る。実行ごとの長い TMPDIR だと落ちる
-own_tmpdir = false
 [suite.backend.env]
 unset = ["CONTROL_DECK_CONFIG", "CONTROL_DECK_REPO"]
 [suite.backend.rerun]
