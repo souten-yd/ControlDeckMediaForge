@@ -1,0 +1,42 @@
+# テスト管理ハーネスの設定（MediaForge）。道具は ControlDeck の tools/testharness/（標準ライブラリだけ）。コードは写さず呼ぶだけ。
+# 流し方: ./mf.sh tests run --suite backend|node   書式: ControlDeck の tools/testharness/testharness/config.py 冒頭
+# 試験はどれも GPU を使わない（モデルの読み込み・生成はしない）。GPU を使う試験を足すときは suite を分け、既定の流しに入れない。
+[harness]
+repo = "MediaForge"
+timeout = 60
+case_timeout = 300
+scope_prefix = "mftest-"
+tmp_prefix = "mftest-"
+# 稼働中の Add-on・ControlDeck の本番の下は掃除で絶対に止めない
+protect = ["app-strata", "control-deck", "MediaForge", "addons"]
+base_branch = "main"
+base_links = [".venv", "node_modules"]
+env_path_keys = ["TMPDIR", "MEDIAFORGE_DATA_DIR"]
+
+[[sweep.shape]]
+name = "MediaForge の試験の子（IPC）"
+match = "mf-ipc-test"
+
+[suite.backend]
+command = ["{python}", "-m", "pytest", "-q", "-o", "faulthandler_timeout={case_timeout}", "--junitxml={out}/junit.xml"]
+cwd = "."
+result = "junit:{out}/junit.xml"
+dump_on_timeout = true
+# blender の session の試験は Unix ソケットの経路（100 字未満）を /tmp の pytest の置き場から作る。実行ごとの長い TMPDIR だと落ちる
+own_tmpdir = false
+[suite.backend.env]
+unset = ["CONTROL_DECK_CONFIG", "CONTROL_DECK_REPO"]
+[suite.backend.rerun]
+mode = "ids"
+
+# 画面の 3D 部品の試験（node --test。TAP）
+[suite.node]
+command = ["node", "--test", "--test-reporter=tap", "tests/"]
+cwd = "."
+result = "tap"
+timeout = 10
+
+[catalog]
+tests = ["tests/test_*.py", "tests/*.test.mjs"]
+exclude = ["tests/conftest.py"]
+similar = 0.5
