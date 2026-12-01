@@ -8,6 +8,7 @@ import json
 import os
 from pathlib import Path
 import socket
+import shutil
 import tarfile
 
 import pytest
@@ -24,6 +25,19 @@ from test_scene_workspace import fake_scene_workspace, upload_scene
 
 
 OWNER = "user:1"
+
+
+def short_socket_root(tmp_path: Path) -> Path:
+    """RFB の Unix ソケットの置き場。経路が 100 字を超えると本体が断る（sun_path は 108 字）。
+    tmp_path は TMPDIR・pytest の basetemp・試験名で長くなり環境で結果が変わるので、/tmp 直下の短い名前にする。
+    tmp_path ごとに一意（後始末は _cleanup_socket_root）。"""
+    return Path("/tmp") / f"mfs-{hashlib.sha256(str(tmp_path).encode()).hexdigest()[:10]}"
+
+
+@pytest.fixture(autouse=True)
+def _cleanup_socket_root(tmp_path: Path):
+    yield
+    shutil.rmtree(short_socket_root(tmp_path), ignore_errors=True)
 
 
 def ready_web_pack(tmp_path: Path) -> BlenderWebPack:
@@ -155,7 +169,7 @@ def session_fixture(
         controller=controller,  # type: ignore[arg-type]
         start_timeout_sec=1,
         command_timeout_sec=1,
-        socket_root=tmp_path / "s",
+        socket_root=short_socket_root(tmp_path),
         software_vulkan_icd=software_vulkan_icd,
         **manager_options,
     )
@@ -277,7 +291,7 @@ def test_service_restart_reattaches_active_unit_then_stops_it(tmp_path: Path) ->
             controller=controller,  # type: ignore[arg-type]
             start_timeout_sec=1,
             command_timeout_sec=1,
-            socket_root=tmp_path / "s",
+            socket_root=short_socket_root(tmp_path),
             software_vulkan_icd=first.software_vulkan_icd,
         )
         await second.start()
