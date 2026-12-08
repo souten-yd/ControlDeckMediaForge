@@ -60,7 +60,7 @@ metadata:
 
 - `generate` の prompt は「何が・どの向きで・どんな色か」だけ。「ドット絵風」の語を重ねない（後処理が格子にそろえる）。背景は平らに。
 - 8 方向が要らなければ `sprite`。まず 1 体を作り、**見てから**動かす（顔や持ち物が崩れた基準は動かすほど悪くなる）。
-- `animate` の `action` は `idle|walk|run|attack|hit|die`。コマ数の目安: idle 2〜4、walk 4 または 6〜8（偶数・ループ）、attack 3〜6、die 4〜6。
+- `animate` の `action` は `idle|walk|run|attack|hit|die`。決まった動きに無いものは `custom` と `poses`（コマごとの姿勢を 1 文ずつ・2〜16 個）。`custom` に `frames` だけ渡すと断られる。コマ数の目安: idle 2〜4、walk 4 または 6〜8（偶数・ループ）、attack 3〜6、die 4〜6。
   全コマを**同じ格子・縮尺・パレット・足元の点**で整える（`animation.align: "foot"`）。ずれはちらつきになる。
 - 歩きは 4 つの姿勢（接地・通過・反対の接地・通過）が最小。足の接地コマは歩幅が身長のおよそ 1/3。
 

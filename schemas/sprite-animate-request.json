@@ -29,19 +29,26 @@
         "flash"
       ],
       "default": "idle",
-      "description": "idle, bob, bounce, breathe, shake and flash move the finished sprite by whole dots (no model, no GPU, colours do not change). walk, run, attack, hit, die and explode draw each frame with the image model from the base sprite. custom needs description."
+      "description": "idle, bob, bounce, breathe, shake and flash move the finished sprite by whole dots (no model, no GPU, colours do not change). walk, run, attack, hit, die and explode draw each frame with the image model from the base sprite. custom draws one frame per entry of poses (without poses it draws a single frame from description; frames alone is refused)."
     },
     "description": {
       "type": "string",
       "maxLength": 500,
       "default": "",
-      "description": "For custom: the pose of one frame. For other actions: extra detail added to every frame (for example the weapon)."
+      "description": "For custom without poses: the pose of the single frame. For custom with poses and for other actions: extra detail added to every frame (for example the weapon, keep the colours)."
     },
     "frames": {
       "type": "integer",
       "minimum": 2,
       "maximum": 16,
       "description": "Number of frames. Defaults: 4 for the procedural motions; the action's own pose count (3 to 8) otherwise."
+    },
+    "poses": {
+      "type": "array",
+      "minItems": 2,
+      "maxItems": 16,
+      "items": {"type": "string", "minLength": 1, "maxLength": 500},
+      "description": "Only for action=custom: the pose of each frame, one sentence per frame, in order. One frame is drawn per entry from the same base sprite and seed. frames, if given, must equal the count. Other actions refuse poses."
     },
     "seed": {
       "type": "integer",

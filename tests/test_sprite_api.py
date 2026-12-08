@@ -208,6 +208,40 @@ def test_keyframe_animation_edits_each_pose_from_the_base(tmp_path: Path, monkey
         assert (sheet["width"], sheet["height"]) == (64, 16)
 
 
+def test_custom_animate_draws_one_frame_per_pose_and_refuses_ambiguous_requests(tmp_path: Path, monkeypatch):
+    """目的: custom の poses でコマごとに描き（AI-013）、frames だけの custom・他 action の poses は黙らず断る。"""
+    from mediaforge import sprite_recipes
+    seen: list[str] = []
+    original = sprite_recipes.edit_request
+
+    def spy(base, pose, seed, side, extra=""):
+        seen.append(f"{pose}|{extra}")
+        return original(base, pose, seed, side, extra)
+
+    monkeypatch.setattr(sprite_recipes, "edit_request", spy)
+    client, headers, _ = recipe_client(tmp_path, monkeypatch)
+    with client:
+        base = client.post("/addon/v1/agent/sprite/generate", headers=headers, json={"input": {
+            "prompt": "a small knight", "generation_size": 256, "sprite": {"size": 16}}}).json()["source_asset_id"]
+
+        def animate(**fields):
+            return client.post("/addon/v1/agent/sprite/animate", headers=headers, json={"input": {
+                "base_asset_id": base, "generation_size": 256, "name": "c",
+                "sprite": {"size": 16, "remove_background": False}, **fields}})
+
+        ok = animate(action="custom", poses=["arms up", "arms level", "arms down"], description="keep the red scarf")
+        assert ok.status_code == 200, ok.text
+        assert len(ok.json()["frame_asset_ids"]) == 3
+        assert seen == ["arms up|keep the red scarf", "arms level|keep the red scarf", "arms down|keep the red scarf"]
+        assert animate(action="custom", frames=6, description="arms up").status_code == 422
+        assert animate(action="custom", poses=["a", "b"], frames=3).status_code == 422
+        assert animate(action="custom", poses=["only one"]).status_code == 422
+        assert animate(action="walk", poses=["a", "b"]).status_code == 422
+        single = animate(action="custom", description="arms up")
+        assert single.status_code == 200, single.text
+        assert len(single.json()["frame_asset_ids"]) == 1
+
+
 def test_animate_refuses_a_tiny_base_for_model_actions_and_custom_needs_a_description(tmp_path: Path):
     client, headers, _ = host_client(tmp_path)
     with client:

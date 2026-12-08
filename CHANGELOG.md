@@ -2,6 +2,11 @@
 
 MediaForge の変更の記録（新しい順）。0.33.24 までの各版は `docs/release-v*.md` にある。0.35.0 以降は版ごとの記録を `docs/release-v*.md` にも置く。
 
+## 未リリース — `media.sprite.animate` の custom が 1 コマしか作らない不具合（AI-013）
+
+- `action: "custom"` に `frames: 6` を渡しても 1 コマだけ作り、エラーも warning も出なかった。`poses`（各 1〜500 文字、2〜16 個）を足し、コマごとにその姿勢で同じ基準・同じ seed から描く。`description` は全コマへの共通の追記になる。
+- custom で `poses` が無く `frames` がある要求は、黙って 1 コマにせず 422 で断る（「custom はコマごとの姿勢を poses で渡す」）。custom 以外の action に `poses` を渡しても断る。`poses` も `frames` も無い custom は従来どおり 1 コマ。
+
 ## 未リリース — スプライト後処理の不具合 3 件（ChaosDiving の素材づくりで見つかった AI-002・006・011）
 
 - **横長の絵が右へはみ出して黙って切れる**（`pixelart.place_on_canvas`）: `anchor="center"` は横も外接矩形の中心で置く（足元＝最下段 2 行の中心では、横に泳ぐ絵の体が片側へはみ出していた）。
