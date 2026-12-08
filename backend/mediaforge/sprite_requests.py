@@ -138,7 +138,12 @@ class SpriteGenerateRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     prompt: str = Field(min_length=1, max_length=2000)
-    kind: Literal["sprite", "turnaround"] = "sprite"
+    kind: Literal["sprite", "turnaround", "variant"] = "sprite"
+    # kind=variant（差分の版）: base_asset_id の「region_prompt で指した部分だけ」を prompt の指示で描き直す。
+    # 部分は SAM 3（文で検出・CPU）でマスクにし、描き直しがマスクの外へ漏れても元の画素へ戻す。
+    region_prompt: str | None = Field(default=None, min_length=1, max_length=200)
+    mask_grow: int = Field(default=2, ge=0, le=32, strict=True)
+    region_threshold: float = Field(default=0.3, ge=0.05, le=0.95)
     directions: Literal[4, 8] = 4
     mirror_left: bool = True
     seed: int = Field(default=42, ge=0, le=2**31 - 1, strict=True)
@@ -148,6 +153,14 @@ class SpriteGenerateRequest(BaseModel):
     name: str = Field(default="sprite", min_length=1, max_length=60, pattern=NAME)
     sprite: SpriteSettings = Field(default_factory=SpriteSettings)
     outputs: list[OutputKind] | None = Field(default=None, max_length=5)
+
+    @model_validator(mode="after")
+    def variant_needs_base_and_region(self) -> "SpriteGenerateRequest":
+        if self.kind == "variant" and (not self.base_asset_id or not self.region_prompt):
+            raise ValueError("kind=variant needs base_asset_id and region_prompt")
+        if self.kind != "variant" and self.region_prompt is not None:
+            raise ValueError("region_prompt is only for kind=variant")
+        return self
 
 
 class SpriteAnimateRequest(BaseModel):

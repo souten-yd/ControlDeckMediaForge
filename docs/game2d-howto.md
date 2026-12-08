@@ -13,6 +13,7 @@ MediaForge で、ゲーム用のドット絵（スプライト）とアニメー
 | 歩く・走る・攻撃・被弾・倒れる・爆発 | `media.sprite.animate`（編集で 1 コマずつ） | 使う |
 | 機体・乗り物・4/8 方向で動くキャラを、方向・コマでぶれずに描く（骨格・3D の形・材質・動きを YAML で書く） | `media.sprite.model`（`op=examples/schema/validate/render/review`） | 使わない（CPU） |
 | 爆発・火・魔法などの効果 | `media.sprite.vfx`（`list=true` で一覧） | 使わない |
+| 描いたキャラの「この部分だけ」描き直す（被弾・別の服など） | `media.sprite.generate`（`kind=variant`・`base_asset_id`・`region_prompt`。SAM 3 が要る: `./mf.sh sam3 build`） | 使う（klein の部分編集） |
 | すでにある画像をドット絵に整える | `media.sprite.postprocess` | 使わない |
 
 ## OpenCode（MCP）からの例

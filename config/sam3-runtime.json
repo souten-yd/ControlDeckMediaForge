@@ -1,0 +1,20 @@
+{
+  "schema_version": 1,
+  "source": {
+    "repo_url": "https://github.com/PABannier/sam3.cpp",
+    "commit": "f7ff7d03b912ecbaec51c3c109372e2968044ae7",
+    "license": "MIT"
+  },
+  "ggml": {
+    "repo_url": "https://github.com/PABannier/ggml",
+    "commit": "bce2c1a95b537e5eeca70e338ff24e59af8ad8e3",
+    "license": "MIT"
+  },
+  "weights": {
+    "name": "sam3-q4_0.ggml",
+    "url": "https://huggingface.co/PABannier/sam3.cpp/resolve/a3892b63b918e872671322e116982a8910f0ffb7/sam3-q4_0.ggml",
+    "size_bytes": 706606590,
+    "sha256": "5dafc790c8493319f542f575e718084f4e0a452fd7e483c64853d33ffe3f1889",
+    "license": "SAM License (Meta, 2025-11-19)"
+  }
+}
