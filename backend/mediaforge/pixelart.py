@@ -221,13 +221,8 @@ def detect_grid(image: Image.Image, *, pitch: float | None = None) -> GridEstima
     return GridEstimate(x[1], y[1], detected, x_cuts=tuple(x[0]), y_cuts=tuple(y[0]))
 
 
-# 画像生成モデルのドット絵は、1 辺を「ドットの数」で割った幅で描かれる（512px → 4px、1024px → 8px）。
-# 暗い絵などで格子が検出できないとき、この幅を推定値として使う。
-GENERATED_DOTS_ACROSS = 128
-
-
 def uniform_grid(size: tuple[int, int], pitch: float) -> GridEstimate:
-    """検出ではなく、幅 pitch・原点 0 の等間隔の格子（detected=True）。推定値を使うときの格子。"""
+    """検出ではなく、幅 pitch・原点 0 の等間隔の格子（detected=True）。ほかのコマで検出できた幅を使うときの格子。"""
     def cuts(extent: int) -> tuple[int, ...]:
         points = {0, extent}
         k = 1
@@ -240,12 +235,6 @@ def uniform_grid(size: tuple[int, int], pitch: float) -> GridEstimate:
         return tuple(ordered)
     axis = Axis(float(pitch), 0.0, 0.0)
     return GridEstimate(axis, axis, True, x_cuts=cuts(size[0]), y_cuts=cuts(size[1]))
-
-
-def estimate_pitch_from_size(size: tuple[int, int]) -> float | None:
-    """生成時の寸法からの 1 ドットの幅の推定。範囲外（小さすぎる・大きすぎる）なら None。"""
-    pitch = max(size) / GENERATED_DOTS_ACROSS
-    return pitch if MIN_PITCH <= pitch <= MAX_PITCH else None
 
 
 # ---------------------------------------------------------------- 格子への吸着
@@ -618,13 +607,10 @@ def process_sprite(image: Image.Image, options: SpriteOptions) -> tuple[Image.Im
     else:
         grid = detect_grid(rgba, pitch=options.grid_pitch)
     if not grid.detected and options.grid_pitch != 0:
-        estimated = estimate_pitch_from_size(rgba.size)
-        if estimated is None:
-            warnings.append("grid_not_detected")
-        else:
-            # 暗い絵などで縁の山が立たないとき。生成時の寸法からの推定幅で切る。
-            grid = uniform_grid(rgba.size, estimated)
-            warnings.append(f"grid_estimated_from_size:{estimated:g}")
+        # 寸法からの推定はしない（klein の 1024px は 5px などで、寸法の式と合わない）。切らずに進む。
+        warnings.append("grid_not_detected")
+        if options.grid_pitch is None:
+            warnings.append("grid_pitch_hint:sprite.grid_pitch を指定すると幅を固定できる")
     cells = binarize_alpha(snap_to_grid(rgba, grid))
     content = trim(cells)
     margin = options.margin + (1 if options.outline else 0)

@@ -6,7 +6,7 @@ MediaForge の変更の記録（新しい順）。0.33.24 までの各版は `do
 
 - **横長の絵が右へはみ出して黙って切れる**（`pixelart.place_on_canvas`）: `anchor="center"` は横も外接矩形の中心で置く（足元＝最下段 2 行の中心では、横に泳ぐ絵の体が片側へはみ出していた）。
   どの anchor でも canvas から切れた画素は数え、`report.clipped_pixels`・`report.warnings` の `sprite_clipped:N`・`checks` の `sprite.clipped` に出す。
-- **暗い絵で格子が検出できず `grid_not_detected`**: 同じ要求の他のコマで検出できた幅、無ければ生成時の寸法（長辺 ÷ 128。512px → 4px）を使い、warning は `grid_estimated_from_other_frames:N` / `grid_estimated_from_size:N`（推定値を使った旨）にする。寸法からも決められない（幅が 1.5〜48 の外）ときだけ従来の `grid_not_detected`。
+- **暗い絵で格子が検出できず `grid_not_detected`**: 同じ要求の他のコマで検出できた幅があれば、それで切り、warning は `grid_estimated_from_other_frames:N`（推定値を使った旨）にする。どのコマでも検出できないときは、生成時の寸法からは推定せず（klein の 1024px は 5px などで式と合わない。誤った幅は絵を黙って壊す）、従来どおり `grid_not_detected`・格子で切らない。`grid_pitch_hint` で `sprite.grid_pitch` の指定を案内する。
 - **画像 worker を単体で呼ぶと、描き終えてから `'version'` で落ちる**: 入口で `version`・`weights_hash`・`license` を検査し、欠けていれば生成の前に `worker model is missing required fields: …` で断る。
 
 ## 0.35.0 — ゲーム素材（2D）: ドット絵のスプライト・アニメーション・エフェクト・3D モデルからの絵

@@ -62,13 +62,10 @@ def process_frames(
                 grids = [g if g.detected else pa.uniform_grid(im.size, pitch) for im, g in zip(rgba, grids, strict=True)]
                 warnings.append(f"grid_estimated_from_other_frames:{pitch:g}")
         elif not found:
-            estimated = pa.estimate_pitch_from_size(rgba[0].size)
-            if estimated is None:
-                warnings.append("grid_not_detected")
-            else:
-                pitch = estimated
-                grids = [pa.uniform_grid(im.size, pitch) for im in rgba]
-                warnings.append(f"grid_estimated_from_size:{estimated:g}")
+            # どのコマでも検出できない。寸法からは推定せず、切らずに進む。
+            warnings.append("grid_not_detected")
+            if pitch is None:
+                warnings.append("grid_pitch_hint:sprite.grid_pitch を指定すると幅を固定できる")
     cells = []
     for im, grid in zip(rgba, grids or [None] * len(rgba), strict=True):
         cells.append(pa.binarize_alpha(pa.snap_to_grid(im, grid) if grid is not None else im))

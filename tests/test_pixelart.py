@@ -207,26 +207,23 @@ def dark_sprite():
     return im
 
 
-def test_undetected_grid_falls_back_to_size_estimate():
-    """AI-011: 検出に失敗したら、生成時の寸法（512px → 4px）で切り、推定値を使った旨の警告にする。"""
+def test_undetected_grid_is_not_guessed_from_size():
+    """AI-011: どのコマでも検出できなければ、寸法から幅を推定せず grid_not_detected のまま切らない（誤った幅は絵を黙って壊す）。"""
     image = dark_sprite()
     assert not pa.detect_grid(image).detected
-    assert pa.estimate_pitch_from_size(image.size) == 4.0
     _out, report = pa.process_sprite(image, pa.SpriteOptions(size=32, remove_background=False))
-    assert "grid_not_detected" not in report["warnings"]
-    assert "grid_estimated_from_size:4" in report["warnings"]
-    assert report["grid"]["pitch_x"] == 4.0
+    assert "grid_not_detected" in report["warnings"]
+    assert report["grid"]["detected"] is False
+    assert any(w.startswith("grid_pitch_hint:") for w in report["warnings"])
+    _placed, frames_report = ss.process_frames([image, dark_sprite()], pa.SpriteOptions(size=32, remove_background=False))
+    assert "grid_not_detected" in frames_report["warnings"]
+    assert not any(w.startswith("grid_estimated") for w in frames_report["warnings"])
 
 
-def test_frames_without_grid_use_other_frames_pitch_then_size():
-    """AI-011: 同じ要求のほかのコマで検出できたらその幅、どれも検出できなければ寸法からの推定。"""
+def test_frames_without_grid_use_other_frames_pitch():
+    """AI-011: 同じ要求のほかのコマで検出できたら、その幅で切る。"""
     lit = ai_like(sprite(), 8.0, width=512)
-    dark = dark_sprite()
-    detected = pa.detect_grid(lit)
-    if detected.detected:
-        _placed, report = ss.process_frames([lit, dark], pa.SpriteOptions(size=32, remove_background=False))
-        assert any(w.startswith("grid_estimated_from_other_frames:") for w in report["warnings"])
-        assert "grid_not_detected" not in report["warnings"]
-    _placed, report = ss.process_frames([dark, dark_sprite()], pa.SpriteOptions(size=32, remove_background=False))
-    assert "grid_estimated_from_size:4" in report["warnings"]
+    assert pa.detect_grid(lit).detected
+    _placed, report = ss.process_frames([lit, dark_sprite()], pa.SpriteOptions(size=32, remove_background=False))
+    assert any(w.startswith("grid_estimated_from_other_frames:") for w in report["warnings"])
     assert "grid_not_detected" not in report["warnings"]
