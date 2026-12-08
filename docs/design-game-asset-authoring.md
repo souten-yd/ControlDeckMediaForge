@@ -387,7 +387,23 @@ core に numpy を入れずに済み、版の固定や LICENSE の持ち込み�
 | キャラクター台帳 | 4 の段で（`base_asset_id`＋provenance の系譜で足りる間は新しい台帳を作らない） |
 | 結果に `look`（貼り合わせ）と `hint` | `hint` は 422 に追加済み（vfx）。`look` は PR3 で検討 |
 
-### 8.8 `media.sprite.model`（SpriteKiln の取り込み・2026-12-08）
+### 8.8 sprite-forge-mcp の「関門」の取り込み（考え方のみ・コードは写していない）
+
+出どころ: kitepon/sprite-forge-mcp（MIT・commit fdb346d）。ComfyUI+CUDA 前提なので丸ごとは入れず、
+画像モデルの失敗を機械の関門にした部分だけを既存の後処理・検査へ足した。モデル群の移植は別チーム。
+
+| 候補 | 判断 | 実装 |
+|---|---|---|
+| 閉じた背景の漏れ | 採用（強化） | `cutout` は閉じた穴の 1 画素外側の混ざり色の輪も半透明に。透過を持つ入力（matting 済み）は `pixelart.clear_key_leaks` が鍵色の不透明画素を消し、`sprite.enclosed_background` が検査（8 画素以上か不透明の 0.5% 以上で不合格・1〜7 画素は警告）。上流の「黒の漏れ」は黒を鍵にしないので不要（鍵は FLAT_BACKGROUND_RGB） |
+| 差分の版の位置合わせ | 採用 | `spritesheet.inspect_variants`（canvas 一致・外接矩形の中心差 1.0px 以内。`sprite.variant_canvas` / `sprite.variant_alignment`）と `align_variant`（整数画素の合わせ直し・拡縮なし・キャンバス辺の 1/8 超は別物として動かさない）。`media.sprite.animate` の `align_to_base: true` で有効（被弾・ダメージ版向け） |
+| 透過の角 | 統合 | 既存の `binary_alpha` の隣に `sprite.transparent_corners`（四隅が不透明なら警告）。静止画にも検査を走らせるようにした |
+| 様式の固定 | 既にある | `STYLE` を generate/edit の先頭へ必ず付ける。足したのは様式を崩す語（anime・gradient 等）の検出と警告（`style_conflict:`）のみ。黙って消さない |
+| 採用の記録 | 採用（加法） | keyframes の provenance `parameters.adoption`（候補 asset・seed・pose・関門の結果・基準合わせの有無） |
+| キャラクターの記録（bible） | 後回し（設計メモ） | 上流 bible.py は ink マスクから頭・胴の比率と主要色を測り、モデルシートへ貼る。MediaForge では `base_asset_id` と provenance の系譜で足りる間は作らない。作るなら provenance に `character_ref`（基準 asset・パレット・比率）を足し、新しい台帳は作らない |
+
+閾値は合成画像で決めた。実画像（klein の実出力）での確認は GPU の合図の後。
+
+### 8.9 `media.sprite.model`（SpriteKiln の取り込み・2026-12-08）
 
 機体・乗り物・方向で動くキャラを、**YAML（骨格・3D の形・材質・動き）で書いて CPU で描く**道具。方向とコマでぶれない。
 AI が書く → `validate` → 描く → 見て直す、の流れを前提にする。契約（追加のみ）:

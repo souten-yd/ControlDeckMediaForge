@@ -6,6 +6,8 @@ import {
   type JobView, type NavItem, type Purpose as KitPurpose,
 } from "@forge/kit";
 import { ActivityView, activeCount } from "./activity";
+import { game2dUsable } from "./game2d-client";
+import { Game2dStudio, game2dWatchingJob } from "./game2d-studio";
 import * as legacy from "./legacy/workspace.js";
 import "./messages";
 import { host, L, startLocalizer, ui, type Purpose, type View } from "./platform";
@@ -43,16 +45,22 @@ function Purposes() {
   const showVideo = expert || everyday;
   // エキスパートを切ったときに、エキスパートだけの入口に取り残されないようにする。
   useEffect(() => { if (purpose === "video" && !showVideo && ui.get().ready) legacy.setPurpose("image"); }, [purpose, showVideo]);
+  // ゲーム素材（2D）は、サーバーにその機能があるときだけ普段の入口に出す。まだ無いあいだはエキスパートで開く（案内だけが出る）。
+  const game2d = game2dUsable();
+  const showGame2d = expert || game2d;
+  useEffect(() => { if (purpose === "game2d" && !showGame2d && ui.get().ready) legacy.setPurpose("image"); }, [purpose, showGame2d]);
   const items: KitPurpose<Purpose>[] = [
     { id: "image", label: t("purpose.image"), icon: "image" },
     { id: "photo", label: t("purpose.photo"), icon: "edit" },
     ...(showVideo ? [{ id: "video" as const, label: t("purpose.video"), icon: "video", expert: !everyday }] : []),
     { id: "3d", label: t("purpose.3d"), icon: "cube" },
+    ...(showGame2d ? [{ id: "game2d" as const, label: t("purpose.game2d"), icon: "sparkle", expert: !game2d }] : []),
   ];
+  const hiddenEntries = [...(showVideo ? [] : [t("purpose.video")]), ...(showGame2d ? [] : [t("purpose.game2d")])];
   return (
     <div className="fk-stack" data-gap="2" data-purposes>
       <PurposeBar label={t("purpose.label")} value={purpose} onChange={(id) => legacy.setPurpose(id)} items={items}
-        hidden={showVideo ? [] : [t("purpose.video")]} />
+        hidden={hiddenEntries} />
       <p className="fk-hint" style={{ padding: "0 4px" }} data-purpose-summary>{t(`purpose.${purpose}.summary`)}</p>
     </div>
   );
@@ -86,15 +94,17 @@ function App() {
     { id: "activity", label: t("fk.activity"), icon: "activity", count: active || undefined },
   ];
   // いま見ている画面にその仕事の進み具合が出ているなら、下の帯は出さない（同じものを 2 か所に出さない）。
-  const stageVisible = view === "create" && purpose !== "3d";
+  const stageVisible = view === "create" && purpose !== "3d" && purpose !== "game2d";
   // 作る画面で見ている仕事が無くても（複数走っていて、どれを見るか決めていないとき）、
   // 走っているものがある限り帯で知らせる。押すと状況へ行く。
   const firstActive = (legacy.state.jobs || []).find((job: any) => !legacy.TERMINAL.has(job.status));
-  const fromActivity = !stage && firstActive && view !== "activity" ? legacy.jobView(firstActive) : null;
+  // ゲーム素材（2D）の画面は、見ている素材の仕事を自分で出している。
+  const shownInGame2d = view === "create" && purpose === "game2d" && firstActive && firstActive.id === game2dWatchingJob();
+  const fromActivity = !stage && firstActive && view !== "activity" && !shownInGame2d ? legacy.jobView(firstActive) : null;
   const stageMini = stage && isActiveJob(stage) && !stageVisible ? stage : null;
   const modelMini = !stageMini && !fromActivity && modelOperation && view !== "settings" ? modelOperation : null;
   const mini = stageMini
-    ? <MiniProgress job={stageMini} count={Math.max(1, active)} onOpen={() => { if (ui.get().purpose === "3d") legacy.setPurpose("image"); legacy.activate("create"); }}
+    ? <MiniProgress job={stageMini} count={Math.max(1, active)} onOpen={() => { if (ui.get().purpose === "3d" || ui.get().purpose === "game2d") legacy.setPurpose("image"); legacy.activate("create"); }}
         onCancel={(stageMini as JobView & { preparing?: boolean }).preparing ? undefined : () => legacy.cancelStage()} />
     : fromActivity
       ? <MiniProgress job={fromActivity} count={Math.max(1, active)} onOpen={() => legacy.activate("activity")} />
@@ -108,6 +118,7 @@ function App() {
       onSettings={() => legacy.activate(view === "settings" ? (legacy.state.lastNonSettingsView || "create") : "settings")}
       mini={mini}>
       {view === "create" && <Purposes />}
+      {view === "create" && purpose === "game2d" && <Game2dStudio />}
       <LegacyViews />
     </Shell>
   );
@@ -129,7 +140,7 @@ function CreateHint() {
   ui.use((state) => state.revision);
   const purpose = ui.use((state) => state.purpose);
   const expert = useExpert();
-  if (expert || purpose === "3d") return null;
+  if (expert || purpose === "3d" || purpose === "game2d") return null;
   const active = legacy.hiddenCreateSettings();
   const names = purpose === "image"
     ? [t("hint.director"), t("hint.framing"), t("hint.profiles"), t("hint.model"), t("hint.advanced")]

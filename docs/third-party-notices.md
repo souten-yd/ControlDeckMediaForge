@@ -32,3 +32,9 @@ YAML の 3D モデルを 8 方向／横向きのドット絵に描く CPU のツ
 入れ、リポジトリには入れない。MIT License・Copyright (c) 2026 Lucas Ramos。依存（numpy・Pillow・PyYAML・numba・llvmlite）は
 BSD 系／MIT。同梱するのは CC0-1.0 の例 2 つだけ（`vendor/spritekiln-examples/`、同梱範囲は `NOTICE.mediaforge`）。
 権利留保（LicenseRef-Showcase）の見本は入れない。
+## sprite-forge-mcp（考え方のみ・コードは同梱しない）
+
+2D スプライトの品質の関門（閉じた背景の漏れ・差分の版の位置合わせ・透過の角・様式の固定・採用の記録）の
+考え方を、https://github.com/kitepon/sprite-forge-mcp の commit `fdb346d`（MIT License）から参考にした。
+コードは写していないので LICENSE の同梱は要らないが、出どころとして記す。詳細は
+`docs/design-game-asset-authoring.md` §8.8。
