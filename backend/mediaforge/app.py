@@ -141,6 +141,7 @@ from .pixelart import PixelArtError
 from .sprite_outputs import postprocess_assets, render_vfx_assets
 from .sprite_requests import SpriteAnimateRequest, SpriteGenerateRequest, SpritePostprocessRequest, SpriteVfxRequest
 from .sprite_recipes import SpriteRecipeError, run_animate, run_generate
+from .sprite_workspace import SpriteWorkspace, SpriteWorkspaceError
 from . import vfx as sprite_vfx
 from .scene_recipes import (
     SceneCreateRequest,
@@ -560,6 +561,7 @@ def create_app(
         material_previews.initialize()
         standalone_scene_backups.initialize()
         await manager.start()
+        sprite_workspace.recover()
         await scene_recipe_jobs.start()
         await blender_runtime_operations.start()
         await blender_sessions.start()
@@ -579,6 +581,7 @@ def create_app(
             await model_evaluations.stop()
         if model_operations is not None:
             await model_operations.stop()
+        await sprite_workspace.stop()
         await scene_recipe_jobs.stop()
         await blender_sessions.stop()
         await blender_runtime_operations.stop()
@@ -1377,6 +1380,8 @@ def create_app(
             "contract_version": "1.0",
             "capabilities": {
                 "image.text_to_image": image_capability("image.text_to_image", fake_fallback=True),
+                # 2D ゲーム素材の画面。候補の絵は画像生成を使うので、その可否に合わせる（動きの一部・後処理・VFX は GPU 不要）。
+                "sprite.generate": image_capability("image.text_to_image", fake_fallback=True),
                 "image.single_reference_edit": image_capability("image.single_reference_edit"),
                 "image.inpaint": image_capability("image.inpaint"),
                 "image.outpaint": image_capability("image.outpaint"),
@@ -3122,6 +3127,17 @@ def create_app(
             return terminal
         return run
 
+    def submit_sprite_child(job_request: JobRequest) -> dict[str, Any]:
+        """画面の親 job の中の画像 job。通常の投入と同じ道（asset brief・profile の解決も同じ）。"""
+        try:
+            return manager.submit(apply_asset_brief(job_request)).model_dump(mode="json")
+        except (AssetBriefError, ProfileResolutionError) as exc:
+            raise SpriteRecipeError(getattr(exc, "code", "invalid_job_request")) from exc
+
+    sprite_workspace = SpriteWorkspace(
+        store, submit=submit_sprite_child, cancel_job=lambda job_id: manager.cancel(job_id),
+        wait_cleanup=lambda job_id: manager.wait_cleanup(job_id), keep_warm=manager.keep_worker_warm)
+
     async def run_sprite_recipe(payload: object, model: type[BaseModel], identity: HostIdentity | None) -> dict[str, Any]:
         value = payload.get("input", payload) if isinstance(payload, dict) else None
         if isinstance(payload, dict):
@@ -3169,6 +3185,39 @@ def create_app(
     async def agent_sprite_postprocess(request: Request) -> dict[str, Any]:
         await authorize_host(request)
         return await run_sprite_postprocess(await request.json())
+
+    async def sprite_rpc(name: str, params: dict[str, Any]) -> dict[str, Any]:
+        """画面（2D ゲーム素材）の口。素材 1 つ = 候補・選んだ 1 枚・動作ごとのシート（sprite_workspace.py）。"""
+        try:
+            if name == "options":
+                return await sprite_workspace.options()
+            if name == "list":
+                return {"items": await asyncio.to_thread(sprite_workspace.list)}
+            sprite_id = str(params.get("sprite_id", ""))
+            if name == "get":
+                return await asyncio.to_thread(sprite_workspace.get, sprite_id)
+            if name == "create":
+                return sprite_workspace.create(params.get("request") if isinstance(params.get("request"), dict) else {})
+            if name == "regenerate":
+                return sprite_workspace.regenerate(sprite_id)
+            if name == "animate":
+                actions = params.get("actions")
+                return sprite_workspace.animate(
+                    sprite_id, str(params.get("candidate_id", "")), [str(a) for a in actions] if isinstance(actions, list) else [])
+            if name == "update_animation":
+                return await sprite_workspace.save_animation(sprite_id, {k: v for k, v in params.items() if k != "sprite_id"})
+            if name == "export":
+                return await sprite_workspace.export(sprite_id, {k: v for k, v in params.items() if k != "sprite_id"})
+        except SpriteWorkspaceError as exc:
+            raise HTTPException(status_code=422 if exc.code != "sprite_not_found" else 404,
+                                detail={"code": exc.code, "message": str(exc)[:300]}) from exc
+        raise ValueError("sprite method is not supported")
+
+    @app.post("/workspace-api/sprites/{name}", include_in_schema=False)
+    async def standalone_sprites(name: str, payload: dict[str, Any]) -> dict[str, Any]:
+        """単体表示（ControlDeck を通さない）の 2D ゲーム素材。埋め込みの WebSocket `sprites.<name>` と同じ関数。"""
+        reject_host_paths(payload)
+        return await sprite_rpc(name, payload)
 
     @app.post("/api/v1/sprite/postprocess")
     async def api_sprite_postprocess(request: Request) -> dict[str, Any]:
@@ -3711,6 +3760,8 @@ def create_app(
                         # Keep receiving so disconnect can cancel preparation.
                         # Only this new bounded operation is dispatched async.
                         continue
+                    elif method.startswith("sprites."):
+                        result = await sprite_rpc(method.removeprefix("sprites."), params)
                     elif method == "jobs.create":
                         value = JobRequest.model_validate(params)
                         result = await submit_hosted(value, identity, workload_class="interactive")
@@ -5829,6 +5880,7 @@ def create_app(
     @app.get("/library")
     @app.get("/activity")
     @app.get("/settings")
+    @app.get("/game2d")
     @app.get("/web-blender")
     async def workspace() -> HTMLResponse:
         nonlocal workspace_test_delay_pending
