@@ -97,6 +97,37 @@ class SpriteVfxRequest(BaseModel):
         return ["png"] if frame_count == 1 else ["sheet", "gif"]
 
 
+class SpriteModelRequest(BaseModel):
+    """SpriteKiln: draw a character or machine written as a YAML 3D model into 8-direction (or side-view) pixel art.
+    CPU only, no model, same input = same pixels."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    op: Literal["validate", "render", "review", "schema", "examples"]
+    yaml: str | None = Field(default=None, max_length=128 * 1024)
+    directions: list[Literal["s", "se", "e", "ne", "n", "nw", "w", "sw"]] | None = Field(default=None, min_length=1, max_length=8)
+    animations: list[str] | None = Field(default=None, min_length=1, max_length=24)
+    size: int | None = Field(default=None, ge=8, le=256, strict=True)
+    draft: bool = False
+    name: str | None = Field(default=None, min_length=1, max_length=60, pattern=NAME)
+    topic: str | None = Field(default=None, max_length=40)
+    example: str | None = Field(default=None, max_length=60)
+    outputs: list[OutputKind] | None = Field(default=None, max_length=5)
+
+    @model_validator(mode="after")
+    def needs(self) -> "SpriteModelRequest":
+        if self.op in ("validate", "render", "review") and not (self.yaml and self.yaml.strip()):
+            raise ValueError(f"{self.op} needs yaml")
+        if self.animations and any(not re.fullmatch(r"[A-Za-z0-9_-]{1,40}", a) for a in self.animations):
+            raise ValueError("animation names must be plain names")
+        return self
+
+    def effective_outputs(self) -> list[str]:
+        if self.outputs:
+            return list(dict.fromkeys(self.outputs))
+        return ["sheet", "gif"]
+
+
 ANIMATE_ACTIONS = ("idle", "walk", "run", "attack", "hit", "die", "explode", "custom",
                    "bob", "bounce", "breathe", "shake", "flash")
 

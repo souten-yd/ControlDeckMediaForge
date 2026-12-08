@@ -386,3 +386,21 @@ core に numpy を入れずに済み、版の固定や LICENSE の持ち込み�
 | 手続き的な動き（bounce/bob/breathe/shake/pulse/flash） | 採用予定。`animate` の `action` のうち idle 系を決定論の変形で作り、足りない動きだけ編集へ回す（PR3） |
 | キャラクター台帳 | 4 の段で（`base_asset_id`＋provenance の系譜で足りる間は新しい台帳を作らない） |
 | 結果に `look`（貼り合わせ）と `hint` | `hint` は 422 に追加済み（vfx）。`look` は PR3 で検討 |
+
+### 8.8 `media.sprite.model`（SpriteKiln の取り込み・2026-12-08）
+
+機体・乗り物・方向で動くキャラを、**YAML（骨格・3D の形・材質・動き）で書いて CPU で描く**道具。方向とコマでぶれない。
+AI が書く → `validate` → 描く → 見て直す、の流れを前提にする。契約（追加のみ）:
+
+- **入口は 1 つ**: `media.sprite.model`（`/addon/v1/agent/sprite/model`、画面用 `/api/v1/sprite/model`）。新しい道具を増やさず `op` に畳む:
+  `validate`（line・column つきのエラーと警告）、`render`（asset を作る）、`review`（数値の講評。画像を見られない側向け）、`schema`（JSON Schema と手引き `topic`）、`examples`（CC0 の例・テンプレート・キット）。
+- 入力: `{"op", "yaml"(≤128KiB), "directions", "animations", "size"(8..256), "draft", "name", "topic", "example", "outputs"}`。YAML は文字列で受け、ホストのパスは受けない。
+- **安全**: 専用 venv（`runtimes/spritekiln/.venv`・版固定）の `python -I -m spritekiln` を、配列引数・使い捨ての作業フォルダ・最小の環境変数・時間の上限・スレッド 4 までで呼ぶ。
+  実行前に `sprite_model_scan.py` が、複数文書・エイリアス・節の数と深さ・`palette`/`extends`/`use.kit`/`review.background` のパス（名前だけ許す）・`name`・`size`・動作とコマ数の上限を検査する。
+- **出力の載せ方**（既存の出力段 `sprite_outputs.publish` を使い、別の基盤は作らない）: 主は atlas PNG、`sheet` は zip に Aseprite 互換 JSON（**配列形**・`frameTags`=`<動作>_<方向>`・
+  足元は既存と同じ `meta.slices[name=anchor].keys[0].pivot`（整数）・SpriteKiln 固有のイベント／ソケット／時間／方向／カメラは `spritekiln` ブロック）・`_normal.png`・`_emissive.png`・`qa.json`、
+  `gif` は SpriteKiln の 8 方向プレビューとコンタクトシート、`apng`/`rgb565` は動作×方向ごと。`draft=true` は atlas を作らずコンタクトシートが主になる。検査は SpriteKiln の QA を `checks` へ。
+  provenance は operation=`sprite.model`・postprocessing に `model.spritekiln`・parameters に YAML と版。
+- **既存の道具との関係**: 1 枚絵・有機的な絵は `generate`、エフェクトは `vfx`、機体・方向で動くキャラは `model`。
+- **採否の測定**: `numba`（`fast`）は knight の idle 12 コマで 6s → 2s（初回のコンパイルは約 10s）なので採用。`[mcp]` は MediaForge が MCP を持つので入れない。
+- エラー（422）: `invalid_model_spec`（YAML・検査）`model_failed`、503 `model_runtime_missing`（`./mf.sh env build spritekiln`）。

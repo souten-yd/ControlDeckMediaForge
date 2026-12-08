@@ -138,9 +138,12 @@ from .asset_pipeline import (
 from .asset_pipeline_runner import PipelineCoordinator, PipelineDeps, PipelineStalled
 from .scene_rig import SceneRigRequest
 from .pixelart import PixelArtError
-from .sprite_outputs import postprocess_assets, render_vfx_assets
-from .sprite_requests import SpriteAnimateRequest, SpriteGenerateRequest, SpritePostprocessRequest, SpriteVfxRequest
+from .sprite_outputs import postprocess_assets, render_model_assets, render_vfx_assets
+from .sprite_requests import (
+    SpriteAnimateRequest, SpriteGenerateRequest, SpriteModelRequest, SpritePostprocessRequest, SpriteVfxRequest,
+)
 from .sprite_recipes import SpriteRecipeError, run_animate, run_generate
+from . import sprite_model
 from . import vfx as sprite_vfx
 from .scene_recipes import (
     SceneCreateRequest,
@@ -3092,6 +3095,42 @@ def create_app(
     @app.post("/api/v1/sprite/vfx")
     async def api_sprite_vfx(request: Request) -> dict[str, Any]:
         return await run_sprite_vfx(await request.json())
+
+    async def run_sprite_model(payload: object) -> dict[str, Any]:
+        """SpriteKiln（YAML の 3D モデル → ドット絵）。CPU の subprocess。render だけ asset を作る。"""
+        value = payload.get("input", payload) if isinstance(payload, dict) else None
+        if isinstance(payload, dict):
+            reject_host_paths(payload)
+        try:
+            req = SpriteModelRequest.model_validate(value)
+        except ValidationError as exc:
+            raise HTTPException(status_code=422, detail={"code": "invalid_sprite_request"}) from exc
+        try:
+            if req.op == "validate":
+                return await asyncio.to_thread(sprite_model.validate, req.yaml or "")
+            if req.op == "review":
+                return await asyncio.to_thread(
+                    sprite_model.review, req.yaml or "", directions=req.directions, animations=req.animations)
+            if req.op == "schema":
+                return await asyncio.to_thread(sprite_model.schema, req.topic)
+            if req.op == "examples":
+                return await asyncio.to_thread(sprite_model.examples, req.example)
+            return await asyncio.to_thread(render_model_assets, store, req)
+        except sprite_model.ModelUnavailable as exc:
+            raise HTTPException(status_code=503, detail={"code": exc.code, "hint": "run ./mf.sh env build spritekiln"}) from exc
+        except sprite_model.ModelError as exc:
+            raise HTTPException(status_code=422, detail={"code": exc.code, "message": str(exc)[:600]}) from exc
+        except PixelArtError as exc:
+            raise HTTPException(status_code=422, detail={"code": exc.code}) from exc
+
+    @app.post("/addon/v1/agent/sprite/model")
+    async def agent_sprite_model(request: Request) -> dict[str, Any]:
+        await authorize_host(request)
+        return await run_sprite_model(await request.json())
+
+    @app.post("/api/v1/sprite/model")
+    async def api_sprite_model(request: Request) -> dict[str, Any]:
+        return await run_sprite_model(await request.json())
 
     async def sprite_enhance(prompt: str, identity: HostIdentity | None) -> tuple[str | None, list[str]]:
         """プロンプトの補強。LLM は ControlDeck の共有ルート（HostAIGateway）だけ。使えなければ警告を残して元の文で進む。"""

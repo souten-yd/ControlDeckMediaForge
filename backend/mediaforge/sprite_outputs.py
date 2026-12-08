@@ -253,3 +253,128 @@ def render_vfx_assets(store: Any, request: Any) -> dict[str, Any]:
                     "frames": request.frames, "outputs": outputs},
         extra_postprocessing=["vfx.pixelbolt"],
     )
+
+
+def _model_sheet_json(atlas: dict[str, Any], *, image_name: str) -> dict[str, Any]:
+    """SpriteKiln の JSON（frames が辞書）を、既存の出力と同じ配列形の Aseprite JSON へ写す。
+
+    足元の pivot は meta.slices[name=anchor] に（既存の anchor と同じ意味。整数に丸める）。
+    SpriteKiln 固有（方向・イベント・ソケット・法線・発光の名前・時間）は `spritekiln` ブロックにそのまま残す。
+    """
+    table = atlas["frames"]
+    entries = [{"filename": name, **body} for name, body in table.items()]
+    meta = dict(atlas["meta"])
+    meta.update({"app": f"{meta.get('app', 'spritekiln')} {meta.get('version', '')}".strip(), "image": image_name,
+                 "version": str(meta.get("version", "1.0"))})
+    extension = atlas.get("spritekiln") or {}
+    pivot = extension.get("pivot")
+    size = extension.get("frame_size")
+    meta["slices"] = []
+    if isinstance(pivot, dict) and isinstance(size, int):
+        meta["slices"].append({
+            "name": "anchor", "color": "#0000ffff",
+            "keys": [{"frame": 0, "bounds": {"x": 0, "y": 0, "w": size, "h": size},
+                      "pivot": {"x": int(round(pivot["x"])), "y": int(round(pivot["y"]))}}],
+        })
+    return {"frames": entries, "meta": meta, "spritekiln": extension}
+
+
+def _model_strips(atlas_image: Image.Image, atlas: dict[str, Any]) -> list[tuple[str, list[Image.Image], list[int]]]:
+    """（タグ名、コマ、時間 ms）。タグは `<動作>_<方向>`。"""
+    entries = list(atlas["frames"].values())
+    strips = []
+    for tag in atlas["meta"].get("frameTags", []):
+        chosen = entries[tag["from"]: tag["to"] + 1]
+        crops = [atlas_image.crop((e["frame"]["x"], e["frame"]["y"], e["frame"]["x"] + e["frame"]["w"],
+                                   e["frame"]["y"] + e["frame"]["h"])) for e in chosen]
+        strips.append((tag["name"], crops, [int(e.get("duration") or 100) for e in chosen]))
+    return strips
+
+
+def build_model_outputs(request: Any) -> tuple[BuiltOutputs, list[str], str]:
+    """SpriteKiln のモデル（YAML）を描き、出力の束（BuiltOutputs）にする。asset 登録はしない（CLI と共用）。"""
+    import tempfile
+    from pathlib import Path
+
+    from . import sprite_model
+
+    with tempfile.TemporaryDirectory(prefix="mf-kiln-out-") as tmp:
+        result = sprite_model.render(
+            request.yaml, Path(tmp) / "out", directions=request.directions, animations=request.animations,
+            size=request.size, draft=request.draft)
+        out = result["directory"]
+        name = request.name or result["name"]
+        outputs = request.effective_outputs()
+        extras: dict[str, bytes] = {}
+        atlas_path = out / f"{result['name']}.png"
+        json_path = out / f"{result['name']}.json"
+        aseprite: dict[str, Any] | None = None
+        report: dict[str, Any] = {"warnings": list(result["warnings"]), "qa": result["qa"],
+                                  "renderer_log": result["log"], "draft": result["draft"]}
+        if atlas_path.is_file() and json_path.is_file():
+            primary = atlas_path.read_bytes()
+            primary_name = f"{name}.png"
+            atlas = json.loads(json_path.read_text(encoding="utf-8"))
+            aseprite = _model_sheet_json(atlas, image_name=primary_name)
+            ext = aseprite["spritekiln"]
+            if isinstance(ext.get("pivot"), dict):
+                report["anchors"] = [{"x": float(ext["pivot"]["x"]), "y": float(ext["pivot"]["y"])}]
+            report.update(canvas=[ext.get("frame_size"), ext.get("frame_size")], directions=ext.get("directions"),
+                          animations=list((ext.get("animations") or {}).keys()), view=ext.get("view"),
+                          frame_count=len(aseprite["frames"]))
+            if "sheet" in outputs:
+                extras[f"{name}.json"] = json.dumps(aseprite, indent=2, ensure_ascii=False).encode("utf-8")
+                for suffix in ("normal", "emissive"):
+                    path = out / f"{result['name']}_{suffix}.png"
+                    if path.is_file():
+                        extras[f"{name}_{suffix}.png"] = path.read_bytes()
+                extras["qa.json"] = (out / "qa.json").read_bytes() if (out / "qa.json").is_file() else b"{}"
+            if "apng" in outputs or "rgb565" in outputs:
+                atlas_image = Image.open(atlas_path).convert("RGBA")
+                for tag, crops, durations in _model_strips(atlas_image, atlas):
+                    if "apng" in outputs:
+                        extras[f"{name}_{tag}.apng"] = ss.render_apng(crops, durations)
+                    if "rgb565" in outputs:
+                        for index, crop in enumerate(crops):
+                            raw, meta = ss.render_rgb565(crop)
+                            extras[f"{name}_{tag}_{index:03d}.rgb565"] = raw
+                        extras[f"{name}_{tag}.rgb565.json"] = json.dumps(
+                            {**meta, "frame_count": len(crops), "frame_duration_ms": durations}, indent=2).encode()
+        else:  # draft: 原寸の atlas は無い。コンタクトシートだけ
+            sheets = sorted((out / "preview-draft").glob("contact_*.png"))
+            if not sheets:
+                raise sprite_model.ModelError("render produced no image")
+            primary, primary_name = sheets[0].read_bytes(), f"{name}.png"
+        if "gif" in outputs:
+            for folder in ("preview", "preview-draft"):
+                for path in sorted((out / folder).glob("*.gif")) if (out / folder).is_dir() else []:
+                    extras[f"{name}_{path.stem}.gif"] = path.read_bytes()
+                for path in sorted((out / folder).glob("contact_*.png")) if (out / folder).is_dir() else []:
+                    if path.read_bytes() != primary:
+                        extras[f"{name}_{path.stem}.png"] = path.read_bytes()
+    qa = result["qa"]
+    checks = [{"validator": "spritekiln.qa", "status": "failed", "message": str(m)[:300]} for m in qa.get("errors", [])]
+    checks += [{"validator": "spritekiln.qa", "status": "warning", "message": str(m)[:300]} for m in qa.get("warnings", [])]
+    if not checks:
+        checks = [{"validator": "spritekiln.qa", "status": "passed"}]
+    return BuiltOutputs(primary, primary_name, extras, report, checks, aseprite), outputs, name
+
+
+def render_model_assets(store: Any, request: Any) -> dict[str, Any]:
+    """SpriteKiln のモデル（YAML）を描き、同じ出力段で asset にする（同期・CPU・GPU/lease なし）。"""
+    from . import sprite_model
+
+    built, outputs, name = build_model_outputs(request)
+    job_request = JobRequest(
+        operation="image.generate", intent=f"Sprite model: {name}", inputs=[],
+        constraints={"sprite_model": {"directions": request.directions, "animations": request.animations,
+                                      "size": request.size, "draft": request.draft}},
+    )
+    return publish(
+        store, built, request=job_request, parent_asset_ids=[], operation="sprite.model",
+        intent=job_request.intent, model_id="media-forge/spritekiln",
+        parameters={"yaml": request.yaml, "directions": request.directions, "animations": request.animations,
+                    "size": request.size, "draft": request.draft, "outputs": outputs,
+                    "spritekiln_version": sprite_model.EXPECTED_VERSION},
+        extra_postprocessing=["model.spritekiln"],
+    )
