@@ -11,6 +11,7 @@ from collections.abc import Callable
 from typing import Any, Literal
 
 from .domain import Asset, Provenance
+from .sprite_workspace import SPRITE_OPERATIONS, group_of as sprite_group_of
 
 Kind = Literal["generated", "edited", "imported"]
 KINDS: tuple[str, ...] = ("all", "generated", "edited", "imported")
@@ -96,6 +97,9 @@ def entry(asset: Asset, provenance: Provenance) -> dict[str, Any]:
     diff = _protected_pixel_diff(provenance)
     if diff is not None:
         item["protected_pixel_diff"] = diff
+    if asset.mime_type == "image/png" and provenance.operation in SPRITE_OPERATIONS:
+        # ゲーム素材（2D）の画面で開ける（どこで作ったものでも同じ素材の単位）。
+        item["game2d"] = {"sprite_id": sprite_group_of(asset, provenance)}
     return item
 
 
