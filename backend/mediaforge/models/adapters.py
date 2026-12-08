@@ -22,6 +22,7 @@ if TYPE_CHECKING:
 # 画像 worker（worker_packs/image/worker.py）が実装するもの。
 IMAGE_ADAPTERS = frozenset({
     "diffusers.flux2-klein",
+    "diffusers.joyimage-edit-plus",
     "diffusers.sdxl",
     "diffusers.sdxl-single-file",
     # 拡大は標本化しない。prompt も seed も無く、同じ絵からは同じ絵が出る。
@@ -31,6 +32,15 @@ IMAGE_ADAPTERS = frozenset({
     # 動画側の MiniMax H3 と同じ駆動系・同じ commit である。
     "native.stable-diffusion-cpp-flux2",
     "native.stable-diffusion-cpp-qwen-image-21",
+    # Anima 2B。同じ Vulkan build（6dcb5bb）を使う。
+    "native.stable-diffusion-cpp-anima",
+})
+
+# 別に build した Vulkan の sd-cli（runtimes/stable-diffusion-vulkan/README.md）を要る adapter。
+# 重みがあっても build が無ければ選べない。build は 1 つで、これらが共有する。
+NATIVE_VULKAN_ADAPTERS = frozenset({
+    "native.stable-diffusion-cpp-qwen-image-21",
+    "native.stable-diffusion-cpp-anima",
 })
 
 # 画像ランタイムの中で走るが、生成の worker とは別の入口を持つもの
@@ -62,12 +72,12 @@ def is_runnable(runtime_adapter: str) -> bool:
 
 
 def runtime_installed(runtime_adapter: str, *, vulkan_root: Path | None) -> bool:
-    """Qwen's independently pinned build is required as well as its weights.
+    """The independently pinned Vulkan build is required as well as the weights.
 
     The worker verifies the binary digest and admitted-device mapping before use.
     This inexpensive availability check keeps missing runtimes out of pickers.
     """
-    if runtime_adapter != "native.stable-diffusion-cpp-qwen-image-21":
+    if runtime_adapter not in NATIVE_VULKAN_ADAPTERS:
         return is_runnable(runtime_adapter)
     if vulkan_root is None:
         return False
@@ -88,7 +98,7 @@ def with_runtime_availability(
 ) -> tuple[ModelDescriptor, ...]:
     return tuple(
         replace(item, healthy=False)
-        if item.runtime_adapter == "native.stable-diffusion-cpp-qwen-image-21"
+        if item.runtime_adapter in NATIVE_VULKAN_ADAPTERS
         and not runtime_installed(item.runtime_adapter, vulkan_root=vulkan_root)
         else item
         for item in models

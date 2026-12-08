@@ -661,6 +661,69 @@
       "recommended_profiles": [],
       "gated": true,
       "license_notice": "Qwen Research License: research/evaluation only; commercial use requires a separate license. Diffusion and VAE derivatives inherit https://huggingface.co/Qwen/Qwen-Image-2.1/blob/790c92633540aa0cb11d9abf19eb46d861714758/LICENSE (SHA256 8dc973f024ff95966bea25866efa443fd16776dcb1001e681e3d467ea572b28d). Official Qwen3-VL-8B encoder: Apache-2.0. Review redistribution and attribution requirements before sharing weights."
+    },
+    {
+      "model_id": "circlestone-labs/Anima",
+      "display_name": "Anima 2B (Base v1.0 / Turbo v1.1, Vulkan)",
+      "domains": [
+        "anime",
+        "illustration",
+        "game2d"
+      ],
+      "media_types": [
+        "image"
+      ],
+      "description": "アニメ・イラスト向けの 2B 画像生成。歩数 12 以下は Turbo（CFG1）、それ以外は Base（CFG4）。Vulkan の sd.cpp で動かす。R9700 での時間・VRAM は未測定。",
+      "approx_download_bytes": 9810390326,
+      "source": {
+        "kind": "huggingface",
+        "repo_id": "circlestone-labs/Anima",
+        "revision": "1bb9a04f43992ebb2ad28bcdb79bf14fc6ddf101"
+      },
+      "ownership": "managed",
+      "supports_lora": true,
+      "max_references": 0,
+      "reference_roles": [],
+      "supports_reference_strength": false,
+      "recommended_profiles": [],
+      "gated": true,
+      "license_notice": "CircleStone Labs Non-Commercial License v1.2: 重みの利用・配布は非商用・非本番のみ。生成物は商用利用できる（2(e)）。重みを再配布するときは同ライセンスの全文と Attribution Notice を付ける。LoRA・派生物も同じ制限を受ける。"
+    },
+    {
+      "model_id": "jdopensource/JoyAI-Image-Edit-Plus-Diffusers",
+      "display_name": "JoyAI-Image-Edit-Plus 16B (複数参照の編集)",
+      "domains": [
+        "general",
+        "illustration",
+        "game2d"
+      ],
+      "media_types": [
+        "image"
+      ],
+      "description": "最大 6 枚の参照画像から編集する 16B（Apache-2.0）。キャラの差分・変種向け。bf16 で約 50GB のため外部（HF cache）として扱い、ROCm の cpu_offload＋int8 で動かす計画。R9700 での時間・VRAM は未測定。",
+      "approx_download_bytes": 50315602038,
+      "source": {
+        "kind": "huggingface",
+        "repo_id": "jdopensource/JoyAI-Image-Edit-Plus-Diffusers",
+        "revision": "c2686460c7b64d8aa11bc4d0da423fb316b33f9e"
+      },
+      "ownership": "external",
+      "supports_lora": false,
+      "max_references": 6,
+      "reference_roles": [
+        "identity",
+        "style",
+        "pose",
+        "composition",
+        "clothing",
+        "palette",
+        "prop",
+        "environment"
+      ],
+      "supports_reference_strength": false,
+      "recommended_profiles": [],
+      "gated": false,
+      "license_notice": "Apache-2.0（公式カードに記載）。ROCm/gfx1201 での動作は未検証。"
     }
   ]
 }

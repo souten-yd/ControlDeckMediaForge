@@ -105,7 +105,7 @@ from .jobs import JobManager, ProfileResolutionError
 from .m5_companion import profile_documents as m5_profile_documents
 from .model_evaluator import H3ModelEvaluator, unmeasured_lora_bases
 from .model_viewer import ModelViewerError, ModelViewerSession
-from .models.adapters import runtime_installed, with_runtime_availability
+from .models.adapters import NATIVE_VULKAN_ADAPTERS, runtime_installed, with_runtime_availability
 from .model_manager import MAX_MANAGED_MODEL_DOWNLOAD_BYTES, ModelOperationManager
 from .models import (
     ModelOperationError,
@@ -785,7 +785,7 @@ def create_app(
             "base_model": item.base_model,
             "trigger_words": list(item.trigger_words),
         }
-        if (item.runtime_adapter.startswith("diffusers.") or item.runtime_adapter == "native.stable-diffusion-cpp-qwen-image-21") and item.installed:
+        if (item.runtime_adapter.startswith("diffusers.") or item.runtime_adapter in NATIVE_VULKAN_ADAPTERS) and item.installed:
             # 何が決まっていて何が決まっていないかは、判定した側が言う。
             # UI で組み立てると同じ判断が 2 か所に分かれて片方だけ直る。
             value["generation"] = {

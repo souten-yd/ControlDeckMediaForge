@@ -287,6 +287,7 @@ _FAMILY_PREFIXES = (
     ("illustrious", "illustrious"), ("noobai", "noobai"),
     ("sd15", "sd15"), ("sd20", "sd20"), ("sd21", "sd21"),
     ("sd1", "sd15"), ("sd2", "sd21"),
+    ("anima", "anima"),
 )
 # pipeline クラスから見た系統。Hugging Face から入れた diffusers 形式は
 # base model を名乗らないので、LoRA を載せられるかを判断する材料が無い。

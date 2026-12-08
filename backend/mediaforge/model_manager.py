@@ -24,7 +24,7 @@ from .models import (
     ModelRegistryError,
     ModelSource,
 )
-from .models.adapters import is_runnable
+from .models.adapters import NATIVE_VULKAN_ADAPTERS, is_runnable
 from .paths import contained
 from .store import Store
 
@@ -529,7 +529,7 @@ class ModelOperationManager:
             "ownership": model.ownership,
             "installed": model.installed,
             "healthy": model.healthy and (
-                model.runtime_adapter != "native.stable-diffusion-cpp-qwen-image-21"
+                model.runtime_adapter not in NATIVE_VULKAN_ADAPTERS
                 or self.runtime_available(model.runtime_adapter)
             ),
             "removable": model.removable,
