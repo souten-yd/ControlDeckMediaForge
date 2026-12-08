@@ -575,6 +575,13 @@ node_runtime() {
     --runtime-root "$RUNTIME_ROOT/node-22.23.3"
 }
 
+sam3_runtime() {
+  # 文でのマスク作り（SAM 3）。sam3.cpp を固定 commit で build し、固定 SHA-256 の重みを置く（CPU だけ）。
+  "$PYTHON_BIN" "$REPO_ROOT/scripts/sam3_runtime.py" "$1" \
+    --manifest "$REPO_ROOT/config/sam3-runtime.json" \
+    --runtime-root "$RUNTIME_ROOT/sam3"
+}
+
 blender_runtime_state() {
   blender_runtime status >/dev/null 2>&1 && printf 'ready' || printf 'missing'
 }
@@ -606,6 +613,8 @@ Usage:
   ./mf.sh env prune
   ./mf.sh node build        # 手続き型 VFX（Pixelbolt）用の Node.js を固定の版で用意
   ./mf.sh node status
+  ./mf.sh sam3 build        # 文で指した部分だけ描き直す（SAM 3・CPU）。sam3.cpp を build し重み約 0.7GB を取得
+  ./mf.sh sam3 status
   ./mf.sh blender build
   ./mf.sh blender status
   ./mf.sh blender managed-status
@@ -681,6 +690,12 @@ main() {
     node)
       case "${2:-}" in
         build|status) [ "$#" -eq 2 ] || die "node ${2:-action} takes no arguments"; node_runtime "$2" ;;
+        *) usage; exit 2 ;;
+      esac
+      ;;
+    sam3)
+      case "${2:-}" in
+        build|status) [ "$#" -eq 2 ] || die "sam3 ${2:-action} takes no arguments"; sam3_runtime "$2" ;;
         *) usage; exit 2 ;;
       esac
       ;;

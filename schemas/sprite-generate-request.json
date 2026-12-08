@@ -16,10 +16,11 @@
     "kind": {
       "enum": [
         "sprite",
-        "turnaround"
+        "turnaround",
+        "variant"
       ],
       "default": "sprite",
-      "description": "sprite draws one image. turnaround draws the same character facing 4 or 8 directions as one sheet with a tag per direction."
+      "description": "sprite draws one image. turnaround draws the same character facing 4 or 8 directions as one sheet with a tag per direction. variant redraws only the part named by region_prompt of base_asset_id as the prompt says (damage, other outfit...); everything outside that part stays pixel-identical."
     },
     "directions": {
       "enum": [
@@ -43,7 +44,7 @@
     "base_asset_id": {
       "type": "string",
       "pattern": "^asset_[0-9a-f]{32}$",
-      "description": "For turnaround: an existing large sprite image (the source_asset_id of an earlier result) to turn around instead of drawing a new one."
+      "description": "For turnaround: an existing large sprite image (the source_asset_id of an earlier result) to turn around instead of drawing a new one. For variant: the sprite to redraw a part of (required)."
     },
     "enhance_prompt": {
       "type": "boolean",
@@ -178,6 +179,26 @@
         ]
       },
       "description": "What to produce. Default: png for one image, sheet and gif for several. The main result is always a PNG (the sprite, or the sprite sheet); sheet (Aseprite-compatible JSON), gif, apng and rgb565 (little-endian raw bytes for M5Stack plus a size JSON) are bundled in one zip Asset."
+    },
+    "region_prompt": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 200,
+      "description": "For variant (required): which part to redraw, in plain words, e.g. 'red robe', 'hair', 'boots'. Found by SAM 3 on the CPU (install it from the Game 2D screen or ./mf.sh sam3 build; 503 sam3_runtime_missing if absent). 422 no_detection if nothing matches: reword it."
+    },
+    "mask_grow": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 32,
+      "default": 2,
+      "description": "For variant: pixels to widen the found part, so the redrawn edge does not leave a seam."
+    },
+    "region_threshold": {
+      "type": "number",
+      "minimum": 0.05,
+      "maximum": 0.95,
+      "default": 0.3,
+      "description": "For variant: detection score threshold. Lower it when the part is not found."
     }
   },
   "description": "Draw a game sprite from text with the local image model, then turn it into true pixel art (grid snapped, size and palette fixed, transparent, feet on a common point). kind=turnaround makes the same character facing 4 or 8 directions in one sheet. It returns the finished sprite plus source_asset_id, the large drawn image to give to media.sprite.animate. It uses the image model (GPU) and can take minutes. To fix images you already have use media.sprite.postprocess; for an effect such as an explosion use media.sprite.vfx."

@@ -155,7 +155,7 @@ export interface AnimationEdit {
   frames: { id: string; duration_ms: number; enabled: boolean }[];
 }
 
-export type ToolId = "node" | "spritekiln";
+export type ToolId = "node" | "spritekiln" | "sam3";
 export interface ToolStatus {
   id: ToolId;
   state: "ready" | "missing" | "installing" | "failed";

@@ -8,13 +8,22 @@ lease・同じ provenance）。ここは「何を・どの順で頼むか」と�
 from __future__ import annotations
 
 from collections.abc import Awaitable, Callable
+from pathlib import Path
 from typing import Any
 
 from PIL import Image, ImageOps
 
+import asyncio
+import hashlib
+import io
+import uuid
+
+from . import __version__
 from . import pixelart as pa
 from . import spritesheet as ss
-from .domain import AssetInput, JobRequest
+from .domain import Asset, AssetInput, ErrorDetail, JobRequest, JobStatus, Provenance
+from .sprite_mask import build_mask, restore_outside
+from .store import utc_now
 from .sprite_motion import MOTIONS, motion_frames
 from .sprite_outputs import build_outputs, options_of, publish
 from .sprite_requests import AnimationSettings, SpriteAnimateRequest, SpriteGenerateRequest
@@ -122,9 +131,85 @@ def _publish(store: Any, built: Any, *, name: str, parents: list[str], operation
     return {**result, **extra}
 
 
+def _register_png(store: Any, image: Image.Image, *, filename: str, parents: list[str], operation: str,
+                  intent: str, parameters: dict[str, Any], postprocessing: list[str], seed: int) -> str:
+    """決定論の中間物（マスク・戻し済みの画）を 1 枚の PNG asset として登録する。系譜は parents で残す。"""
+    import tempfile
+    buffer = io.BytesIO()
+    image.save(buffer, format="PNG")
+    data = buffer.getvalue()
+    request = JobRequest(operation="asset.pack", intent=intent[:2000],
+                         inputs=[AssetInput(asset_id=a) for a in parents[:32]], constraints={"sprite_recipe": operation})
+    job_id = store.create_job(request, initial_status=JobStatus.RUNNING, initial_phase="sprite").id
+    asset_id = f"asset_{uuid.uuid4().hex}"
+    digest = hashlib.sha256(data).hexdigest()
+    now = utc_now()
+    try:
+        with tempfile.TemporaryDirectory(prefix="mf-variant-") as scratch:
+            path = Path(scratch) / filename
+            path.write_bytes(data)
+            prov = Provenance(
+                id=f"prov_{uuid.uuid4().hex}", asset_id=asset_id, parent_asset_ids=parents, operation=operation,
+                intent=intent[:2000], model_id="media-forge/sprite-variant", model_version=__version__,
+                weights_hash="sha256:" + "0" * 64, license="derived-from-parent-assets",
+                runtime_adapter="deterministic.pillow-sprite", runtime_version=Image.__version__,
+                tool_versions={"media-forge": __version__}, seed=seed, parameters=parameters,
+                reference_asset_hashes={a: store.get_asset(a).sha256 for a in parents},
+                postprocessing=postprocessing, validation=[], warnings=[], output_sha256=digest, created_at=now)
+            store.register_asset(Asset(
+                id=asset_id, job_id=job_id, parent_asset_ids=parents, mime_type="image/png", width=image.width,
+                height=image.height, size_bytes=len(data), sha256=digest, suggested_filename=filename,
+                provenance_id=prov.id, created_at=now), prov, path)
+        store.update_job(job_id, status=JobStatus.SUCCEEDED, progress=1, asset_ids=[asset_id])
+    except Exception as exc:
+        store.update_job(job_id, status=JobStatus.FAILED, progress=1,
+                         error=ErrorDetail(code="sprite_publish_failed", message=str(exc)[:300]))
+        raise
+    return asset_id
+
+
+# 文での検出。(画像のパス, 指す部分の文, しきい値) → sam3-server の detections。重い・同期なので to_thread で呼ぶ。
+Segment = Callable[[str, str, float], list[dict[str, Any]]]
+
+
+def variant_request(base_asset_id: str, mask_asset_id: str, instruction: str, region: str, seed: int) -> JobRequest:
+    text = (f"{STYLE}. {KEEP} Redraw only the masked region ({region}) as follows: {instruction}. "
+            "Leave everything outside the mask exactly as in the reference.")
+    return JobRequest(operation="image.edit", intent=text[:8000], inputs=[AssetInput(asset_id=base_asset_id)],
+                      constraints={"edit_mode": "masked_edit", "editable_mask_asset_id": mask_asset_id, "seed": seed,
+                                   "asset_brief": _brief(instruction)})
+
+
+async def run_variant(store: Any, run: Run, value: SpriteGenerateRequest, segment: Segment) -> dict[str, Any]:
+    """差分の版: region_prompt → SAM のマスク → masked_edit → マスク外を元へ戻す → 後処理。"""
+    from .sprite_outputs import postprocess_assets
+    base_id = value.base_asset_id or ""
+    base = _open(store, base_id).convert("RGBA")
+    detections = await asyncio.to_thread(segment, str(store.asset_path(base_id)), value.region_prompt or "",
+                                         value.region_threshold)
+    mask = build_mask(detections, base.size, grow=value.mask_grow)
+    params = {"region_prompt": value.region_prompt, "mask_grow": value.mask_grow,
+              "region_threshold": value.region_threshold, "instances": len(detections)}
+    mask_id = _register_png(store, mask, filename=f"{value.name}-mask.png", parents=[base_id],
+                            operation="sprite.variant_mask", intent=f"Variant mask: {value.region_prompt}",
+                            parameters=params, postprocessing=["sam3.text_detect", "mask.union", "mask.grow"], seed=value.seed)
+    edited_id = await _asset_of(run, variant_request(base_id, mask_id, value.prompt, value.region_prompt or "", value.seed))
+    restored = restore_outside(base, _open(store, edited_id), mask)
+    restored_id = _register_png(store, restored, filename=f"{value.name}-variant.png", parents=[base_id, mask_id, edited_id],
+                                operation="sprite.variant", intent=f"Sprite variant: {value.prompt[:200]}",
+                                parameters=params, postprocessing=["image.masked_edit", "mask.restore_outside"], seed=value.seed)
+    outputs = value.outputs or ["png"]
+    result = await asyncio.to_thread(postprocess_assets, store, [restored_id], name=value.name, sprite=value.sprite,
+                                     animation=AnimationSettings(), outputs=outputs)
+    return {**result, "source_asset_id": restored_id, "mask_asset_id": mask_id, "edited_asset_id": edited_id,
+            "warnings": []}
+
+
 async def run_generate(store: Any, run: Run, value: SpriteGenerateRequest, *, enhanced: str | None = None,
                        warnings: list[str] | None = None, tag: dict[str, Any] | None = None,
                        job_id: str | None = None) -> dict[str, Any]:
+    if value.kind == "variant":
+        raise SpriteRecipeError("invalid_sprite_request", "kind=variant は run_variant で扱う")
     prompt = enhanced or value.prompt
     if value.base_asset_id:
         base = value.base_asset_id
