@@ -151,3 +151,19 @@ def test_inspect_flags_a_jumping_loop_seam():
     # a→a→a→b: 隣り合う差の中央値は 0 なのに、b→a の継ぎ目だけが大きく跳ぶ
     bad = {r["validator"]: r["status"] for r in ss.inspect_frames([a, a.copy(), a.copy(), b])}
     assert bad["sprite.loop_seam"] == "warning"
+
+
+def test_cli_writes_sheet_gif_and_rgb565(tmp_path):
+    """目的: ./mf.sh sprite postprocess が、サーバー無しでファイルを書く。"""
+    from mediaforge import sprite_cli
+    paths = []
+    for index, arm in enumerate((0, 2)):
+        path = tmp_path / f"f{index}.png"
+        ai_like(sprite(arm=arm), 8.3).save(path)
+        paths.append(str(path))
+    out = tmp_path / "out"
+    code = sprite_cli.main(["postprocess", *paths, "--out", str(out), "--name", "w", "--size", "16",
+                            "--outputs", "sheet,gif,rgb565"])
+    assert code == 0
+    assert {p.name for p in out.iterdir()} >= {"w.png", "w.json", "w.gif", "w_000.rgb565", "w.rgb565.json"}
+    assert sprite_cli.main(["postprocess", str(tmp_path / "nope.png"), "--out", str(out)]) == 2

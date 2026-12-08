@@ -316,6 +316,8 @@ Aseprite 互換 JSON の足元の基準点は `meta.slices[name=anchor].keys[0].
 `invalid_palette_colour` `invalid_palette_size` `unknown_palette` `invalid_grid_pitch` `frame_size_mismatch`
 `palette_too_large_for_gif` `asset_not_found`。
 
+**CLI**（サーバー・GPU・モデル不要。生成は MCP から）: `./mf.sh sprite postprocess IN.png [IN2.png ...] --out DIR --name hero --size 32 --palette pico8 --outputs sheet,gif,rgb565` / `./mf.sh sprite grid IN.png` / `./mf.sh sprite palettes`。
+
 ### 8.4 統廃合（既存の経路との関係）
 
 | 仕事 | 使う既存の経路 | 新設しない理由 |

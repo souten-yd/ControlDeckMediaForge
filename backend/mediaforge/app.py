@@ -137,6 +137,9 @@ from .asset_pipeline import (
 )
 from .asset_pipeline_runner import PipelineCoordinator, PipelineDeps, PipelineStalled
 from .scene_rig import SceneRigRequest
+from .pixelart import PixelArtError
+from .sprite_outputs import postprocess_assets
+from .sprite_requests import SpritePostprocessRequest
 from .scene_recipes import (
     SceneCreateRequest,
     SceneEditRequest,
@@ -3038,6 +3041,37 @@ def create_app(
                 "output_sha256": provenance.output_sha256,
             },
         }
+
+    async def run_sprite_postprocess(payload: object) -> dict[str, Any]:
+        """決定論の後処理（CPU・GPU 不要）。画面と agent で同じ処理を 1 つだけ持つ。"""
+        value = payload.get("input", payload) if isinstance(payload, dict) else None
+        if isinstance(payload, dict):
+            reject_host_paths(payload)
+        try:
+            request_value = SpritePostprocessRequest.model_validate(value)
+        except ValidationError as exc:
+            raise HTTPException(status_code=422, detail={"code": "invalid_sprite_request"}) from exc
+        try:
+            return await asyncio.to_thread(
+                postprocess_assets, store, request_value.asset_ids, name=request_value.name,
+                sprite=request_value.sprite, animation=request_value.animation,
+                outputs=request_value.effective_outputs(),
+            )
+        except PixelArtError as exc:
+            status = 404 if exc.code == "asset_not_found" else 422
+            raise HTTPException(status_code=status, detail={"code": exc.code}) from exc
+        except ValueError as exc:
+            # 画像が読めない・検査に落ちたなど。握り潰さず理由を返す。
+            raise HTTPException(status_code=422, detail={"code": "invalid_sprite_request", "message": str(exc)[:200]}) from exc
+
+    @app.post("/addon/v1/agent/sprite/postprocess")
+    async def agent_sprite_postprocess(request: Request) -> dict[str, Any]:
+        await authorize_host(request)
+        return await run_sprite_postprocess(await request.json())
+
+    @app.post("/api/v1/sprite/postprocess")
+    async def api_sprite_postprocess(request: Request) -> dict[str, Any]:
+        return await run_sprite_postprocess(await request.json())
 
     @app.post("/addon/v1/agent/pack")
     async def agent_pack(request: Request) -> dict[str, Any]:
