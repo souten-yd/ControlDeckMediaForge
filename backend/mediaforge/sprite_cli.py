@@ -4,6 +4,9 @@
         [--palette pico8|gameboy|#rrggbb,#rrggbb,...] [--colors 16] [--dither none|floyd|bayer]
         [--outline auto|#rrggbb] [--grid-pitch N] [--fps 8] [--outputs png,sheet,gif,apng,rgb565]
   ./mf.sh sprite vfx --list [--find 火]  /  --preset NAME --out DIR [--size 64x64] [--frames 8] [--outputs sheet,gif]
+  ./mf.sh sprite model validate|review|render MODEL.yaml [--dirs s,e] [--anims idle] [--size 64] [--draft]
+        [--out DIR] [--outputs sheet,gif,apng,rgb565]      YAML の 3D モデルを 8 方向／横向きのドット絵へ
+  ./mf.sh sprite model schema [--topic spec]  /  examples [NAME]     書き方・CC0 の例（./mf.sh env build spritekiln が先に要る）
   ./mf.sh sprite motion IN.png --motion breathe --frames 4 --out DIR   待機などの短いループ（モデル不要）
   ./mf.sh sprite grid IN.png          画像のドットの格子を推定して表示する（何も書かない）
   ./mf.sh sprite palettes             同梱パレットの一覧
@@ -39,6 +42,50 @@ def _load(paths: list[str]) -> list[Image.Image]:
             opened.load()
             images.append(opened.convert("RGBA"))
     return images
+
+
+def _model(args: argparse.Namespace) -> int:
+    from . import sprite_model
+    from .sprite_outputs import build_model_outputs
+    from .sprite_requests import SpriteModelRequest
+
+    try:
+        if args.action == "schema":
+            print(json.dumps(sprite_model.schema(args.topic), indent=2, ensure_ascii=False))
+            return 0
+        if args.action == "examples":
+            print(json.dumps(sprite_model.examples(args.target), indent=2, ensure_ascii=False))
+            return 0
+        if not args.target:
+            raise ValueError("MODEL.yaml を渡す")
+        text = Path(args.target).read_text(encoding="utf-8")
+        dirs = args.dirs.split(",") if args.dirs else None
+        anims = args.anims.split(",") if args.anims else None
+        if args.action == "validate":
+            reply = sprite_model.validate(text)
+            print(json.dumps(reply, indent=2, ensure_ascii=False))
+            return 0 if reply["ok"] else 1
+        if args.action == "review":
+            reply = sprite_model.review(text, directions=dirs, animations=anims)
+            print(reply["text"])
+            return 0
+        if not args.out:
+            raise ValueError("--out が要る")
+        request = SpriteModelRequest(op="render", yaml=text, directions=dirs, animations=anims, size=args.size,
+                                     draft=args.draft, name=args.name, outputs=args.outputs.split(","))
+        built, _, _ = build_model_outputs(request)
+        out = Path(args.out)
+        out.mkdir(parents=True, exist_ok=True)
+        (out / built.primary_name).write_bytes(built.primary)
+        for member, data in built.extras.items():
+            target = out / member
+            target.write_bytes(data)
+        print(json.dumps({"files": [built.primary_name, *built.extras], "checks": built.checks,
+                          "log": built.report.get("renderer_log")}, indent=2, ensure_ascii=False))
+        return 0
+    except sprite_model.ModelError as exc:
+        print(f"error: {exc.code}: {exc}", file=sys.stderr)
+        return 2
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -83,6 +130,17 @@ def main(argv: list[str] | None = None) -> int:
     mo.add_argument("--palette")
     mo.add_argument("--fps", type=int, default=8)
     mo.add_argument("--outputs", default="sheet,gif")
+    md = sub.add_parser("model", help="SpriteKiln: YAML の 3D モデルをドット絵へ（./mf.sh env build spritekiln が要る）")
+    md.add_argument("action", choices=["validate", "review", "render", "schema", "examples"])
+    md.add_argument("target", nargs="?", help="MODEL.yaml（validate/review/render）、または examples の名前")
+    md.add_argument("--topic")
+    md.add_argument("--dirs")
+    md.add_argument("--anims")
+    md.add_argument("--size", type=int)
+    md.add_argument("--draft", action="store_true")
+    md.add_argument("--out")
+    md.add_argument("--name")
+    md.add_argument("--outputs", default="sheet,gif")
     grid = sub.add_parser("grid", help="ドットの格子を推定して表示する")
     grid.add_argument("input")
     sub.add_parser("palettes", help="同梱パレットの一覧")
@@ -112,6 +170,8 @@ def main(argv: list[str] | None = None) -> int:
                 (out / member).write_bytes(data)
             print(json.dumps({"files": [built.primary_name, *built.extras], "checks": built.checks}, indent=2))
             return 0
+        if args.command == "model":
+            return _model(args)
         if args.command == "motion":
             from . import spritesheet as ss
             from .sprite_motion import motion_frames

@@ -392,6 +392,8 @@ function handleEvent(message) {
     const job = message.data;
     // 復元できるよう、届いた最新状態を持っておく。
     rememberJob(job);
+    // 殻（状況の件数・ゲーム素材（2D）の進み具合）は、見ている仕事でなくても描き直す。
+    touch();
     if (sceneTextureContext(job)) {
       renderSceneMaterialControls({targetsChanged: false});
       return;
@@ -418,6 +420,10 @@ async function standaloneCall(method, params) {
     if (response.status === 204) return {};
     return response.json();
   };
+  // ゲーム素材（2D）。埋め込みの WebSocket `sprites.<名前>` と同じ関数（backend の sprite_rpc）。
+  if (method.startsWith("sprites.")) {
+    return json(`/workspace-api/sprites/${method.slice("sprites.".length)}`, {method: "POST", body: JSON.stringify(params)});
+  }
   if (method === "jobs.create") return json("/api/v1/jobs", {method: "POST", body: JSON.stringify(params)});
   if (method === "jobs.get") return json(`/api/v1/jobs/${encodeURIComponent(params.job_id)}`);
   if (method === "jobs.cancel") return json(`/api/v1/jobs/${encodeURIComponent(params.job_id)}`, {method: "DELETE"});
@@ -934,7 +940,10 @@ function renderCreateMedia() {
   }
 }
 
-const CREATE_MEDIA = new Set(["image", "photo", "video", "3d"]);
+/* "game2d" はゲーム素材（2D）。画面は殻の側（src/game2d-studio.tsx・React）が描き、ここは入口の切り替えだけを持つ。 */
+const CREATE_MEDIA = new Set(["image", "photo", "video", "3d", "game2d"]);
+/* サーバーが覚えられる入口（preferences の create_media）。それ以外は覚えさせない（422 になる）。 */
+const REMEMBERED_MEDIA = new Set(["image", "photo", "video", "3d"]);
 
 function setCreateMedia(media, {persist = true} = {}) {
   state.createMedia = CREATE_MEDIA.has(media) ? media : "image";
@@ -946,7 +955,7 @@ function setCreateMedia(media, {persist = true} = {}) {
   void refreshAttachment();
   if (state.createMedia === "3d") void loadScenes();
   renderViews();
-  if (persist) void savePreferences({create_media: state.createMedia});
+  if (persist && REMEMBERED_MEDIA.has(state.createMedia)) void savePreferences({create_media: state.createMedia});
 }
 
 /** 入口を選ぶ（殻の PurposeBar から）。どの画面にいても「作る」へ戻して、その入口を開く。 */
@@ -1003,36 +1012,44 @@ async function savePreferences(values) {
 /* 3D は「作る」の入口の 1 つなので、画面の切替は「どの画面か」と「どの入口か」の 2 つで決まる。 */
 function renderViews() {
   const threeD = state.createMedia === "3d";
+  // ゲーム素材（2D）は殻が描く。ここの「作る」の中身は出さない。
+  const ownScreen = threeD || state.createMedia === "game2d";
   for (const section of document.querySelectorAll(".view")) {
     const name = section.dataset.view;
     section.hidden = name === "web-blender" ? !(state.view === "create" && threeD)
-      : name === "create" ? !(state.view === "create" && !threeD)
+      : name === "create" ? !(state.view === "create" && !ownScreen)
       : name !== state.view;
   }
 }
 
 function currentRoute() {
   if (state.view !== "create") return `/${state.view}`;
+  if (state.createMedia === "game2d") return "/game2d";
   return state.createMedia === "3d" ? "/web-blender" : "/";
 }
 
 function syncRoute() {
   const path = currentRoute();
   if (host.isConnected()) host.syncRoute(path);
-  else if (standalone && location.pathname !== path) history.pushState(null, "", path);
+  // 単体表示のサーバーは /game2d を配らない（読み込み直すと 404 になる）。URL は「作る」のままにする。
+  else if (standalone && path !== "/game2d" && location.pathname !== path) history.pushState(null, "", path);
 }
 
 /* URL から開く。旧い /web-blender は 3D の入口へ送る（共有された URL・ホストの戻る/進むを壊さない）。 */
 function activateRoute(path, options) {
   const name = String(path || "/").replace(/^\/+|\/+$/g, "").split("/")[0] || "create";
   // "/" は「作る」。3D の入口を開いたまま "/" へ戻ってきたら、画像の入口へ戻す。
-  if (name === "create" && state.createMedia === "3d") setCreateMedia("image", {persist: false});
+  if (name === "create" && (state.createMedia === "3d" || state.createMedia === "game2d")) setCreateMedia("image", {persist: false});
   activate(name, options);
 }
 
 function activate(name, {sync = true} = {}) {
   if (name === "web-blender") {
     if (state.createMedia !== "3d") setCreateMedia("3d", {persist: false});
+    name = "create";
+  }
+  if (name === "game2d") {
+    if (state.createMedia !== "game2d") setCreateMedia("game2d", {persist: false});
     name = "create";
   }
   const view = VIEWS.includes(name) ? name : "create";
@@ -8993,6 +9010,8 @@ function libraryCard(item, siblings) {
   card.setAttribute("aria-selected", String(state.librarySelected.has(item.asset_id)));
   card.addEventListener("click", () => {
     if (state.librarySelecting) return toggleLibrarySelection(item.asset_id);
+    // ゲーム素材（2D）のスプライトは、コマと動きを見られる専用の画面で開く（どこで作ったものでも同じ）。
+    if (item.game2d?.sprite_id) { ui.set({game2dOpen: item.game2d.sprite_id}); return setPurpose("game2d", {persist: false}); }
     if (item.mime_type === "application/x-blender") return void openDetail(item.asset_id);
     // 束ねたカードから開いたときは、送り先をその版だけにする。一覧ぜんぶを
     // 送り先にすると、まとめて見えているのに隣が無関係なものになる。
@@ -9531,13 +9550,12 @@ async function saveToDevice(assetId, {note = byId("viewer-save-note"), name: wan
 /* 書き出し = ControlDeck のプロジェクトへ置く。ダウンロード（この端末へ）とは別の操作として出す。
    以前は 1 つの「保存」が、端末への保存に失敗したときだけホストへ回っていて、ホストの口の名前も
    違っていた（host.files.export は無い。あるのは host.file.export）ので、一度も通っていなかった。 */
-async function exportAsset(assetId) {
-  const note = byId("viewer-save-note");
+async function exportAsset(assetId, {note = byId("viewer-save-note"), name = viewer.filename} = {}) {
   note.hidden = false;
   note.textContent = L("書き出し先を選んでいます…");
   let grantId;
   try {
-    grantId = await host.pickExportTarget(viewer.filename || "media-forge");
+    grantId = await host.pickExportTarget(name || "media-forge");
   } catch (error) {
     note.textContent = error?.code === "bridge_unavailable"
       ? L("書き出しは ControlDeck の中で開いたときに使えます。")
@@ -9553,7 +9571,7 @@ async function exportAsset(assetId) {
     const receipt = await call("assets.export", {
       asset_id: assetId,
       export_grant_id: grantId,
-      ...(viewer.filename ? {filename: viewer.filename} : {}),
+      ...(name ? {filename: name} : {}),
     });
     note.textContent = L("{0} を書き出しました（{1}）。", [receipt.filename, formatBytes(receipt.size_bytes)]);
   } catch (error) {
@@ -12348,5 +12366,5 @@ function resetHiddenCreateSettings() {
 export {
   state, call, activate, setPurpose, setMode, attachToJob, runExit, failure, loadActivity, jobById, jobView,
   openViewCandidateBatch, cancelModelOperation, cancelStage, anythingInstalled, capabilityState,
-  hiddenCreateSettings, resetHiddenCreateSettings, PHASE_TEXT, TERMINAL, FAILURES,
+  hiddenCreateSettings, resetHiddenCreateSettings, PHASE_TEXT, TERMINAL, FAILURES, saveToDevice, exportAsset,
 };

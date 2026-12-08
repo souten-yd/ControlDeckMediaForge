@@ -17,9 +17,9 @@ export const rpc = createRpcSocket({ host });
 export const standalone = !rpc.proxied;
 
 export type View = "create" | "library" | "activity" | "settings";
-export type Purpose = "image" | "photo" | "video" | "3d";
+export type Purpose = "image" | "photo" | "video" | "3d" | "game2d";
 export const VIEWS: View[] = ["create", "library", "activity", "settings"];
-export const PURPOSES: Purpose[] = ["image", "photo", "video", "3d"];
+export const PURPOSES: Purpose[] = ["image", "photo", "video", "3d", "game2d"];
 
 export interface UiState {
   ready: boolean;
@@ -37,11 +37,13 @@ export interface UiState {
   attention: boolean;
   /** 受付中（送信の最中）。入口の切り替えを止める。 */
   locked: boolean;
+  /** ライブラリから「ゲーム素材（2D）の画面で開く」と頼まれた素材の id。画面が開いたら null に戻す。 */
+  game2dOpen: string | null;
 }
 
 export const ui = createStore<UiState>({
   ready: false, view: "create", purpose: "image", stage: null, modelOperation: null,
-  revision: 0, activityError: false, attention: false, locked: false,
+  revision: 0, activityError: false, attention: false, locked: false, game2dOpen: null,
 });
 export const touch = (): void => ui.set((state) => ({ revision: state.revision + 1 }));
 

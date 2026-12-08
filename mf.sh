@@ -451,11 +451,21 @@ except KeyboardInterrupt:
 PY
 }
 
+build_spritekiln_runtime() {
+  # SpriteKiln（CPU だけ・GPU 検査なし）。pip の固定は runtimes/spritekiln/requirements.txt。
+  local root="$RUNTIME_ROOT/spritekiln"
+  ensure_env "$root/.venv" "$root/requirements.txt" "spritekiln runtime" verbose || die "failed to build spritekiln runtime"
+  local version
+  version="$("$root/.venv/bin/python" -I -m spritekiln --version)" || die "spritekiln does not start"
+  info "$version ($(directory_bytes "$root/.venv") bytes)"
+}
+
 build_runtime() {
   local name="$1" root requirements description estimate required available before_cache after_cache started elapsed size
   root="$RUNTIME_ROOT/$name"
   requirements="$root/requirements.txt"
   [ -d "$root" ] || die "unknown runtime: $name"
+  if [ "$name" = spritekiln ]; then build_spritekiln_runtime; return; fi
   [ -f "$root/runtime.conf" ] || die "runtime metadata is missing: $name"
   # shellcheck disable=SC1090
   source "$root/runtime.conf"
@@ -612,7 +622,7 @@ Usage:
   ./mf.sh model remove flux2-klein-4b
   ./mf.sh ui-build [--check]
   ./mf.sh bundle build <version> <output-dir>
-  ./mf.sh sprite postprocess|grid|palettes ...   (pixel-art post-processing, no GPU; --help)
+  ./mf.sh sprite postprocess|model|grid|palettes ...   (pixel-art post-processing, no GPU; --help)
   ./mf.sh test
   ./mf.sh tests run|report|failures|catalog ...   (test harness: ledger, cordon; see testharness.toml)
 EOF

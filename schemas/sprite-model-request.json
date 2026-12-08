@@ -1,0 +1,20 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://media-forge.local/schemas/sprite-model-request.json",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["op"],
+  "properties": {
+    "op": {"enum": ["validate", "render", "review", "schema", "examples"], "description": "validate: check the YAML (errors come with line and column). render: draw it and return Assets (atlas PNG + a zip with Aseprite-compatible JSON incl. events/sockets/pivot, normal and emissive maps, GIFs, QA). review: art-direction numbers (value, contrast, pixels per material) for assistants that cannot look at images. schema: the JSON Schema and the authoring guides (topic=spec|modeling|animation|workflow|art-direction|recipe|style|splash-to-model). examples: list the CC0 examples, templates and kits; give example=<name> to get its YAML."},
+    "yaml": {"type": "string", "maxLength": 131072, "description": "The model as YAML text (for validate, render, review). It cannot read files: palette, extends and use.kit take plain names only (built-in palette, template and kit names); put custom colours in a ramps: block."},
+    "directions": {"type": "array", "minItems": 1, "maxItems": 8, "uniqueItems": true, "items": {"enum": ["s", "se", "e", "ne", "n", "nw", "w", "sw"]}, "description": "Render only these directions (default: all of the spec). Use a few with draft=true while iterating."},
+    "animations": {"type": "array", "minItems": 1, "maxItems": 24, "items": {"type": "string", "pattern": "^[A-Za-z0-9_-]{1,40}$"}, "description": "Render only these clips (default: all)."},
+    "size": {"type": "integer", "minimum": 8, "maximum": 256, "description": "Frame size in pixels (32/48/64/96/128). Omit to use the spec's size."},
+    "draft": {"type": "boolean", "default": false, "description": "Fast rough preview: GIFs and contact sheets only, no atlas or JSON. Never judge final quality on a draft."},
+    "name": {"type": "string", "minLength": 1, "maxLength": 60, "pattern": "^[A-Za-z0-9 _.-]+$", "description": "Output name (default: the spec's name)."},
+    "topic": {"type": "string", "description": "For op=schema: a guide to read. Omit to get the JSON Schema and the topic list."},
+    "example": {"type": "string", "description": "For op=examples: a name from the list (example:knight, template:humanoid, kit:sword...) to get its YAML."},
+    "outputs": {"type": "array", "maxItems": 5, "uniqueItems": true, "items": {"enum": ["png", "sheet", "gif", "apng", "rgb565"]}, "description": "Default: sheet and gif. The main result is the atlas PNG (one row per clip x direction); sheet adds the Aseprite JSON, normal and emissive maps and QA; apng/rgb565 add one file per clip x direction."}
+  },
+  "description": "Make game characters and machines that stay consistent in every direction and frame: describe the skeleton, 3D shapes, materials and animations in YAML, and SpriteKiln draws 8-direction (top-down 3/4) or side-view pixel art on the CPU, with frame timing, gameplay events, sockets (muzzles, hands) and a ground pivot. Work like an artist: schema/examples first, write the YAML, validate, render draft with a few directions, LOOK at the contact sheet, fix, then render in full. For one-off illustrations or organic art use media.sprite.generate; for effects use media.sprite.vfx."
+}

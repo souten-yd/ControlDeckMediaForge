@@ -386,3 +386,37 @@ core に numpy を入れずに済み、版の固定や LICENSE の持ち込み�
 | 手続き的な動き（bounce/bob/breathe/shake/pulse/flash） | 採用予定。`animate` の `action` のうち idle 系を決定論の変形で作り、足りない動きだけ編集へ回す（PR3） |
 | キャラクター台帳 | 4 の段で（`base_asset_id`＋provenance の系譜で足りる間は新しい台帳を作らない） |
 | 結果に `look`（貼り合わせ）と `hint` | `hint` は 422 に追加済み（vfx）。`look` は PR3 で検討 |
+
+### 8.8 sprite-forge-mcp の「関門」の取り込み（考え方のみ・コードは写していない）
+
+出どころ: kitepon/sprite-forge-mcp（MIT・commit fdb346d）。ComfyUI+CUDA 前提なので丸ごとは入れず、
+画像モデルの失敗を機械の関門にした部分だけを既存の後処理・検査へ足した。モデル群の移植は別チーム。
+
+| 候補 | 判断 | 実装 |
+|---|---|---|
+| 閉じた背景の漏れ | 採用（強化） | `cutout` は閉じた穴の 1 画素外側の混ざり色の輪も半透明に。透過を持つ入力（matting 済み）は `pixelart.clear_key_leaks` が鍵色の不透明画素を消し、`sprite.enclosed_background` が検査（8 画素以上か不透明の 0.5% 以上で不合格・1〜7 画素は警告）。上流の「黒の漏れ」は黒を鍵にしないので不要（鍵は FLAT_BACKGROUND_RGB） |
+| 差分の版の位置合わせ | 採用 | `spritesheet.inspect_variants`（canvas 一致・外接矩形の中心差 1.0px 以内。`sprite.variant_canvas` / `sprite.variant_alignment`）と `align_variant`（整数画素の合わせ直し・拡縮なし・キャンバス辺の 1/8 超は別物として動かさない）。`media.sprite.animate` の `align_to_base: true` で有効（被弾・ダメージ版向け） |
+| 透過の角 | 統合 | 既存の `binary_alpha` の隣に `sprite.transparent_corners`（四隅が不透明なら警告）。静止画にも検査を走らせるようにした |
+| 様式の固定 | 既にある | `STYLE` を generate/edit の先頭へ必ず付ける。足したのは様式を崩す語（anime・gradient 等）の検出と警告（`style_conflict:`）のみ。黙って消さない |
+| 採用の記録 | 採用（加法） | keyframes の provenance `parameters.adoption`（候補 asset・seed・pose・関門の結果・基準合わせの有無） |
+| キャラクターの記録（bible） | 後回し（設計メモ） | 上流 bible.py は ink マスクから頭・胴の比率と主要色を測り、モデルシートへ貼る。MediaForge では `base_asset_id` と provenance の系譜で足りる間は作らない。作るなら provenance に `character_ref`（基準 asset・パレット・比率）を足し、新しい台帳は作らない |
+
+閾値は合成画像で決めた。実画像（klein の実出力）での確認は GPU の合図の後。
+
+### 8.9 `media.sprite.model`（SpriteKiln の取り込み・2026-12-08）
+
+機体・乗り物・方向で動くキャラを、**YAML（骨格・3D の形・材質・動き）で書いて CPU で描く**道具。方向とコマでぶれない。
+AI が書く → `validate` → 描く → 見て直す、の流れを前提にする。契約（追加のみ）:
+
+- **入口は 1 つ**: `media.sprite.model`（`/addon/v1/agent/sprite/model`、画面用 `/api/v1/sprite/model`）。新しい道具を増やさず `op` に畳む:
+  `validate`（line・column つきのエラーと警告）、`render`（asset を作る）、`review`（数値の講評。画像を見られない側向け）、`schema`（JSON Schema と手引き `topic`）、`examples`（CC0 の例・テンプレート・キット）。
+- 入力: `{"op", "yaml"(≤128KiB), "directions", "animations", "size"(8..256), "draft", "name", "topic", "example", "outputs"}`。YAML は文字列で受け、ホストのパスは受けない。
+- **安全**: 専用 venv（`runtimes/spritekiln/.venv`・版固定）の `python -I -m spritekiln` を、配列引数・使い捨ての作業フォルダ・最小の環境変数・時間の上限・スレッド 4 までで呼ぶ。
+  実行前に `sprite_model_scan.py` が、複数文書・エイリアス・節の数と深さ・`palette`/`extends`/`use.kit`/`review.background` のパス（名前だけ許す）・`name`・`size`・動作とコマ数の上限を検査する。
+- **出力の載せ方**（既存の出力段 `sprite_outputs.publish` を使い、別の基盤は作らない）: 主は atlas PNG、`sheet` は zip に Aseprite 互換 JSON（**配列形**・`frameTags`=`<動作>_<方向>`・
+  足元は既存と同じ `meta.slices[name=anchor].keys[0].pivot`（整数）・SpriteKiln 固有のイベント／ソケット／時間／方向／カメラは `spritekiln` ブロック）・`_normal.png`・`_emissive.png`・`qa.json`、
+  `gif` は SpriteKiln の 8 方向プレビューとコンタクトシート、`apng`/`rgb565` は動作×方向ごと。`draft=true` は atlas を作らずコンタクトシートが主になる。検査は SpriteKiln の QA を `checks` へ。
+  provenance は operation=`sprite.model`・postprocessing に `model.spritekiln`・parameters に YAML と版。
+- **既存の道具との関係**: 1 枚絵・有機的な絵は `generate`、エフェクトは `vfx`、機体・方向で動くキャラは `model`。
+- **採否の測定**: `numba`（`fast`）は knight の idle 12 コマで 6s → 2s（初回のコンパイルは約 10s）なので採用。`[mcp]` は MediaForge が MCP を持つので入れない。
+- エラー（422）: `invalid_model_spec`（YAML・検査）`model_failed`、503 `model_runtime_missing`（`./mf.sh env build spritekiln`）。

@@ -24,6 +24,18 @@ SPRITE_BRIEF_ROLE = "sprite"
 
 STYLE = ("Pixel art game sprite, flat colors, a limited palette, hard pixel edges, no anti-aliasing, "
          "no gradients, no outline glow, one character centered, full body, plain background")
+# 様式を崩す語。レトロなドット絵の指定に反するので、見つけたら警告する（黙って消さない）。
+# 出どころ: kitepon/sprite-forge-mcp（MIT・fdb346d）の「様式句が抜けるとアニメ調へ流れる」。
+# MediaForge は STYLE を必ず先頭へ付ける（上の generate_request / edit_request）。
+STYLE_CONFLICT_WORDS = ("anime", "realistic", "photorealistic", "photo", "3d render", "painterly",
+                        "watercolor", "oil painting", "smooth shading", "gradient", "anti-aliased", "vector")
+
+
+def style_conflicts(prompt: str) -> list[str]:
+    low = prompt.lower()
+    return [w for w in STYLE_CONFLICT_WORDS if w in low]
+
+
 KEEP = ("Keep exactly the same character as the reference image: the same design, colors, outfit, "
         "proportions, pixel size and art style.")
 
@@ -99,17 +111,20 @@ def _open(store: Any, asset_id: str) -> Image.Image:
 
 
 def _publish(store: Any, built: Any, *, name: str, parents: list[str], operation: str, intent: str,
-             parameters: dict[str, Any], seed: int, extra: dict[str, Any]) -> dict[str, Any]:
+             parameters: dict[str, Any], seed: int, extra: dict[str, Any],
+             tag: dict[str, Any] | None = None, job_id: str | None = None) -> dict[str, Any]:
     request = JobRequest(operation="asset.pack", intent=intent,
                          inputs=[AssetInput(asset_id=a) for a in parents[:32]], constraints={"sprite_recipe": operation})
     result = publish(store, built, request=request, parent_asset_ids=parents, operation=operation,
-                     intent=intent, parameters=parameters, seed=seed,
-                     extra_postprocessing=["sprite.recipe"], model_id="media-forge/sprite-recipe")
+                     intent=intent, parameters={**parameters, **(tag or {})}, seed=seed,
+                     extra_postprocessing=["sprite.recipe"], model_id="media-forge/sprite-recipe",
+                     job_id=job_id, finish_job=job_id is None)
     return {**result, **extra}
 
 
 async def run_generate(store: Any, run: Run, value: SpriteGenerateRequest, *, enhanced: str | None = None,
-                       warnings: list[str] | None = None) -> dict[str, Any]:
+                       warnings: list[str] | None = None, tag: dict[str, Any] | None = None,
+                       job_id: str | None = None) -> dict[str, Any]:
     prompt = enhanced or value.prompt
     if value.base_asset_id:
         base = value.base_asset_id
@@ -117,6 +132,9 @@ async def run_generate(store: Any, run: Run, value: SpriteGenerateRequest, *, en
             raise SpriteRecipeError("invalid_sprite_request", "kind=sprite に base_asset_id は不要")
     else:
         base = await _asset_of(run, generate_request(prompt, value.seed, value.generation_size))
+        clash = style_conflicts(prompt)
+        if clash:
+            warnings = [*(warnings or []), "style_conflict:" + ",".join(clash)]
     outputs = value.outputs or (["png"] if value.kind == "sprite" else ["sheet", "gif"])
     sprite_settings = value.sprite
     if value.kind == "sprite":
@@ -145,10 +163,12 @@ async def run_generate(store: Any, run: Run, value: SpriteGenerateRequest, *, en
     return _publish(store, built, name=value.name, parents=parents, operation="sprite.turnaround",
                     intent=f"Sprite turnaround: {value.prompt[:200]}", seed=value.seed,
                     parameters={"directions": order, "mirror_left": value.mirror_left, "sprite": value.sprite.model_dump(mode="json")},
-                    extra={"source_asset_id": base, "directions": order, "warnings": warnings or []})
+                    extra={"source_asset_id": base, "directions": order, "warnings": warnings or []},
+                    tag=tag, job_id=job_id)
 
 
-async def run_animate(store: Any, run: Run, value: SpriteAnimateRequest) -> dict[str, Any]:
+async def run_animate(store: Any, run: Run, value: SpriteAnimateRequest, *, tag: dict[str, Any] | None = None,
+                      job_id: str | None = None) -> dict[str, Any]:
     loop = value.action in LOOPING
     animation = value.animation if "loop" in value.animation.model_fields_set else value.animation.model_copy(
         update={"loop": loop})
@@ -168,7 +188,7 @@ async def run_animate(store: Any, run: Run, value: SpriteAnimateRequest) -> dict
         return _publish(store, built, name=value.name, parents=[value.base_asset_id], operation="sprite.animate",
                         intent=f"Sprite animate ({motion})", seed=value.seed,
                         parameters={"action": value.action, "motion": motion, "frames": count},
-                        extra={"method": "procedural"})
+                        extra={"method": "procedural"}, tag=tag, job_id=job_id)
     base_size = store.get_asset(value.base_asset_id)
     if (base_size.width or 0) < 256 or (base_size.height or 0) < 256:
         raise SpriteRecipeError(
@@ -188,9 +208,16 @@ async def run_animate(store: Any, run: Run, value: SpriteAnimateRequest) -> dict
     parents += frames_assets
     images = [_open(store, a) for a in frames_assets]
     built = build_outputs(images, name=value.name, sprite=value.sprite, animation=animation,
-                          outputs=value.outputs or ["sheet", "gif"])
+                          outputs=value.outputs or ["sheet", "gif"],
+                          variant_base=_open(store, value.base_asset_id) if value.align_to_base else None)
     built.report["poses"] = poses
+    # 採用の記録: どの候補をどの条件で採ったか（provenance の parameters.adoption へ）。
+    adoption = {"candidates": frames_assets, "seed": value.seed, "poses": poses,
+                "gates": [{"validator": c["validator"], "status": c["status"]} for c in built.checks],
+                "style_conflicts": style_conflicts(value.description),
+                "aligned_to_base": value.align_to_base}
     return _publish(store, built, name=value.name, parents=parents, operation="sprite.animate",
                     intent=f"Sprite animate ({value.action})", seed=value.seed,
-                    parameters={"action": value.action, "poses": poses, "sprite": value.sprite.model_dump(mode="json")},
-                    extra={"method": "keyframes", "frame_asset_ids": frames_assets})
+                    parameters={"action": value.action, "poses": poses, "sprite": value.sprite.model_dump(mode="json"),
+                                "adoption": adoption},
+                    extra={"method": "keyframes", "frame_asset_ids": frames_assets}, tag=tag, job_id=job_id)
