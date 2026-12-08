@@ -1,0 +1,10 @@
+Pixelbolt（手続き型 2D ドット絵・VFX 生成）の同梱の写し。
+
+出どころ : https://github.com/skulitom/Pixelbolt
+commit   : 60c5083fec288845f6abaf5da63ecca835653d17（package.json は 0.23.0。npm の 0.23.0 とは中身が違う新しい版）
+ライセンス: MIT（LICENSE をそのまま同梱。Copyright (c) 2026 PixelForge contributors）
+依存     : なし（実行時の npm 依存 0。Node.js 20 以上の標準 API だけ）
+改変     : なし。同梱は bin/ src/ *.schema.json package.json LICENSE README.md、examples/（quality と PNG を除く）、
+           studio/ のうち src が読む 3 ファイル、docs/ のうち help が読む 4 ファイル。
+           スタジオ・MCP サーバ・テスト・showcase は入れていない（MediaForge は CLI の render だけを呼ぶ）。
+更新     : 上流を取り直して差分を読み、この commit と同梱物の一覧を書き換える。

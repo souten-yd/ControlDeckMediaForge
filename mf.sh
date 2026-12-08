@@ -558,6 +558,13 @@ blender_runtime() {
     --runtime-root "$RUNTIME_ROOT/blender-4.5.9"
 }
 
+node_runtime() {
+  local action="$1"
+  "$PYTHON_BIN" "$REPO_ROOT/scripts/node_runtime.py" "$action" \
+    --manifest "$REPO_ROOT/config/node-runtime.json" \
+    --runtime-root "$RUNTIME_ROOT/node-22.23.3"
+}
+
 blender_runtime_state() {
   blender_runtime status >/dev/null 2>&1 && printf 'ready' || printf 'missing'
 }
@@ -587,6 +594,8 @@ Usage:
   ./mf.sh env build <name>
   ./mf.sh env list
   ./mf.sh env prune
+  ./mf.sh node build        # 手続き型 VFX（Pixelbolt）用の Node.js を固定の版で用意
+  ./mf.sh node status
   ./mf.sh blender build
   ./mf.sh blender status
   ./mf.sh blender managed-status
@@ -649,6 +658,12 @@ main() {
             blender_manager remove "$3"
           fi
           ;;
+        *) usage; exit 2 ;;
+      esac
+      ;;
+    node)
+      case "${2:-}" in
+        build|status) [ "$#" -eq 2 ] || die "node ${2:-action} takes no arguments"; node_runtime "$2" ;;
         *) usage; exit 2 ;;
       esac
       ;;
