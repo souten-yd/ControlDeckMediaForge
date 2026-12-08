@@ -138,8 +138,9 @@ from .asset_pipeline import (
 from .asset_pipeline_runner import PipelineCoordinator, PipelineDeps, PipelineStalled
 from .scene_rig import SceneRigRequest
 from .pixelart import PixelArtError
-from .sprite_outputs import postprocess_assets
-from .sprite_requests import SpritePostprocessRequest
+from .sprite_outputs import postprocess_assets, render_vfx_assets
+from .sprite_requests import SpritePostprocessRequest, SpriteVfxRequest
+from . import vfx as sprite_vfx
 from .scene_recipes import (
     SceneCreateRequest,
     SceneEditRequest,
@@ -3063,6 +3064,33 @@ def create_app(
         except ValueError as exc:
             # 画像が読めない・検査に落ちたなど。握り潰さず理由を返す。
             raise HTTPException(status_code=422, detail={"code": "invalid_sprite_request", "message": str(exc)[:200]}) from exc
+
+    async def run_sprite_vfx(payload: object) -> dict[str, Any]:
+        """手続き型 VFX。GPU も Broker lease も使わない（CPU の subprocess 1 つ）。"""
+        value = payload.get("input", payload) if isinstance(payload, dict) else None
+        if isinstance(payload, dict):
+            reject_host_paths(payload)
+        try:
+            request_value = SpriteVfxRequest.model_validate(value)
+        except ValidationError as exc:
+            raise HTTPException(status_code=422, detail={"code": "invalid_sprite_request"}) from exc
+        try:
+            return await asyncio.to_thread(render_vfx_assets, store, request_value)
+        except sprite_vfx.VfxUnavailable as exc:
+            raise HTTPException(status_code=503, detail={"code": exc.code, "hint": "run ./mf.sh node build"}) from exc
+        except sprite_vfx.VfxError as exc:
+            raise HTTPException(status_code=422, detail={"code": exc.code, "message": str(exc)[:300]}) from exc
+        except PixelArtError as exc:
+            raise HTTPException(status_code=422, detail={"code": exc.code}) from exc
+
+    @app.post("/addon/v1/agent/sprite/vfx")
+    async def agent_sprite_vfx(request: Request) -> dict[str, Any]:
+        await authorize_host(request)
+        return await run_sprite_vfx(await request.json())
+
+    @app.post("/api/v1/sprite/vfx")
+    async def api_sprite_vfx(request: Request) -> dict[str, Any]:
+        return await run_sprite_vfx(await request.json())
 
     @app.post("/addon/v1/agent/sprite/postprocess")
     async def agent_sprite_postprocess(request: Request) -> dict[str, Any]:

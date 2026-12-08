@@ -99,3 +99,43 @@ def test_host_paths_are_rejected(tmp_path: Path):
     with client:
         response = call(client, headers, {"asset_ids": ["/etc/passwd"], "path": "/etc/passwd"})
         assert response.status_code in (400, 422)
+
+
+import pytest
+
+from mediaforge import vfx as _vfx
+
+needs_node = pytest.mark.skipif(not _vfx.NODE_EXECUTABLE.is_file(), reason="./mf.sh node build が未実行")
+
+
+@needs_node
+def test_vfx_list_and_render_through_the_same_output_stage(tmp_path: Path):
+    """目的: media.sprite.vfx が GPU 不要で VFX を描き、同じ出力段（asset・zip・RGB565）へ渡す。"""
+    client, headers, _ = host_client(tmp_path)
+    with client:
+        listed = client.post("/addon/v1/agent/sprite/vfx", json={"input": {"list": True, "find": "explosion"}},
+                             headers=headers)
+        assert listed.status_code == 200, listed.text
+        names = list(listed.json()["presets"])
+        assert names
+        response = client.post("/addon/v1/agent/sprite/vfx", json={"input": {
+            "preset": names[0], "name": "boom", "outputs": ["sheet", "gif", "rgb565"]}}, headers=headers)
+        assert response.status_code == 200, response.text
+        body = response.json()
+        again = client.post("/api/v1/sprite/vfx", json={"preset": names[0], "name": "boom"}).json()
+        a = client.get(f"/api/v1/assets/{body['asset_ids'][0]}").json()
+        b = client.get(f"/api/v1/assets/{again['asset_ids'][0]}").json()
+        assert a["sha256"] == b["sha256"]  # 決定論
+        bundle = client.get(f"/api/v1/assets/{body['asset_ids'][1]}/content").content
+        members = set(zipfile.ZipFile(io.BytesIO(bundle)).namelist())
+        assert {"boom.json", "boom.gif", "boom.rgb565.json"} <= members
+        provenance = client.get(f"/api/v1/assets/{body['asset_ids'][0]}/provenance").json()
+        assert provenance["operation"] == "sprite.vfx" and "vfx.pixelbolt" in provenance["postprocessing"]
+
+
+def test_vfx_requires_exactly_one_source(tmp_path: Path):
+    client, headers, _ = host_client(tmp_path)
+    with client:
+        for body in ({}, {"preset": "a", "source": {"format": "x"}}, {"preset": "a", "size": [0, 4]}):
+            response = client.post("/addon/v1/agent/sprite/vfx", json={"input": body}, headers=headers)
+            assert response.status_code == 422, body

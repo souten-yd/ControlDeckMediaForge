@@ -277,7 +277,7 @@ Web: 選択sceneから同じ版を開いて詳細編集、保存/復旧/停止�
 | `media.sprite.postprocess` | `/addon/v1/agent/sprite/postprocess` | 既存の画像 asset（1 枚＝静止、複数＝アニメのコマ）を、ドット絵として整えて出力する |
 | `media.sprite.generate` | `/addon/v1/agent/sprite/generate` | 文から 1 体のスプライト（`kind=sprite`）か 4/8 方向（`kind=turnaround`）を作り、後処理する |
 | `media.sprite.animate` | `/addon/v1/agent/sprite/animate` | 基準のスプライトから、動作の各コマを編集で作り、後処理してシートにする |
-| `media.sprite.vfx`（予約・VFX チーム） | `/addon/v1/agent/sprite/vfx` | 手続き型の VFX（爆発・火花など）のコマを作り、**同じ出力段**へ渡す |
+| `media.sprite.vfx`（VFX チームの Pixelbolt を接続済み） | `/addon/v1/agent/sprite/vfx` | 手続き型の VFX（爆発・火花など）のコマを作り、**同じ出力段**へ渡す。GPU・Broker lease なし |
 
 作業場（画面）用の同じ内容: `POST /api/v1/sprite/postprocess|generate|animate`（`202` で job を返し、`GET /api/v1/jobs/{id}` で進捗を読む。agent 側は同期で完了まで待つ）。
 
@@ -317,6 +317,12 @@ Aseprite 互換 JSON の足元の基準点は `meta.slices[name=anchor].keys[0].
 `palette_too_large_for_gif` `asset_not_found`。
 
 **CLI**（サーバー・GPU・モデル不要。生成は MCP から）: `./mf.sh sprite postprocess IN.png [IN2.png ...] --out DIR --name hero --size 32 --palette pico8 --outputs sheet,gif,rgb565` / `./mf.sh sprite grid IN.png` / `./mf.sh sprite palettes`。
+
+**`media.sprite.vfx` の入力**: `{"list": false, "find": null, "preset": "fire-explosion", "source": null, "size": [64, 64], "frames": 8, "name": "boom", "sprite": null, "animation": {}, "outputs": []}`。
+`list=true` は preset 名→説明を返すだけ（job を作らない）。`preset` と `source`（Pixelbolt のソース JSON）は排他。`sprite` を省くと絵は Pixelbolt のまま
+（縮めない・色を変えない）、渡すと同じ整形段（大きさ・パレット・輪郭）を通る。各コマの表示時間は Pixelbolt の値を使う（`animation.fps` は無視）。
+provenance の operation は `sprite.vfx`・postprocessing に `vfx.pixelbolt`。Node が無いときは 503 `vfx_runtime_missing`（`./mf.sh node build`）。
+CLI: `./mf.sh sprite vfx --list` / `--preset NAME --out DIR`。
 
 ### 8.4 統廃合（既存の経路との関係）
 
@@ -364,3 +370,16 @@ Aseprite 互換 JSON の足元の基準点は `meta.slices[name=anchor].keys[0].
 core に numpy を入れずに済み、版の固定や LICENSE の持ち込みも要らないため、**自作を採用**する。
 合成画像による比較であり、klein の実出力での再比較は GPU の合図の後に行う（同じ 8 件の表に実画像の行を足す）。
 考え方の出どころ（コードは写していない）: unfake.js の「格子推定→ドット代表色」、Pixel Snapper の「縁の山の周期性から格子を切る」。
+
+### 8.7 VFX チームの提案（docs/design-sprite-recipes-proposal.md）への判断
+
+| 提案 | 判断 |
+|---|---|
+| `media.sprite.vfx` を同じ出力段へ | 採用・実装済み（`sprite_outputs.render_vfx_assets`） |
+| 引数に tuple のスキーマを使わない | 採用（`size` は長さ 2 の配列。全スキーマで `prefixItems` を使わない） |
+| MCP は名詞ごとの op に畳む | 採用（`media.sprite.*` は 4 本。増やす前に既存の引数で足りるか確かめる） |
+| 検査の閾値（孤立画素 2%・欠け 2%・背景残り 93%・単色 0.035・バンディング） | **実画像で確かめてから**決める。いまの検査は半透明・足元・色のぶれ・ループ継ぎ目・隣接差の跳ね（合成画像で閾値を確認済み）。klein の実出力は GPU の合図の後 |
+| N×16 で生成して 1/16 に縮める | 2A/2B の実測で決める（採否は未定。`generate` の `size` を生成寸法に写す形にしておく） |
+| 手続き的な動き（bounce/bob/breathe/shake/pulse/flash） | 採用予定。`animate` の `action` のうち idle 系を決定論の変形で作り、足りない動きだけ編集へ回す（PR3） |
+| キャラクター台帳 | 4 の段で（`base_asset_id`＋provenance の系譜で足りる間は新しい台帳を作らない） |
+| 結果に `look`（貼り合わせ）と `hint` | `hint` は 422 に追加済み（vfx）。`look` は PR3 で検討 |

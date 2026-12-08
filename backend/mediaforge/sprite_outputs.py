@@ -49,17 +49,30 @@ class BuiltOutputs:
 def build_outputs(
     images: list[Image.Image], *, name: str, sprite: SpriteSettings, animation: AnimationSettings,
     outputs: list[str], names: list[str] | None = None, already_processed: bool = False,
+    durations_ms: list[int] | None = None,
 ) -> BuiltOutputs:
     """画像（1 枚＝静止、複数＝コマ）を整えて、要求された形式をすべて作る（CPU・決定論）。"""
     if already_processed:
+        if len({f.size for f in images}) != 1:
+            raise pa.PixelArtError("frame_size_mismatch", "コマの大きさが揃っていない")
+
+        def anchor_of(frame: Image.Image) -> dict[str, float]:
+            try:
+                x, y = pa.foot_anchor(frame)
+            except pa.PixelArtError:  # 全面が透明のコマ（VFX の最初・最後など）
+                x, y = frame.width / 2.0, frame.height - 1
+            return {"x": x, "y": float(y)}
+
         frames, report = images, {"canvas": list(images[0].size), "frame_count": len(images),
-                                  "anchors": [dict(zip("xy", pa.foot_anchor(f))) for f in images], "warnings": []}
+                                  "anchors": [anchor_of(f) for f in images], "warnings": []}
     else:
         frames, report = ss.process_frames(images, options_of(sprite), align=animation.align)
     single = len(frames) == 1
     extras: dict[str, bytes] = {}
     aseprite: dict[str, Any] | None = None
-    duration = int(round(1000 / animation.fps))
+    duration: int | list[int] = durations_ms or int(round(1000 / animation.fps))
+    if isinstance(duration, list) and len(duration) != len(frames):
+        raise pa.PixelArtError("duration_count_mismatch", "durations の数がコマ数と違う")
     checks: list[dict[str, Any]] = []
     buffer = io.BytesIO()
     if single:
@@ -197,4 +210,46 @@ def postprocess_assets(store: Any, asset_ids: list[str], *, name: str, sprite: S
         intent=request.intent,
         parameters={"sprite": sprite.model_dump(mode="json"), "animation": animation.model_dump(mode="json"),
                     "outputs": outputs},
+    )
+
+
+def render_vfx_assets(store: Any, request: Any) -> dict[str, Any]:
+    """手続き型 VFX（Pixelbolt）を描き、同じ出力段で asset にする（同期・CPU・GPU/lease なし）。"""
+    import tempfile
+    from pathlib import Path
+
+    from . import vfx
+
+    if request.list_only:
+        return {"presets": vfx.list_presets(request.find)}
+    with tempfile.TemporaryDirectory(prefix="mf-vfx-out-") as tmp:
+        result = vfx.render_vfx(
+            out_dir=Path(tmp) / "out", preset=request.preset, source=request.source,
+            size=tuple(request.size) if request.size else None, frames=request.frames, gif=False)
+        images, durations = vfx.load_frames(result)
+    sprite = request.sprite or SpriteSettings()
+    outputs = request.effective_outputs(len(images))
+    if request.sprite is None:
+        # 指定が無ければ Pixelbolt の絵をそのまま渡す（縮めない・色を変えない）。
+        built = build_outputs(images, name=request.name, sprite=sprite, animation=request.animation,
+                              outputs=outputs, already_processed=True, durations_ms=durations)
+    else:
+        # 指定があれば共通の整形（パレット固定・大きさ）を通す。VFX の絵は格子の検出を要さない。
+        shaped = sprite.model_copy(update={"grid_pitch": 0.0 if sprite.grid_pitch is None else sprite.grid_pitch})
+        built = build_outputs(images, name=request.name, sprite=shaped, animation=request.animation,
+                              outputs=outputs, durations_ms=durations)
+    built.report["vfx"] = {"preset": request.preset, "name": result.name, "size": [result.width, result.height],
+                           "frames": result.frames, "pixelbolt_warnings": result.warnings,
+                           "pixelbolt_check": result.check}
+    job_request = JobRequest(
+        operation="image.generate", intent=f"Sprite VFX: {request.preset or 'custom'}",
+        inputs=[], constraints={"sprite_vfx": {"preset": request.preset, "size": request.size,
+                                               "frames": request.frames}},
+    )
+    return publish(
+        store, built, request=job_request, parent_asset_ids=[], operation="sprite.vfx",
+        intent=job_request.intent, model_id="media-forge/pixelbolt",
+        parameters={"preset": request.preset, "source": request.source, "size": request.size,
+                    "frames": request.frames, "outputs": outputs},
+        extra_postprocessing=["vfx.pixelbolt"],
     )

@@ -63,3 +63,35 @@ class SpritePostprocessRequest(BaseModel):
         if self.outputs:
             return list(dict.fromkeys(self.outputs))
         return ["png"] if len(self.asset_ids) == 1 else ["sheet", "gif"]
+
+
+class SpriteVfxRequest(BaseModel):
+    """Render a procedural effect (explosion, fire, magic...) as pixel-art frames. CPU only, no model, same input = same pixels."""
+
+    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+
+    list_only: bool = Field(default=False, alias="list")
+    find: str | None = Field(default=None, min_length=1, max_length=64)
+    preset: str | None = Field(default=None, pattern=r"^[a-z0-9][a-z0-9-]{0,63}$")
+    source: dict | None = None
+    size: list[int] | None = Field(default=None, min_length=2, max_length=2)
+    frames: int | None = Field(default=None, ge=1, le=128, strict=True)
+    name: str = Field(default="vfx", min_length=1, max_length=60, pattern=NAME)
+    sprite: SpriteSettings | None = None
+    animation: AnimationSettings = Field(default_factory=AnimationSettings)
+    outputs: list[OutputKind] | None = Field(default=None, max_length=5)
+
+    @model_validator(mode="after")
+    def one_source(self) -> "SpriteVfxRequest":
+        if self.list_only:
+            return self
+        if (self.preset is None) == (self.source is None):
+            raise ValueError("give exactly one of preset or source (or list=true)")
+        if self.size is not None and not all(1 <= v <= 256 for v in self.size):
+            raise ValueError("size must be [width, height] within 1..256")
+        return self
+
+    def effective_outputs(self, frame_count: int) -> list[str]:
+        if self.outputs:
+            return list(dict.fromkeys(self.outputs))
+        return ["png"] if frame_count == 1 else ["sheet", "gif"]

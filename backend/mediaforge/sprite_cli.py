@@ -3,6 +3,7 @@
   ./mf.sh sprite postprocess IN.png [IN2.png ...] --out DIR [--name hero] [--size 32]
         [--palette pico8|gameboy|#rrggbb,#rrggbb,...] [--colors 16] [--dither none|floyd|bayer]
         [--outline auto|#rrggbb] [--grid-pitch N] [--fps 8] [--outputs png,sheet,gif,apng,rgb565]
+  ./mf.sh sprite vfx --list [--find 火]  /  --preset NAME --out DIR [--size 64x64] [--frames 8] [--outputs sheet,gif]
   ./mf.sh sprite grid IN.png          画像のドットの格子を推定して表示する（何も書かない）
   ./mf.sh sprite palettes             同梱パレットの一覧
 
@@ -62,6 +63,15 @@ def main(argv: list[str] | None = None) -> int:
     post.add_argument("--align", choices=["foot", "none"], default="foot")
     post.add_argument("--no-loop-check", action="store_true")
     post.add_argument("--outputs", help="png,sheet,gif,apng,rgb565（既定: 1 枚=png、複数=sheet,gif）")
+    fx = sub.add_parser("vfx", help="手続き型 VFX（Pixelbolt。./mf.sh node build が要る）")
+    fx.add_argument("--list", action="store_true", help="preset の一覧を表示する")
+    fx.add_argument("--find")
+    fx.add_argument("--preset")
+    fx.add_argument("--size", help="WxH")
+    fx.add_argument("--frames", type=int)
+    fx.add_argument("--out")
+    fx.add_argument("--name", default="vfx")
+    fx.add_argument("--outputs", default="sheet,gif")
     grid = sub.add_parser("grid", help="ドットの格子を推定して表示する")
     grid.add_argument("input")
     sub.add_parser("palettes", help="同梱パレットの一覧")
@@ -69,6 +79,27 @@ def main(argv: list[str] | None = None) -> int:
     try:
         if args.command == "palettes":
             print(json.dumps(pa.BUNDLED_PALETTES, indent=2))
+            return 0
+        if args.command == "vfx":
+            from . import vfx
+            if args.list:
+                print(json.dumps(vfx.list_presets(args.find), indent=2, ensure_ascii=False))
+                return 0
+            if not args.preset or not args.out:
+                raise ValueError("--preset と --out が要る（--list で一覧）")
+            import tempfile
+            with tempfile.TemporaryDirectory(prefix="mf-vfx-cli-") as tmp:
+                size = tuple(int(v) for v in args.size.lower().split("x")) if args.size else None
+                result = vfx.render_vfx(out_dir=Path(tmp) / "o", preset=args.preset, size=size, frames=args.frames, gif=False)
+                images, durations = vfx.load_frames(result)
+            built = build_outputs(images, name=args.name, sprite=SpriteSettings(), animation=AnimationSettings(),
+                                  outputs=args.outputs.split(","), already_processed=True, durations_ms=durations)
+            out = Path(args.out)
+            out.mkdir(parents=True, exist_ok=True)
+            (out / built.primary_name).write_bytes(built.primary)
+            for member, data in built.extras.items():
+                (out / member).write_bytes(data)
+            print(json.dumps({"files": [built.primary_name, *built.extras], "checks": built.checks}, indent=2))
             return 0
         if args.command == "grid":
             print(json.dumps(pa.detect_grid(_load([args.input])[0]).as_dict(), indent=2))

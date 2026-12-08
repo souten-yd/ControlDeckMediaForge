@@ -136,6 +136,13 @@
         "permission": "workflows.run"
       },
       {
+        "id": "media.sprite.vfx",
+        "label": "Draw a pixel-art game effect such as an explosion or fire",
+        "endpoint": "/addon/v1/agent/sprite/vfx",
+        "schema_path": "/schemas/sprite-vfx-request.json",
+        "permission": "workflows.run"
+      },
+      {
         "id": "media.scene.from_image",
         "label": "Generate an experimental 3D scene from an image Asset",
         "endpoint": "/addon/v1/agent/scene/from-image",
