@@ -50,6 +50,7 @@ def build_outputs(
     images: list[Image.Image], *, name: str, sprite: SpriteSettings, animation: AnimationSettings,
     outputs: list[str], names: list[str] | None = None, already_processed: bool = False,
     durations_ms: list[int] | None = None, tags: list[ss.Tag] | None = None,
+    variant_base: Image.Image | None = None, align_variants: bool = True,
 ) -> BuiltOutputs:
     """画像（1 枚＝静止、複数＝コマ）を整えて、要求された形式をすべて作る（CPU・決定論）。"""
     if already_processed:
@@ -66,7 +67,25 @@ def build_outputs(
         frames, report = images, {"canvas": list(images[0].size), "frame_count": len(images),
                                   "anchors": [anchor_of(f) for f in images], "warnings": []}
     else:
-        frames, report = ss.process_frames(images, options_of(sprite), align=animation.align)
+        if variant_base is not None:
+            # 基準も一緒に整える（縮尺・パレット・置き場を共有する）。基準は出力のコマには入れない。
+            joined, report = ss.process_frames([variant_base, *images], options_of(sprite), align=animation.align)
+            variant_base, frames = joined[0], joined[1:]
+            report["frame_count"] = len(frames)
+            report["anchors"] = report["anchors"][1:]
+        else:
+            frames, report = ss.process_frames(images, options_of(sprite), align=animation.align)
+    variant_notes: list[dict[str, Any]] = []
+    if variant_base is not None:
+        # 差分の版は基準と同じ場所・大きさでなければ重ねて差し替えられない。ずれは整数画素で
+        # 合わせ直し（拡縮はしない）、それでも 1px 以内に収まらなければ検査が不合格にする。
+        if align_variants and variant_base.size == frames[0].size:
+            moved = [ss.align_variant(variant_base, f) for f in frames]
+            frames = [m[0] for m in moved]
+            variant_notes = [{"frame": i, "shifted_px": list(m[1])} for i, m in enumerate(moved) if m[1] != (0, 0)]
+            report["variant_alignment_shifts"] = variant_notes
+            if variant_notes:
+                report.setdefault("warnings", []).append("variant_realigned")
     single = len(frames) == 1
     extras: dict[str, bytes] = {}
     aseprite: dict[str, Any] | None = None
@@ -91,6 +110,10 @@ def build_outputs(
             extras[f"{name}.gif"] = ss.render_gif(frames, duration)
         if "apng" in outputs:
             extras[f"{name}.apng"] = ss.render_apng(frames, duration)
+    if single:
+        checks = ss.inspect_frames(frames, loop=animation.loop)
+    if variant_base is not None:
+        checks = [*checks, *ss.inspect_variants(variant_base, frames)]
     if "rgb565" in outputs:
         metas = []
         for index, frame in enumerate(frames):

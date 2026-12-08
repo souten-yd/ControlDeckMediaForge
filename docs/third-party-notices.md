@@ -24,3 +24,10 @@ MIT License・Copyright (c) 2026 PixelForge contributors。全文は
 
 Pixelbolt を動かす実行環境。nodejs.org の公式 linux-x64 を manifest（`config/node-runtime.json`）の
 サイズ・SHA-256 で固定して取得し、リポジトリには入れない。MIT License（Node.js contributors）。
+
+## sprite-forge-mcp（考え方のみ・コードは同梱しない）
+
+2D スプライトの品質の関門（閉じた背景の漏れ・差分の版の位置合わせ・透過の角・様式の固定・採用の記録）の
+考え方を、https://github.com/kitepon/sprite-forge-mcp の commit `fdb346d`（MIT License）から参考にした。
+コードは写していないので LICENSE の同梱は要らないが、出どころとして記す。詳細は
+`docs/design-game-asset-authoring.md` §8.8。
