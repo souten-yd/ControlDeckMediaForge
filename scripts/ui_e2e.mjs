@@ -52,6 +52,14 @@ const resetPrefs = () => setPrefs({ expert: false, mode: "simple", locale: "", c
 
 async function open({ width, height, scheme, locale, url = base, prepare }) {
   const context = await browser.newContext({ viewport: { width, height }, colorScheme: scheme, locale: locale === "en" ? "en-US" : "ja-JP", acceptDownloads: true });
+  // ゲーム素材（2D）は実サーバーでは使える（scripts/game2d_ui_e2e.mjs が通しで確かめる）。ここは既存の画面の確認なので、
+  // 「機能がまだ無いサーバー」の形（入口はエキスパートの中）で見る。
+  await context.route("**/api/v1/capabilities", async (route) => {
+    const response = await route.fetch();
+    const json = await response.json();
+    delete json.capabilities["sprite.generate"];
+    await route.fulfill({ response, json });
+  });
   const page = await context.newPage();
   const errors = [];
   page.on("console", (message) => { if (message.type() === "error" && !/Failed to load resource|WebSocket/.test(message.text())) errors.push(message.text().slice(0, 200)); });
