@@ -23,7 +23,7 @@ def stage_bundle_data(source: Path, destination: Path) -> None:
     bytecode is neither a release resource nor a replacement for their source.
     Never clean the checkout itself to obtain a clean release.
     """
-    for name in ("frontend", "schemas", "worker_packs", "creative", "profiles"):
+    for name in ("frontend", "schemas", "worker_packs", "creative", "profiles", "vendor"):
         shutil.copytree(
             source / name, destination / name,
             ignore=shutil.ignore_patterns("__pycache__", "*.pyc", "*.pyo"),
@@ -143,6 +143,14 @@ def main() -> int:
                 "--add-data", f"{ROOT / 'config' / 'blender-runtime-catalog.json'}:config",
                 "--add-data", f"{ROOT / 'config' / 'blender-web-runtime.json'}:config",
                 "--add-data", f"{ROOT / 'runtimes' / 'rocm-torch' / 'requirements.txt'}:runtimes/rocm-torch",
+                # 2D ゲーム素材の CPU 道具。Node と SpriteKiln の venv は本体に入れず、利用者が画面から
+                # 入れる（sprite_runtime.py）。入れるための定義・Pixelbolt 本体・例・検査の小さな門だけ同梱する。
+                "--add-data", f"{resources / 'vendor'}:vendor",
+                "--add-data", f"{ROOT / 'config' / 'node-runtime.json'}:config",
+                "--add-data", f"{ROOT / 'runtimes' / 'spritekiln' / 'requirements.txt'}:runtimes/spritekiln",
+                "--add-data", f"{ROOT / 'backend' / 'mediaforge' / 'sprite_model_scan.py'}:backend/mediaforge",
+                "--add-data", f"{ROOT / 'scripts' / 'node_runtime.py'}:scripts",
+                "--add-data", f"{ROOT / 'scripts' / 'blender_runtime.py'}:scripts",
                 str(ROOT / "scripts" / "bundle_entrypoint.py"),
             ],
             cwd=ROOT,

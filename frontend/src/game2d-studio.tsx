@@ -17,7 +17,7 @@ import {
 } from "./game2d-logic.ts";
 import { PixelCanvas, Sprite, useBoxWidth, usePixelImage } from "./game2d-pixels";
 import type {
-  Animation, ExportFormat, Game2dClient, Game2dOptions, PaletteInfo, SpriteProject, SpriteRequest, SpriteSummary, SubjectKind,
+  Animation, ExportFormat, Game2dClient, Game2dOptions, PaletteInfo, SpriteProject, SpriteRequest, SpriteSummary, SubjectKind, ToolStatus,
 } from "./game2d-types.ts";
 import { SUBJECTS } from "./game2d-types.ts";
 import * as legacy from "./legacy/workspace.js";
@@ -158,6 +158,45 @@ function Swatches({ colors, onRemove }: { colors: string[]; onRemove?: (color: s
   );
 }
 
+/* ── 道具を入れる（Node・SpriteKiln。CPU だけ・MediaForge の中だけ） ───────────
+   普段は、エフェクトを作るのに Node が無いときだけ出す。エキスパートでは未導入の道具をすべて出す。 */
+function ToolsNotice({ client, options, subject }: { client: Game2dClient; options: Game2dOptions; subject: SubjectKind }) {
+  const expert = useExpert();
+  const tools = options.tools ?? [];
+  const missing = tools.filter((tool) => tool.state !== "ready" && (expert || (subject === "effect" && tool.id === "node")));
+  const busy = tools.some((tool) => tool.state === "installing");
+  const apply = (next: ToolStatus[]) => studio.set((state) => state.options ? { options: { ...state.options, tools: next } } : {});
+  useEffect(() => {
+    if (!busy) return undefined;
+    const timer = setInterval(() => {
+      void client.tools().then((next) => {
+        const finished = (studio.get().options?.tools ?? []).some((old) => old.state === "installing" && next.find((n) => n.id === old.id)?.state === "ready");
+        if (finished) void client.options().then((loaded) => studio.set({ options: loaded })); else apply(next);
+      }).catch(() => {});
+    }, 3000);
+    return () => clearInterval(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [busy, client]);
+  if (missing.length === 0) return null;
+  return (
+    <Notice tone="info" data-g2d-tools>
+      <Stack gap={2}>
+        <strong>{t("game2d.tools.title")}</strong>
+        {missing.map((tool) => (
+          <Row key={tool.id} data-g2d-tool={tool.id}>
+            <span>{t(`game2d.tools.${tool.id}`, { mb: Math.round(tool.bytes / 1e6) })}</span>
+            <Button size="sm" type="button" disabled={tool.state === "installing"} onClick={() => void client.installTool(tool.id).then(apply).catch(() => {})}>
+              {tool.state === "installing" ? t("game2d.tools.installing") : tool.state === "failed" ? t("game2d.tools.retry") : t("game2d.tools.install")}
+            </Button>
+            {tool.state === "failed" && <span className="g2d-problem">{t("game2d.tools.failed", { message: tool.message ?? "" })}</span>}
+          </Row>
+        ))}
+        <p className="fk-hint">{t("game2d.tools.hint")}</p>
+      </Stack>
+    </Notice>
+  );
+}
+
 /* ── ①② 何を作るか・大きさと動き ─────────────────────────────────────── */
 function FormScreen({ client, options, form }: { client: Game2dClient; options: Game2dOptions; form: Form }) {
   const expert = useExpert();
@@ -283,6 +322,7 @@ function FormScreen({ client, options, form }: { client: Game2dClient; options: 
         </Stack>
       </Card>
 
+      <ToolsNotice client={client} options={options} subject={form.subject} />
       {!usable && <Notice tone="warn" actions={<Button size="sm" onClick={() => legacy.activate("settings")}>{t("fk.openSettings")}</Button>}><span data-g2d-unavailable>{t("game2d.unavailable")}</span></Notice>}
       {canceled && <Notice tone="info">{t("fk.error.canceled")}</Notice>}
       <ErrorNotice error={error} />

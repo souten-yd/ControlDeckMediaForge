@@ -144,6 +144,7 @@ from .sprite_requests import (
 )
 from .sprite_recipes import SpriteRecipeError, run_animate, run_generate
 from . import sprite_model
+from . import sprite_runtime
 from .sprite_workspace import SpriteWorkspace, SpriteWorkspaceError
 from . import vfx as sprite_vfx
 from .scene_recipes import (
@@ -3086,7 +3087,8 @@ def create_app(
         try:
             return await asyncio.to_thread(render_vfx_assets, store, request_value)
         except sprite_vfx.VfxUnavailable as exc:
-            raise HTTPException(status_code=503, detail={"code": exc.code, "hint": "run ./mf.sh node build"}) from exc
+            raise HTTPException(status_code=503, detail={"code": exc.code, "install": sprite_runtime.install_hint("node"),
+                        "hint": "install Node.js from the 2D game assets screen (道具を入れる) or run ./mf.sh node build"}) from exc
         except sprite_vfx.VfxError as exc:
             raise HTTPException(status_code=422, detail={"code": exc.code, "message": str(exc)[:300]}) from exc
         except PixelArtError as exc:
@@ -3122,7 +3124,8 @@ def create_app(
                 return await asyncio.to_thread(sprite_model.examples, req.example)
             return await asyncio.to_thread(render_model_assets, store, req)
         except sprite_model.ModelUnavailable as exc:
-            raise HTTPException(status_code=503, detail={"code": exc.code, "hint": "run ./mf.sh env build spritekiln"}) from exc
+            raise HTTPException(status_code=503, detail={"code": exc.code, "install": sprite_runtime.install_hint("spritekiln"),
+                        "hint": "install SpriteKiln from the 2D game assets screen (道具を入れる) or run ./mf.sh env build spritekiln"}) from exc
         except sprite_model.ModelError as exc:
             raise HTTPException(status_code=422, detail={"code": exc.code, "message": str(exc)[:600]}) from exc
         except PixelArtError as exc:
@@ -3232,6 +3235,16 @@ def create_app(
                 return await sprite_workspace.options()
             if name == "list":
                 return {"items": await asyncio.to_thread(sprite_workspace.list)}
+            if name == "runtime":
+                return {"tools": sprite_runtime.status()}
+            if name == "runtime_install":
+                tool = str(params.get("tool", ""))
+                if tool not in sprite_runtime.TOOLS:
+                    raise SpriteWorkspaceError("unknown_runtime_tool", "tool must be node or spritekiln")
+                tools = sprite_runtime.install(tool)
+                if tool == "node":
+                    sprite_workspace.forget_presets()
+                return {"tools": tools}
             sprite_id = str(params.get("sprite_id", ""))
             if name == "get":
                 return await asyncio.to_thread(sprite_workspace.get, sprite_id)
@@ -3257,6 +3270,21 @@ def create_app(
         """単体表示（ControlDeck を通さない）の 2D ゲーム素材。埋め込みの WebSocket `sprites.<name>` と同じ関数。"""
         reject_host_paths(payload)
         return await sprite_rpc(name, payload)
+
+    @app.get("/api/v1/sprite/runtime")
+    async def api_sprite_runtime() -> dict[str, Any]:
+        """Node・SpriteKiln の入っている状態（ready / installing / failed / missing）。"""
+        return {"tools": sprite_runtime.status()}
+
+    @app.post("/api/v1/sprite/runtime/{tool}")
+    async def api_sprite_runtime_install(tool: str) -> dict[str, Any]:
+        """道具を入れる仕事を始める（固定の版・SHA-256 だけ。入っていれば何もしない）。状態は GET で見る。"""
+        if tool not in sprite_runtime.TOOLS:
+            raise HTTPException(status_code=404, detail={"code": "unknown_runtime_tool"})
+        tools = sprite_runtime.install(tool)
+        if tool == "node":
+            sprite_workspace.forget_presets()
+        return {"tools": tools}
 
     @app.post("/api/v1/sprite/postprocess")
     async def api_sprite_postprocess(request: Request) -> dict[str, Any]:

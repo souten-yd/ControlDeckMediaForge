@@ -29,6 +29,7 @@ from PIL import Image
 
 from . import pixelart as pa
 from . import spritesheet as ss
+from . import sprite_runtime
 from . import vfx as sprite_vfx
 from .domain import ErrorDetail, JobRequest, JobStatus
 from .sprite_motion import MOTIONS
@@ -116,6 +117,10 @@ class SpriteWorkspace:
             task.cancel()
         await asyncio.gather(*self._tasks.values(), return_exceptions=True)
 
+    def forget_presets(self) -> None:
+        """Node を入れた直後に、次の options で preset を読み直させる。"""
+        self._presets = None
+
     # ── 選べるもの ──────────────────────────────────────────────────────────
     async def options(self) -> dict[str, Any]:
         if self._presets is None:
@@ -141,7 +146,7 @@ class SpriteWorkspace:
                         for name, frames, subjects, presets_for, procedural in ACTION_TABLE],
             "candidate_counts": [1, 2, 4, 6, 8], "default_candidates": 4,
             "outlines": ["none", "auto"], "dithers": ["none", "floyd", "bayer"],
-            "effect_presets": presets, "export_formats": EXPORT_FORMATS, "export_scales": EXPORT_SCALES,
+            "effect_presets": presets, "tools": sprite_runtime.status(), "export_formats": EXPORT_FORMATS, "export_scales": EXPORT_SCALES,
         }
 
     # ── 一覧・1 件 ──────────────────────────────────────────────────────────

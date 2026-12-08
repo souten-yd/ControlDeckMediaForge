@@ -17,10 +17,10 @@ import subprocess
 import tempfile
 from typing import Any
 
-REPOSITORY_ROOT = Path(__file__).resolve().parents[2]
-RUNTIME_ROOT = REPOSITORY_ROOT / "runtimes" / "spritekiln"
+from .config import REPOSITORY_ROOT
+from .sprite_runtime import KILN_ROOT as RUNTIME_ROOT
 PYTHON = RUNTIME_ROOT / ".venv" / "bin" / "python"
-SCAN_SCRIPT = Path(__file__).with_name("sprite_model_scan.py")
+SCAN_SCRIPT = REPOSITORY_ROOT / "backend" / "mediaforge" / "sprite_model_scan.py"  # bundle は同じ相対位置へ同梱
 EXAMPLES_DIR = REPOSITORY_ROOT / "vendor" / "spritekiln-examples"
 EXPECTED_VERSION = "0.4.0"
 
@@ -53,7 +53,7 @@ def _scrub(text: str, *roots: Path) -> str:
 
 def _run(args: list[str], *, cwd: Path, timeout: float) -> tuple[int, str, str]:
     if not PYTHON.is_file():
-        raise ModelUnavailable("SpriteKiln runtime is missing; run ./mf.sh env build spritekiln")
+        raise ModelUnavailable("SpriteKiln runtime is missing; install it from the 2D game assets screen or run ./mf.sh env build spritekiln")
     env = {
         "PATH": "/usr/bin:/bin", "HOME": str(cwd), "PYTHONHASHSEED": "0", "NO_COLOR": "1",
         "NUMBA_CACHE_DIR": str(RUNTIME_ROOT / ".numba-cache"), "NUMBA_NUM_THREADS": MAX_THREADS,
@@ -218,7 +218,7 @@ def review(yaml_text: str, *, directions: list[str] | None = None, animations: l
 def _data_dir() -> Path:
     found = sorted((RUNTIME_ROOT / ".venv" / "lib").glob("python3*/site-packages/spritekiln/data"))
     if not found:
-        raise ModelUnavailable("SpriteKiln runtime is missing; run ./mf.sh env build spritekiln")
+        raise ModelUnavailable("SpriteKiln runtime is missing; install it from the 2D game assets screen or run ./mf.sh env build spritekiln")
     return found[0]
 
 
