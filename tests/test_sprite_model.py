@@ -55,6 +55,17 @@ def test_oversized_yaml_is_refused() -> None:
 
 
 @needs_kiln
+def test_example_bare_name_resolves() -> None:
+    """目的: OpenCode から `example:"knight"` と名前だけ渡して失敗した実害の再発防止（根拠: 実機の失敗）。
+    名前だけで example:/template:/kit: に解決し、曖昧・未知は一覧つきのエラーにする。"""
+    assert sprite_model.examples("knight")["name"] == "example:knight"
+    assert sprite_model.examples("humanoid")["name"] == "template:humanoid"
+    with pytest.raises(sprite_model.ModelInvalid, match="choose from"):
+        sprite_model.examples("no_such_thing")
+    with pytest.raises(sprite_model.ModelInvalid, match="choose from"):
+        sprite_model.examples("../../etc/passwd")
+
+
 def test_schema_and_examples() -> None:
     assert "json_schema" in sprite_model.schema()
     assert "Spec reference" in sprite_model.schema("spec")["text"]

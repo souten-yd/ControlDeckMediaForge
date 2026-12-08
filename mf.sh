@@ -130,10 +130,13 @@ ensure_env() {
   if [ ! -f "$stamp" ] || [ "$(cat "$stamp")" != "$current" ]; then
     info "installing $label dependencies"
     "$target/bin/pip" install --quiet --upgrade pip
+    local hash_flag=()
+    # hash つきの要求（spritekiln）は --require-hashes で入れる（hash が違えば入れない）。
+    grep -q -- '--hash=sha256:' "$requirements" && hash_flag=(--require-hashes)
     if [ "$install_mode" = verbose ]; then
-      "$target/bin/pip" install --progress-bar on -r "$requirements"
+      "$target/bin/pip" install --progress-bar on "${hash_flag[@]}" -r "$requirements"
     else
-      "$target/bin/pip" install --quiet -r "$requirements"
+      "$target/bin/pip" install --quiet "${hash_flag[@]}" -r "$requirements"
     fi
     printf '%s\n' "$current" > "$stamp"
   else

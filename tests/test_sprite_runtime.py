@@ -55,3 +55,18 @@ def test_install_routes_validate_the_tool_and_report_state(monkeypatch, tmp_path
         assert reply.status_code == 200 and started == ["node", "spritekiln"]
         assert client.post("/workspace-api/sprites/runtime_install", json={"tool": "x"}).status_code == 422
         assert {t["id"] for t in client.post("/workspace-api/sprites/options", json={}).json()["tools"]} == {"node", "spritekiln", "sam3"}
+
+
+def test_spritekiln_requirements_are_hash_pinned_and_installed_with_require_hashes() -> None:
+    """目的: SpriteKiln の pip 依存を版と sha256 で固定し、差し替え・改ざんを入れない（根拠: 出力の画素が版で変わる・供給網）。
+    全行が `==` で固定され `--hash=sha256:` を持つこと、pip 呼び出しに --require-hashes が付くことを確かめる。"""
+    import re
+    import inspect
+
+    text = sprite_runtime.KILN_REQUIREMENTS.read_text(encoding="utf-8")
+    logical = [ln for ln in re.sub(r"\\\n", " ", text).splitlines() if ln.strip() and not ln.lstrip().startswith("#")]
+    assert len(logical) >= 6
+    for line in logical:
+        assert re.match(r"^[A-Za-z0-9_.-]+==[0-9][^ ]* ", line), line
+        assert re.search(r"--hash=sha256:[0-9a-f]{64}", line), line
+    assert "--require-hashes" in inspect.getsource(sprite_runtime._install_spritekiln)

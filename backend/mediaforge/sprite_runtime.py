@@ -177,7 +177,7 @@ def _install_spritekiln(phase) -> None:
         phase("creating")
         subprocess.run([_system_python(), "-m", "venv", str(venv)], timeout=300, check=True, capture_output=True)
         phase("installing")
-        done = subprocess.run([str(venv / "bin" / "pip"), "install", "--quiet", "-r", str(KILN_REQUIREMENTS)],
+        done = subprocess.run([str(venv / "bin" / "pip"), "install", "--quiet", "--require-hashes", "-r", str(KILN_REQUIREMENTS)],
                               timeout=3600, check=False, capture_output=True, text=True, stdin=subprocess.DEVNULL)
         if done.returncode != 0:
             shutil.rmtree(venv, ignore_errors=True)

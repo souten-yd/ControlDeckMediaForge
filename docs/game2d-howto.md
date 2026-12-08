@@ -35,7 +35,7 @@ SpriteKiln（MIT）を専用の環境で呼ぶ（先に入れる: 画面の「�
 `op=validate`（エラーは行・桁つき）→ `op=render` を `draft=true`・`directions` を絞って → コンタクトシートを見て直す → 仕上げは全方向で `draft` なしの `render`。
 絵を見られないときは `op=review`（値・コントラスト・材質ごとの画素の数値）。YAML は文字列で渡す（パスは受けない。`palette`/`extends`/`use.kit` は組み込みの名前だけ。独自の色は `ramps:`）。
 出力: 主は atlas PNG（動作×方向で 1 行）。zip に Aseprite 互換 JSON（`frames` 配列・`frameTags`=`<動作>_<方向>`・足元 `meta.slices[anchor].pivot`・`spritekiln` ブロックにイベント／ソケット（銃口など）／時間）・法線・発光・QA・GIF。
-権利留保の見本（templar・huntress・mine）は同梱しない。CC0 の例（knight・gargula）とテンプレート・キットは `op=examples`。
+権利留保の見本（templar・huntress・mine）は同梱しない。CC0 の例（knight・gargula）とテンプレート・キットは `op=examples`。 名前だけ（`example:"knight"`）でも通る。複数に当たるときは候補つきのエラー。
 
 ## CLI（サーバー・GPU 不要）
 
