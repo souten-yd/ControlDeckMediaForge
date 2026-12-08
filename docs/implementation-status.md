@@ -1,5 +1,30 @@
 # Media Forge implementation status
 
+## 2026-12-08 ゲーム素材（2D）の画面（見本で動く。サーバーの API は未接続・未マージ）
+
+branch feat/game2d-ui（base 556982c）、PR #673。作る → 「ゲーム素材（2D）」の入口と、5 段の画面（何を作るか → 大きさ・パレット・
+向き・動作 → 候補を選ぶ → 動きを確かめる → 書き出す）を React + Forge UI Kit で足した。決めたことは
+[design-workspace-ux.md](design-workspace-ux.md) の「ゲーム素材（2D）の画面」。機能の中身は feat/game2d-core（§8）で、この画面は
+**まだ繋がっていない**。§8 に無いもの（素材を束ねる単位と一覧・コマの編集の保存・埋め込み用の RPC 名・capability 名）は
+`frontend/src/game2d-types.ts` に提案として書いた。backend は触っていない。
+
+実行して観測したこと（別ポート 19141・空の data dir・fake worker。稼働中の 9130 と ControlDeck には触れていない。GPU 不使用）:
+- `node frontend/build.mjs --check`: 型・辞書・成果物の古さ、合格。
+- `node scripts/game2d_ui_e2e.mjs`: 104 項目合格（PC 1280・390・320px、ライト / ダーク、日英、順番待ちと中止、失敗、
+  エキスパート、機能が無いサーバー）。絵は画面の中の見本（`game2d-demo.ts`。乱数の図形）。canvas の画素を読み、
+  整数倍・中間色なし・升の中が 1 色であること、シートの PNG と JSON が落ちて外したコマが JSON に入らないことを確かめた。
+- `node scripts/ui_e2e.mjs`（既存の画面）: 2 回流し、1 回目は 178 合格・1 不合格（入口の数の検査。この変更に合わせて直した）、
+  2 回目は 180 合格・1 不合格（「英語: 設定に日本語が残っていない」— 管理中 0 B · 空き …）。後者は 1 回目には出ておらず、原因は未調査。
+- `./mf.sh tests run --suite backend`: 判定 合格（新しく落ちた 0）。`--suite node`: 判定 合格（既知の失敗 1 件を通過）。
+  backend は、言葉を §8.3 に合わせる直し（frontend だけ）の前の版で流した。その後 `pytest tests/test_ui_redesign.py`（22 件）と
+  node・E2E は流し直して合格。
+
+NOT TESTED:
+- 本物の生成・動き作り・GIF / APNG / RGB565 の書き出し（API 未接続。見本はシートだけを作る）。
+- ControlDeck の中（不透明 origin の iframe・`/game2d` の route.sync・`host.file.export`）。
+- 全体のライブラリのカードからこの画面を開く道（`item.game2d.sprite_id` を返すサーバーがまだ無い）。
+- 実機のスマホ。
+
 ## 2026-11-30 画面の刷新 0.34.0（共通の UI キット。署名済み bundle まで。未 push・未公開・未導入）
 
 branch feat/ui-redesign（base 79527ca）。SonicForge 0.7.0 と同じ Forge UI Kit 1.0.0 に載せ替えた。
