@@ -222,7 +222,15 @@ def test_model_catalog_adds_trusted_presentation_metadata(tmp_path: Path):
         # 出ない（capabilities が image.matting だけである）。
         "BiRefNet Lite 切り抜き",
         "Qwen-Image-2.1 Q8 (Vulkan / Research)",
+        # sprite-forge 移植の 2 本。Anima は Vulkan（非商用ライセンスの同意が要る gated）、
+        # JoyAI は ROCm の複数参照編集（Apache-2.0・外部）。どちらも手動選択のみ。
+        "Anima 2B (Base v1.0 / Turbo v1.1, Vulkan)",
+        "JoyAI-Image-Edit-Plus 16B (複数参照の編集)",
     ]
+    anima = next(item for item in images if item["id"] == "circlestone-labs/Anima")
+    assert anima["gated"] is True and "Non-Commercial" in anima["license_notice"]
+    joy = next(item for item in images if item["id"].startswith("jdopensource/JoyAI"))
+    assert joy["gated"] is False
     assert all(item["source"]["revision"] == item["revision"] for item in images)
     assert all("path" not in item for item in response.json()["items"])
 
