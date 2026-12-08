@@ -56,11 +56,16 @@ def process_frames(
         found = sorted(g.x.pitch for g in grids if g.detected)
         if found and pitch is None:
             pitch = found[len(found) // 2]
-            if len(found) < len(rgba):
-                warnings.append("grid_not_detected_in_some_frames")
             grids = [pa.detect_grid(im, pitch=pitch) for im in rgba]
+            if len(found) < len(rgba):
+                # 検出できなかったコマ（暗い絵など）は、ほかのコマの幅の等間隔の格子で切る。
+                grids = [g if g.detected else pa.uniform_grid(im.size, pitch) for im, g in zip(rgba, grids, strict=True)]
+                warnings.append(f"grid_estimated_from_other_frames:{pitch:g}")
         elif not found:
+            # どのコマでも検出できない。寸法からは推定せず、切らずに進む。
             warnings.append("grid_not_detected")
+            if pitch is None:
+                warnings.append("grid_pitch_hint:sprite.grid_pitch を指定すると幅を固定できる")
     cells = []
     for im, grid in zip(rgba, grids or [None] * len(rgba), strict=True):
         cells.append(pa.binarize_alpha(pa.snap_to_grid(im, grid) if grid is not None else im))
@@ -119,6 +124,7 @@ def process_frames(
     # 4. 置く。align=foot は各コマの足元を同じ点へ、none は同じ左上へ。
     placed: list[Image.Image] = []
     anchors: list[dict[str, float]] = []
+    clipped_total = 0
     reference: tuple[float, int] | None = None
     for f in quantized:
         if align == "none":
@@ -129,14 +135,18 @@ def process_frames(
             placed.append(frame)
             anchors.append({"x": ax, "y": float(ay)})
             continue
-        frame, point = pa.place_on_canvas(f, canvas, anchor=options.anchor, margin=options.margin,
-                                          reference=reference)
+        frame, point, clipped = pa.place_with_clip(f, canvas, anchor=options.anchor, margin=options.margin,
+                                                   reference=reference)
+        clipped_total += clipped
         if reference is None:
             reference = (point["x"], int(point["y"]))
         placed.append(frame)
         anchors.append(point)
+    if clipped_total:
+        warnings.append(f"sprite_clipped:{clipped_total}")
     used = sorted({px[:3] for f in placed for px in pixels(f) if px[3] >= ALPHA_THRESHOLD})
     return placed, {
+        "clipped_pixels": clipped_total,
         "grid_pitch": None if not grids else round(pitch or 1.0, 3),
         "canvas": list(canvas),
         "scale": round(scale, 4),

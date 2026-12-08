@@ -31,6 +31,8 @@ MAX_MESSAGE_BYTES = 1024 * 1024
 # 載せ方。`cpu` は ControlDeck の broker が host（システムRAM）を割り当てたときの
 # もので、VRAM を確保しない（docs/design-ai-resource-broker.md §0）。カタログは
 # GPU 前提の値しか宣言しない。`cpu` は要求ごとに core が入れる。
+# 結果の model に載せる項目。worker を単体で呼ぶ経路（評価・benchmark）でも、要求に全部入れる。
+REQUIRED_MODEL_FIELDS = ("version", "weights_hash", "license")
 DEVICE_MODES = frozenset({"full_device", "direct_device_map", "cpu_offload", "cpu"})
 
 
@@ -172,6 +174,10 @@ class ImageWorker:
         output_dir_value = payload.get("worker_output_dir")
         if not isinstance(model, dict) or not isinstance(request, dict):
             raise ValueError("worker request is missing model or request")
+        # 結果に載せる項目は、重い生成の前に確かめる（生成の後で KeyError になると絵が無駄になる）。
+        missing = [key for key in REQUIRED_MODEL_FIELDS if model.get(key) in (None, "")]
+        if missing:
+            raise ValueError(f"worker model is missing required fields: {', '.join(missing)}")
         model_path = _contained(self.model_root, model.get("path"), "model path")
         output_dir = Path(str(output_dir_value)).resolve()
         if not output_dir.is_relative_to(self.work_root.resolve(strict=True)):
