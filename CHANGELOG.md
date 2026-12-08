@@ -1,6 +1,43 @@
 # CHANGELOG
 
-MediaForge の変更の記録（新しい順）。0.33.24 までの各版は `docs/release-v*.md` にある。
+MediaForge の変更の記録（新しい順）。0.33.24 までの各版は `docs/release-v*.md` にある。0.35.0 以降は版ごとの記録を `docs/release-v*.md` にも置く。
+
+## 0.35.0 — ゲーム素材（2D）: ドット絵のスプライト・アニメーション・エフェクト・3D モデルからの絵
+
+ゲーム用の 2D 素材を作る機能を足した。画面は 作る → **ゲーム素材（2D）**。OpenCode・MCP からも同じ道具で使える。
+既存の画像・3D・動画の機能、公開契約（addon.json の contribution・schemas・asset / provenance）は変えていない。
+DB の変更は無く、0.34.0 へ戻しても作った素材は残る。
+
+### できること
+- **ドット絵のスプライトを作る**（画面・`media.sprite.generate`）: 説明の文から候補を作り、気に入った 1 枚を選ぶ。
+  大きさ・パレット（同梱・自動・自分の色）・向き（1 / 4 / 8）・輪郭線・ディザを選べる（細かい設定はエキスパート）。
+  GPU が要る（画像生成と同じ。LLM が GPU を使っているときは順番を待つ）。
+- **動きを付ける**（`media.sprite.animate`）: 選んだ 1 枚から、歩く・待つ・攻撃などの動作ごとのコマを作る。
+  手続きで作る動きは GPU が要らない。キーフレームから絵を直して作る動きは GPU が要る。コマの並び替え・外す・長さ・ループを画面で直せる。
+- **既存の画像をドット絵に整える**（`media.sprite.postprocess`、CPU だけ）: 大きさ・パレット・輪郭・ディザ、
+  シート PNG・JSON（Aseprite 形式）・GIF・APNG・RGB565（M5Stack などの小さな画面向け）・zip で書き出す。
+- **手続き型のエフェクト**（`media.sprite.vfx`、CPU だけ・Pixelbolt）: 爆発・炎・水などの preset（124 種）と、JSON のレシピから、同じ入力なら同じ画素で作る。
+- **3D モデルからドット絵**（`media.sprite.model`、CPU だけ・SpriteKiln）: YAML で書いた 3D モデルを 8 方向・横向きで描く。
+  CC0 の見本（knight・gargula）と書き方の手引きを引ける。
+- 作ったものには**品質の関門**がかかる（色数・大きさ・透明・コマの揃いなどを数値で確かめ、外れは警告として残す）。
+
+### 入れ方（本番）
+- **Node.js 22（約 31 MB）と SpriteKiln の環境（約 150 MB・PyPI から）は、最初から入っていない**。
+  画面の ゲーム素材（2D）で、エフェクトを選んだとき（またはエキスパート）に出る「道具を入れる」から入れる。
+  MediaForge の中（feature data の `runtimes/`）だけに入り、取得は固定の版・SHA-256 を確かめてから使う。
+- 入れる方法は 3 つで同じ結果になる: 画面、`POST /api/v1/sprite/runtime/node`・`/spritekiln`（状態は `GET /api/v1/sprite/runtime`）、
+  ソースの checkout の `./mf.sh node build`・`./mf.sh env build spritekiln`。
+- 入っていないときの `media.sprite.vfx`・`media.sprite.model` は 503 と、何を入れれば使えるか（`install`）を返す。
+- SpriteKiln の環境づくりにはシステムの Python 3.11 以上と、PyPI へつながるネットワークが要る。
+
+### GPU が要るもの・要らないもの
+- 要る: スプライトの候補づくり（画像生成）、キーフレームの動き。
+- 要らない（CPU だけ）: 整える（postprocess）・エフェクト（vfx）・3D モデル（model）・手続きの動き。
+
+### まだのもの
+- **Anima**（アニメ調の画像モデル、Vulkan）: カタログには載っているが、ライセンスの同意が済むまで入れられない（gated）。
+- **JoyAI**（ROCm・実験的）・**ドット絵の LoRA**・**SAM 3 によるマスク**: 部品とカタログはあるが、実機での測定が済んでおらず、既定では使わない。
+  SAM 3 のモデルは未配線。
 
 ## 0.34.0 — 画面の刷新（共通の UI キット・SonicForge と同じ形）
 
