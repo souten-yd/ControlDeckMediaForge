@@ -21,7 +21,7 @@ ALLOWED: dict[str, tuple[type, tuple[Any, ...] | None]] = {
     "expert": (bool, None),
     # 画面の言語を自分で選んだとき。空は「ControlDeck（単体ならブラウザ）に合わせる」。
     "locale": (str, ("", "ja", "en")),
-    "create_media": (str, ("image", "photo", "video", "3d")),
+    "create_media": (str, ("image", "photo", "video", "3d", "game2d")),
     "last_preset": (str, ("square", "landscape", "portrait", "wide", "tall", "cinema", "custom")),
     "last_count": (int, (1, 2, 3, 4, 5, 6, 7, 8)),
     "last_custom_width": (int, None),

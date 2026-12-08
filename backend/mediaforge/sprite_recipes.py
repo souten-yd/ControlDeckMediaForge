@@ -111,17 +111,20 @@ def _open(store: Any, asset_id: str) -> Image.Image:
 
 
 def _publish(store: Any, built: Any, *, name: str, parents: list[str], operation: str, intent: str,
-             parameters: dict[str, Any], seed: int, extra: dict[str, Any]) -> dict[str, Any]:
+             parameters: dict[str, Any], seed: int, extra: dict[str, Any],
+             tag: dict[str, Any] | None = None, job_id: str | None = None) -> dict[str, Any]:
     request = JobRequest(operation="asset.pack", intent=intent,
                          inputs=[AssetInput(asset_id=a) for a in parents[:32]], constraints={"sprite_recipe": operation})
     result = publish(store, built, request=request, parent_asset_ids=parents, operation=operation,
-                     intent=intent, parameters=parameters, seed=seed,
-                     extra_postprocessing=["sprite.recipe"], model_id="media-forge/sprite-recipe")
+                     intent=intent, parameters={**parameters, **(tag or {})}, seed=seed,
+                     extra_postprocessing=["sprite.recipe"], model_id="media-forge/sprite-recipe",
+                     job_id=job_id, finish_job=job_id is None)
     return {**result, **extra}
 
 
 async def run_generate(store: Any, run: Run, value: SpriteGenerateRequest, *, enhanced: str | None = None,
-                       warnings: list[str] | None = None) -> dict[str, Any]:
+                       warnings: list[str] | None = None, tag: dict[str, Any] | None = None,
+                       job_id: str | None = None) -> dict[str, Any]:
     prompt = enhanced or value.prompt
     if value.base_asset_id:
         base = value.base_asset_id
@@ -160,10 +163,12 @@ async def run_generate(store: Any, run: Run, value: SpriteGenerateRequest, *, en
     return _publish(store, built, name=value.name, parents=parents, operation="sprite.turnaround",
                     intent=f"Sprite turnaround: {value.prompt[:200]}", seed=value.seed,
                     parameters={"directions": order, "mirror_left": value.mirror_left, "sprite": value.sprite.model_dump(mode="json")},
-                    extra={"source_asset_id": base, "directions": order, "warnings": warnings or []})
+                    extra={"source_asset_id": base, "directions": order, "warnings": warnings or []},
+                    tag=tag, job_id=job_id)
 
 
-async def run_animate(store: Any, run: Run, value: SpriteAnimateRequest) -> dict[str, Any]:
+async def run_animate(store: Any, run: Run, value: SpriteAnimateRequest, *, tag: dict[str, Any] | None = None,
+                      job_id: str | None = None) -> dict[str, Any]:
     loop = value.action in LOOPING
     animation = value.animation if "loop" in value.animation.model_fields_set else value.animation.model_copy(
         update={"loop": loop})
@@ -183,7 +188,7 @@ async def run_animate(store: Any, run: Run, value: SpriteAnimateRequest) -> dict
         return _publish(store, built, name=value.name, parents=[value.base_asset_id], operation="sprite.animate",
                         intent=f"Sprite animate ({motion})", seed=value.seed,
                         parameters={"action": value.action, "motion": motion, "frames": count},
-                        extra={"method": "procedural"})
+                        extra={"method": "procedural"}, tag=tag, job_id=job_id)
     base_size = store.get_asset(value.base_asset_id)
     if (base_size.width or 0) < 256 or (base_size.height or 0) < 256:
         raise SpriteRecipeError(
@@ -215,4 +220,4 @@ async def run_animate(store: Any, run: Run, value: SpriteAnimateRequest) -> dict
                     intent=f"Sprite animate ({value.action})", seed=value.seed,
                     parameters={"action": value.action, "poses": poses, "sprite": value.sprite.model_dump(mode="json"),
                                 "adoption": adoption},
-                    extra={"method": "keyframes", "frame_asset_ids": frames_assets})
+                    extra={"method": "keyframes", "frame_asset_ids": frames_assets}, tag=tag, job_id=job_id)

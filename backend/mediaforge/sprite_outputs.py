@@ -136,8 +136,12 @@ def publish(
     operation: str, intent: str, parameters: dict[str, Any],
     job_id: str | None = None, seed: int = 0, extra_postprocessing: list[str] | None = None,
     model_id: str = "media-forge/sprite-postprocess",
+    finish_job: bool = True,
 ) -> dict[str, Any]:
-    """出力を asset（主の PNG ＋ 束ねた zip）として登録する。job を渡さなければ作る。"""
+    """出力を asset（主の PNG ＋ 束ねた zip）として登録する。job を渡さなければ作る。
+
+    `finish_job=False` は、渡した job が複数の出力をまとめる親（画面の「候補作り」など）のとき。
+    終わりの印は親が付ける。"""
     if job_id is None:
         job_id = store.create_job(request, initial_status=JobStatus.RUNNING, initial_phase="sprite").id
     root = contained(store.work_dir, store.work_dir / f"{job_id}-sprite")
@@ -193,15 +197,17 @@ def publish(
                 provenance_id=zprov.id, created_at=now,
             ), zprov, zip_path)
             asset_ids.append(zid)
-        store.update_job(job_id, status=JobStatus.SUCCEEDED, progress=1, asset_ids=asset_ids)
+        if finish_job:
+            store.update_job(job_id, status=JobStatus.SUCCEEDED, progress=1, asset_ids=asset_ids)
         return {
             "job_id": job_id, "status": "succeeded", "asset_ids": asset_ids, "files": files,
             "report": built.report,
             "checks": [{"validator": c["validator"], "status": c["status"]} for c in built.checks],
         }
     except Exception as exc:
-        store.update_job(job_id, status=JobStatus.FAILED, progress=1,
-                         error=ErrorDetail(code="sprite_publish_failed", message=str(exc)[:300]))
+        if finish_job:
+            store.update_job(job_id, status=JobStatus.FAILED, progress=1,
+                             error=ErrorDetail(code="sprite_publish_failed", message=str(exc)[:300]))
         raise
     finally:
         shutil.rmtree(root, ignore_errors=True)

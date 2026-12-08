@@ -23,3 +23,7 @@ export function anythingInstalled(): boolean;
 export function capabilityState(name: string): string;
 export function hiddenCreateSettings(): string[];
 export function resetHiddenCreateSettings(): void;
+/** この端末へ保存する（共有シートかダウンロード）。経過は note の文に出す。 */
+export function saveToDevice(assetId: string, options?: { note?: HTMLElement; name?: string }): Promise<boolean>;
+/** ControlDeck のプロジェクトへ書き出す。経過は note の文に出す。 */
+export function exportAsset(assetId: string, options?: { note?: HTMLElement; name?: string }): Promise<void>;
