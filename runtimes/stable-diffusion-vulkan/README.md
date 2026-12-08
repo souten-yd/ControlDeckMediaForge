@@ -57,3 +57,33 @@ Qwen is a manual-only research configuration. The existing FLUX default and
 ROCm Python dependencies remain unchanged. Only capabilities and dimensions
 which pass the [evaluation](../../docs/implementation/qwen-image-21-vulkan-20260922.md)
 may be promoted in the catalog.
+
+## Anima-Control-Pose patch (separate build)
+
+`patches/anima-control-6dcb5bb.patch` adds pose control for Anima on top of the same commit
+`6dcb5bbd4278aa8f6d851f7515e87555f8e757b7` (about 120 added lines in `anima.hpp`, `model.hpp`
+and `diffusion_engine.cpp`; upstream has no equivalent PR). It is a **separate build**; the
+unpatched `97d2990` and `6dcb5bb` builds stay as they are.
+
+```sh
+git -C source switch -c anima-control 6dcb5bbd4278aa8f6d851f7515e87555f8e757b7
+git -C source apply ../patches/anima-control-6dcb5bb.patch   # sha256 of the patch is recorded in runtime.json
+# then build exactly as above into build-animactl/
+```
+
+How it works: the skeleton image given with `--control-image` is VAE-encoded once, patchified
+(`c, m, n` order, the same as the DiT patch embed), multiplied by the adapter's
+`control_embedder.proj` (`Linear 64 -> 2048`) on the host, scaled by `--control-strength`, and
+added to the patch-embed output. The adapter file is named by the environment variable
+`SD_ANIMA_CONTROL_EMBEDDER`; its rank-16 LoRA half is an ordinary LoRA for `--lora-model-dir`.
+Without the variable the build behaves exactly like stock `6dcb5bb`.
+
+The adapter weights (`xihye/Anima-Control-Pose`) carry the CircleStone non-commercial license
+inherited from Anima. Do not bundle or redistribute them.
+
+CPU check (2026-12-08, Turbo v1.1, 512x512, 8 steps, `--backend CPU`, no GPU used, about 3.5 minutes
+per image): with the adapter's LoRA half the loader reports `1016 / 1018` LoRA tensors applied (the
+two left are exactly `control_embedder.proj.{weight,bias}`), the log shows
+`anima control: strength 1.00, 1024 tokens`, and the same seed gives a different picture with
+strength 1 than with strength 0. Pose adherence itself is NOT yet judged; that needs a real DWPose
+skeleton and the GPU run.
