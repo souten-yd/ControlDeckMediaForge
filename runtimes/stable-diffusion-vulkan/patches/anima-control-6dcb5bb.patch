@@ -1,0 +1,245 @@
+diff --git a/src/model/diffusion/anima.hpp b/src/model/diffusion/anima.hpp
+index a8977c9..591ddd9 100644
+--- a/src/model/diffusion/anima.hpp
++++ b/src/model/diffusion/anima.hpp
+@@ -4,15 +4,109 @@
+ #include <algorithm>
+ #include <cinttypes>
+ #include <cmath>
++#include <cstdint>
++#include <cstdlib>
++#include <fstream>
++#include <string>
+ #include <memory>
+ #include <utility>
+ #include <vector>
+ 
++#include "json.hpp"
+ #include "model/common/block.hpp"
+ #include "model/common/rope.hpp"
+ #include "model/diffusion/flux.hpp"
+ #include "model/diffusion/model.hpp"
+ 
++
++namespace Anima {
++    // Anima-Control-Pose (xihye/Anima-Control-Pose, CircleStone non-commercial license).
++    // The adapter adds ControlEmbedder(control_latent) to the x_embedder output:
++    //   tokens = strength * (W @ patchify(control_latent) + b),  W: [2048, 16*2*2], b: [2048]
++    // The rank-16 LoRA half of the same file is an ordinary LoRA and is loaded with --lora-model-dir.
++    // Weights are read here, on the host, from SD_ANIMA_CONTROL_EMBEDDER (a safetensors path).
++    struct ControlEmbedderWeights {
++        std::vector<float> weight;  // [out][in], row-major
++        std::vector<float> bias;
++        int64_t out_features = 0;
++        int64_t in_features  = 0;
++    };
++
++    inline bool load_control_embedder(const std::string& path, ControlEmbedderWeights& out) {
++        std::ifstream f(path, std::ios::binary);
++        if (!f) {
++            return false;
++        }
++        uint64_t n = 0;
++        f.read(reinterpret_cast<char*>(&n), 8);
++        if (!f || n == 0 || n > (1u << 28)) {
++            return false;
++        }
++        std::string header(n, '\0');
++        f.read(header.data(), static_cast<std::streamsize>(n));
++        nlohmann::json j = nlohmann::json::parse(header, nullptr, false);
++        if (j.is_discarded()) {
++            return false;
++        }
++        auto read = [&](const char* name, std::vector<float>& dst, std::vector<int64_t>& shape) {
++            if (!j.contains(name) || j[name].value("dtype", "") != "F32") {
++                return false;
++            }
++            shape                 = j[name]["shape"].get<std::vector<int64_t>>();
++            auto offsets          = j[name]["data_offsets"].get<std::vector<uint64_t>>();
++            const uint64_t bytes  = offsets[1] - offsets[0];
++            dst.resize(bytes / sizeof(float));
++            f.seekg(static_cast<std::streamoff>(8 + n + offsets[0]));
++            f.read(reinterpret_cast<char*>(dst.data()), static_cast<std::streamsize>(bytes));
++            return static_cast<bool>(f);
++        };
++        std::vector<int64_t> ws, bs;
++        if (!read("diffusion_model.control_embedder.proj.weight", out.weight, ws) ||
++            !read("diffusion_model.control_embedder.proj.bias", out.bias, bs) || ws.size() != 2 || bs.size() != 1 ||
++            ws[0] != bs[0]) {
++            return false;
++        }
++        out.out_features = ws[0];
++        out.in_features  = ws[1];
++        return out.in_features == 16 * 2 * 2;
++    }
++
++    // latent: sd::Tensor shape [W, H, 16, 1]. Returns [out_features, h*w, 1] (ggml ne order), tokens row-major with
++    // x fastest, matching DiT::patchify (patch_last): input index = c*4 + m*2 + n (m: row in patch, n: column).
++    inline sd::Tensor<float> compute_control_tokens(const sd::Tensor<float>& latent,
++                                                    const ControlEmbedderWeights& e,
++                                                    float strength) {
++        const int64_t W = latent.shape()[0], H = latent.shape()[1], C = latent.shape()[2];
++        GGML_ASSERT(C == 16);
++        const int64_t w = (W + 1) / 2, h = (H + 1) / 2, out = e.out_features;
++        sd::Tensor<float> tokens({out, h * w, 1});
++        const float* src = latent.data();
++        std::vector<float> in(e.in_features);
++        for (int64_t py = 0; py < h; py++) {
++            for (int64_t px = 0; px < w; px++) {
++                for (int64_t c = 0; c < C; c++) {
++                    for (int m = 0; m < 2; m++) {
++                        for (int k = 0; k < 2; k++) {
++                            const int64_t y = py * 2 + m, x = px * 2 + k;
++                            in[c * 4 + m * 2 + k] = (y < H && x < W) ? src[(c * H + y) * W + x] : 0.f;
++                        }
++                    }
++                }
++                float* dst = tokens.data() + (py * w + px) * out;
++                for (int64_t o = 0; o < out; o++) {
++                    const float* row = e.weight.data() + o * e.in_features;
++                    float acc        = e.bias[o];
++                    for (int64_t i = 0; i < e.in_features; i++) {
++                        acc += row[i] * in[i];
++                    }
++                    dst[o] = strength * acc;
++                }
++            }
++        }
++        return tokens;
++    }
++}  // namespace Anima
++
+ namespace Anima {
+     constexpr int ANIMA_GRAPH_SIZE = 65536;
+ 
+@@ -487,7 +581,8 @@ namespace Anima {
+                              ggml_tensor* t5_weights               = nullptr,
+                              ggml_tensor* adapter_q_pe             = nullptr,
+                              ggml_tensor* adapter_k_pe             = nullptr,
+-                             std::vector<ggml_tensor*> ref_latents = {}) {
++                             std::vector<ggml_tensor*> ref_latents = {},
++                             ggml_tensor* control_tokens           = nullptr) {
+             GGML_ASSERT(x->ne[3] == 1);
+ 
+             auto x_embedder       = std::dynamic_pointer_cast<XEmbedder>(blocks["x_embedder"]);
+@@ -513,6 +608,14 @@ namespace Anima {
+                 }
+             }
+             x = x_embedder->forward(ctx, x);
++            if (control_tokens != nullptr) {
++                // Anima-Control-Pose: added to the patch-embed output (image tokens only).
++                if (control_tokens->ne[1] < x->ne[1]) {
++                    auto pad       = ggml_ext_zeros(ctx->ggml_ctx, control_tokens->ne[0], x->ne[1] - control_tokens->ne[1], 1, 1);
++                    control_tokens = ggml_concat(ctx->ggml_ctx, control_tokens, pad, 1);
++                }
++                x = ggml_add(ctx->ggml_ctx, x, control_tokens);
++            }
+ 
+             auto timestep_proj     = ggml_ext_timestep_embedding(ctx->ggml_ctx, timestep, static_cast<int>(config.hidden_size));
+             auto temb              = t_embedder->forward(ctx, timestep_proj);
+@@ -638,7 +741,9 @@ namespace Anima {
+                                  const sd::Tensor<float>& context_tensor                  = {},
+                                  const sd::Tensor<int32_t>& t5_ids_tensor                 = {},
+                                  const sd::Tensor<float>& t5_weights_tensor               = {},
+-                                 const std::vector<sd::Tensor<float>>& ref_latents_tensor = {}) {
++                                 const std::vector<sd::Tensor<float>>& ref_latents_tensor = {},
++                                 const sd::Tensor<float>& control_tokens_tensor           = {}) {
++            ggml_tensor* control_tokens = make_optional_input(control_tokens_tensor);
+             ggml_tensor* x          = make_input(x_tensor);
+             ggml_tensor* timesteps  = make_input(timesteps_tensor);
+             ggml_tensor* context    = make_optional_input(context_tensor);
+@@ -699,7 +804,8 @@ namespace Anima {
+                                           t5_weights,
+                                           adapter_q_pe,
+                                           adapter_k_pe,
+-                                          ref_latents);
++                                          ref_latents,
++                                          control_tokens);
+ 
+             ggml_build_forward_expand(gf, out);
+             return gf;
+@@ -712,9 +818,10 @@ namespace Anima {
+                                   const sd::Tensor<int32_t>& t5_ids                 = {},
+                                   const sd::Tensor<float>& t5_weights               = {},
+                                   const std::vector<sd::Tensor<float>>& ref_latents = {},
+-                                  const RefImageParams& ref_image_params            = REF_IMAGE_PRESETS.at("cosmos_reference")) {
++                                  const RefImageParams& ref_image_params            = REF_IMAGE_PRESETS.at("cosmos_reference"),
++                                  const sd::Tensor<float>& control_tokens           = {}) {
+             auto get_graph = [&]() -> ggml_cgraph* {
+-                return build_graph(x, timesteps, context, t5_ids, t5_weights, ref_latents);
++                return build_graph(x, timesteps, context, t5_ids, t5_weights, ref_latents, control_tokens);
+             };
+             return restore_trailing_singleton_dims(GGMLRunner::compute(get_graph, n_threads, false), x.dim());
+         }
+@@ -732,7 +839,8 @@ namespace Anima {
+                            tensor_or_empty(extra->t5_ids),
+                            tensor_or_empty(extra->t5_weights),
+                            diffusion_params.ref_latents && diffusion_params.ref_image_params.pass_to_dit ? *diffusion_params.ref_latents : empty_ref_latents,
+-                           diffusion_params.ref_image_params);
++                           diffusion_params.ref_image_params,
++                           tensor_or_empty(extra->control_tokens));
+         }
+     };
+ }  // namespace Anima
+diff --git a/src/model/diffusion/model.hpp b/src/model/diffusion/model.hpp
+index fb4e362..79e164a 100644
+--- a/src/model/diffusion/model.hpp
++++ b/src/model/diffusion/model.hpp
+@@ -67,6 +67,8 @@ struct FluxDiffusionExtra {
+ struct AnimaDiffusionExtra {
+     const sd::Tensor<int32_t>* t5_ids   = nullptr;
+     const sd::Tensor<float>* t5_weights = nullptr;
++    // Anima-Control-Pose: precomputed ControlEmbedder output [2048, h*w, 1] (see anima.hpp).
++    const sd::Tensor<float>* control_tokens = nullptr;
+ };
+ 
+ struct QwenImage21DiffusionExtra {
+diff --git a/src/pipeline/diffusion_engine.cpp b/src/pipeline/diffusion_engine.cpp
+index e020a2d..f8d8716 100644
+--- a/src/pipeline/diffusion_engine.cpp
++++ b/src/pipeline/diffusion_engine.cpp
+@@ -34,6 +34,7 @@
+ #include "model/adapter/ip_adapter.hpp"
+ #include "model/adapter/lora.hpp"
+ #include "model/audio/wav2vec2.hpp"
++#include "model/diffusion/anima.hpp"
+ #include "model/diffusion/animatediff.hpp"
+ #include "model/diffusion/control.hpp"
+ #include "model/diffusion/model.hpp"
+@@ -2218,6 +2219,26 @@ sd::Tensor<float> StableDiffusionGGML::sample(const std::shared_ptr<DiffusionMod
+ 
+     RunnerEndOnExit sample_control_runner_end{!control_image.empty() && control_net != nullptr ? control_net.get() : nullptr};
+ 
++    // Anima-Control-Pose: a skeleton image is VAE-encoded once and run through the ControlEmbedder on the host.
++    sd::Tensor<float> anima_control_tokens;
++    if (sd_version_is_anima(version) && !control_image.empty()) {
++        const char* control_path = std::getenv("SD_ANIMA_CONTROL_EMBEDDER");
++        if (control_path != nullptr && *control_path != '\0') {
++            Anima::ControlEmbedderWeights control_weights;
++            if (!Anima::load_control_embedder(control_path, control_weights)) {
++                LOG_ERROR("SD_ANIMA_CONTROL_EMBEDDER is not a valid Anima control adapter: %s", control_path);
++                return {};
++            }
++            sd::Tensor<float> control_latent = encode_first_stage(control_image);
++            if (control_latent.empty()) {
++                LOG_ERROR("failed to encode the Anima control image");
++                return {};
++            }
++            anima_control_tokens = Anima::compute_control_tokens(control_latent, control_weights, control_strength);
++            LOG_INFO("anima control: strength %.2f, %" PRId64 " tokens", control_strength, anima_control_tokens.shape()[1]);
++        }
++    }
++
+     const bool apply_denoise_mask = !denoise_mask.empty() &&
+                                     std::any_of(denoise_mask.values().begin(), denoise_mask.values().end(),
+                                                 [](float value) { return value != 1.f; });
+@@ -2429,7 +2450,8 @@ sd::Tensor<float> StableDiffusionGGML::sample(const std::shared_ptr<DiffusionMod
+                 diffusion_params.extra = QwenImage21DiffusionExtra{&condition.c_token_types};
+             } else if (sd_version_is_anima(version)) {
+                 diffusion_params.extra = AnimaDiffusionExtra{condition.c_t5_ids.empty() ? nullptr : &condition.c_t5_ids,
+-                                                             condition.c_t5_weights.empty() ? nullptr : &condition.c_t5_weights};
++                                                             condition.c_t5_weights.empty() ? nullptr : &condition.c_t5_weights,
++                                                             anima_control_tokens.empty() ? nullptr : &anima_control_tokens};
+             } else if (sd_version_is_wan(version)) {
+                 diffusion_params.extra = WanDiffusionExtra{vace_context.empty() ? nullptr : &vace_context,
+                                                            vace_strength,
