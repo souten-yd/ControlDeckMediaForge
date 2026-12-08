@@ -1,14 +1,8 @@
 /* ゲーム素材（2D）— 画面が使う形（Game2dClient）。
  *
- * 機能の中身（backend・API・MCP）は別のチームが feat/game2d-core で作っている。契約の正は
- * docs/design-game-asset-authoring.md §8（道具 media.sprite.generate / animate / postprocess / vfx）。
- * 言葉と選択肢（動作の名前・パレット・輪郭線・ディザ・出力の種類）は §8.3 に合わせてある。
- *
- * §8 の道具は「1 回呼ぶと 1 つの結果」で、画面が要る次のものはまだ契約に無い（**画面チームの提案**。報告済み）:
- *   素材 1 つを束ねる単位（候補 → 選んだ 1 枚 → 動作ごとのシート）とその一覧・コマごとの位置と長さ・コマを外す/並べ替える保存・
- *   埋め込みの枠から呼ぶ WebSocket RPC の名前・capability の名前。
- * 契約が決まったら、合わせるのは game2d-client.ts の `rpcClient` だけで済むようにしてある（画面は Game2dClient だけを使う）。
- * 推測で backend は作っていない。
+ * 契約の正は docs/design-game-asset-authoring.md §8（media.sprite.generate / animate / postprocess / vfx）。言葉と選択肢（動作の名前・パレット・
+ * 輪郭線・ディザ・出力の種類）は §8.3 に合わせてある。素材 1 つを束ねる単位（候補 → 選んだ 1 枚 → 動作ごとのシート）・一覧・コマの編集・書き出しは
+ * backend の `sprites.*`（backend/mediaforge/sprite_workspace.py）が返す。結線は game2d-client.ts の `rpcClient` だけ。
  */
 import type { JobView } from "@forge/kit";
 

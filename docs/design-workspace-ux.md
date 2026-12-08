@@ -27,14 +27,21 @@ SonicForge 0.7.0 と同じ Forge UI Kit に載せ替えた。**この節が、�
 利用者の依頼「ゲーム用のドット絵（スプライト）とアニメーションを作る道具群の操作画面を作り、使いやすくする。
 使い方が分からない状態にしない。既存の画面と競合させない」。機能の中身（backend・API・MCP）は別のブランチ
 （feat/game2d-core）で作る。**この節は画面の決めごとで、API の契約は docs/design-game-asset-authoring.md の 2D の章が正になる**
-（言葉と選択肢は §8.3 に合わせた。§8 にまだ無いもの＝素材を束ねる単位と一覧・コマごとの編集の保存・埋め込み用の RPC 名・capability 名は、
-画面が要る形を `frontend/src/game2d-types.ts` に提案として書いてある）。
+（言葉と選択肢は §8.3 に合わせた。素材を束ねる単位・一覧・コマごとの編集の保存・埋め込み用の RPC は **結線済み**:
+backend の `sprites.*`（`backend/mediaforge/sprite_workspace.py`）。新しい保存先は作らず、既存の asset・provenance・job から引く。
+画面が使う形は `frontend/src/game2d-types.ts`）。
+
+結線の決めごと: 埋め込みは WebSocket RPC の `sprites.options|list|get|create|regenerate|animate|update_animation|export`、単体表示は
+`POST /workspace-api/sprites/<名前>`（同じ関数）。仕事（候補作り・動き作り）は親 job 1 つ（`constraints.sprite_kind`）で、進み具合・待ち・中止は
+既存の Jobs（`job.changed`・`jobs.cancel`。単体表示は問い合わせ）。候補は `sprite.candidate` の asset（元の大きな画像が parent）、動作のシートは
+`sprite.animate`、コマの外す・並べ替え・長さは新しい版の asset（いちばん新しい版を見る）。画面の外（OpenCode・MCP）で作った sprite asset は
+元の画像でまとめて同じ一覧に出る（`origin=agent`。CLI は store を使わないので並ばない）。向き 4・8 は向きの見本（turnaround）を作り、動きは正面だけ。
 
 | 項目 | 決めたこと |
 |---|---|
 | 入口 | 作る → `PurposeBar` の「ゲーム素材（2D）」。**入口はここ 1 つ**。ナビ・別アプリ・別の Jobs / ライブラリは作らない |
-| 出し分け | capability（提案名 `game2d.sprite_generate`）が available / experimental のときだけ普段の入口に出す。無いあいだはエキスパートの入口（破線）で、開くと「まだ入っていません」と使い方だけを出す。作るボタンは出さない |
-| 経路 | `/game2d`（ホストの URL へ route.sync）。単体表示のサーバーはこの経路を配らないので、単体では URL を「作る」のままにする |
+| 出し分け | capability（`sprite.generate`。画像生成の可否に合わせる）が available / experimental のときだけ普段の入口に出す。無いあいだはエキスパートの入口（破線）で、開くと「まだ入っていません」と使い方だけを出す。作るボタンは出さない |
+| 経路 | `/game2d`（ホストの URL へ route.sync）。単体表示のサーバーも `/game2d` を配る。ライブラリのカードは `game2d.sprite_id` を持ち、押すとこの画面で開く |
 | 流れ | ① 何を作るか（機体・人物・小物・エフェクト＋説明）→ ② 大きさ（16〜128px）・パレット（自動 N 色 / 同梱の pico8・gameboy / 自分のパレット）・向き（1 / 4 / 8）・動作（モデルを使わない動き＝揺れ・はずみ・呼吸・震え・点滅は GPU 不要と添える。エフェクトは用意された動き＝VFX の preset からも選べる） → ③ 候補を並べて 1 枚選ぶ → ④ 動作ごとにコマを並べ、ループで再生して確かめる → ⑤ 書き出し（シート PNG＋JSON・GIF・APNG、整数倍） |
 | 迷わせない | 上に 5 段の帯（いまの段・済んだ段・まだ行けない段）。各段に 1 文の説明。素材が 1 つも無いときは 4 行の「使い方」。足りない入力はその欄の下に文で出す |
 | ドット絵の表示 | canvas へ最近傍で描き、**必ず元の整数倍**（枠に収まる最大の整数倍が「自動」。×1・×2・×4・×8 を選べる）。CSS でも `image-rendering: pixelated`。背景は市松（エキスパートで暗い / 明るい） |
