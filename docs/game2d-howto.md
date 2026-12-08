@@ -7,10 +7,11 @@ MediaForge で、ゲーム用のドット絵（スプライト）とアニメー
 
 | やりたいこと | 道具 | GPU |
 |---|---|---|
-| 文から 1 体のキャラ・物を作る | `media.sprite.generate`（`kind=sprite`） | 使う（klein） |
+| 文から 1 枚絵・有機的な絵（生き物・背景つきなど）を作る | `media.sprite.generate`（`kind=sprite`） | 使う（klein） |
 | 同じキャラの 4/8 方向 | `media.sprite.generate`（`kind=turnaround`） | 使う |
 | 待機・上下に揺れる・点滅などの短いループ | `media.sprite.animate`（`action=idle|bob|bounce|breathe|shake|flash`） | 使わない |
 | 歩く・走る・攻撃・被弾・倒れる・爆発 | `media.sprite.animate`（編集で 1 コマずつ） | 使う |
+| 機体・乗り物・4/8 方向で動くキャラを、方向・コマでぶれずに描く（骨格・3D の形・材質・動きを YAML で書く） | `media.sprite.model`（`op=examples/schema/validate/render/review`） | 使わない（CPU） |
 | 爆発・火・魔法などの効果 | `media.sprite.vfx`（`list=true` で一覧） | 使わない |
 | すでにある画像をドット絵に整える | `media.sprite.postprocess` | 使わない |
 
@@ -25,6 +26,16 @@ MediaForge で、ゲーム用のドット絵（スプライト）とアニメー
 
 返事の `checks` に警告（ループの継ぎ目・色のぶれ・足元のずれ）があれば、`seed` を変える・`frames` を増やす・`align` を変えるなどで作り直す。
 
+## 機体・8 方向のキャラを YAML で書く（`media.sprite.model`）
+
+SpriteKiln（MIT）を専用の環境で呼ぶ（`./mf.sh env build spritekiln` が先に要る。版は 0.4.0 固定）。CPU だけで、同じ YAML は同じ画素になる。
+1 枚絵・有機的な絵は `generate`、エフェクトは `vfx`、機体・方向で動くキャラは `model`。
+手順（絵を見て直す）: `op=examples`・`op=schema`（`topic=spec` から）で書き方を読む → YAML を書く →
+`op=validate`（エラーは行・桁つき）→ `op=render` を `draft=true`・`directions` を絞って → コンタクトシートを見て直す → 仕上げは全方向で `draft` なしの `render`。
+絵を見られないときは `op=review`（値・コントラスト・材質ごとの画素の数値）。YAML は文字列で渡す（パスは受けない。`palette`/`extends`/`use.kit` は組み込みの名前だけ。独自の色は `ramps:`）。
+出力: 主は atlas PNG（動作×方向で 1 行）。zip に Aseprite 互換 JSON（`frames` 配列・`frameTags`=`<動作>_<方向>`・足元 `meta.slices[anchor].pivot`・`spritekiln` ブロックにイベント／ソケット（銃口など）／時間）・法線・発光・QA・GIF。
+権利留保の見本（templar・huntress・mine）は同梱しない。CC0 の例（knight・gargula）とテンプレート・キットは `op=examples`。
+
 ## CLI（サーバー・GPU 不要）
 
 ```bash
@@ -32,6 +43,8 @@ MediaForge で、ゲーム用のドット絵（スプライト）とアニメー
 ./mf.sh sprite motion hero.png --motion breathe --frames 4 --out out --name hero_idle --size 32
 ./mf.sh sprite vfx --list --find explosion        # ./mf.sh node build が先に要る
 ./mf.sh sprite vfx --preset fire-explosion --out out --outputs sheet,gif
+./mf.sh sprite model validate hero.yaml           # 行・桁つきの検査
+./mf.sh sprite model render hero.yaml --out out --dirs s,e --anims walk --draft
 ./mf.sh sprite grid image.png                     # ドットの格子を推定して表示する
 ```
 

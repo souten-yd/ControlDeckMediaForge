@@ -1,0 +1,7 @@
+SpriteKiln の CC0 の例（YAML）の写し。MediaForge の `media.sprite.model` の examples と試験が使う。
+
+出どころ : https://github.com/LucasJRamos/spritekiln の commit 17ae0ea8d822b9bb543e539118516ae37d25b114
+           specs/characters/knight/knight.yaml・specs/characters/gargula/gargula.yaml
+ライセンス: CC0-1.0（上流の REUSE.toml）。Copyright 2026 Lucas Ramos
+改変     : gargula.yaml のみ、先頭を `spritekiln: 1`（旧 pxforge: 1）、palette を `gothic`（組み込み名）へ。
+同梱しない: templar・huntress・mine など LicenseRef-Showcase（権利留保・デモ専用）の見本。

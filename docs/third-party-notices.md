@@ -25,6 +25,13 @@ MIT License・Copyright (c) 2026 PixelForge contributors。全文は
 Pixelbolt を動かす実行環境。nodejs.org の公式 linux-x64 を manifest（`config/node-runtime.json`）の
 サイズ・SHA-256 で固定して取得し、リポジトリには入れない。MIT License（Node.js contributors）。
 
+## SpriteKiln（`runtimes/spritekiln/`、`./mf.sh env build spritekiln`）
+
+YAML の 3D モデルを 8 方向／横向きのドット絵に描く CPU のツール。https://github.com/LucasJRamos/spritekiln
+の PyPI 0.4.0 を、専用の venv（MediaForge 本体の venv とは別）へ版固定（`runtimes/spritekiln/requirements.txt`）で
+入れ、リポジトリには入れない。MIT License・Copyright (c) 2026 Lucas Ramos。依存（numpy・Pillow・PyYAML・numba・llvmlite）は
+BSD 系／MIT。同梱するのは CC0-1.0 の例 2 つだけ（`vendor/spritekiln-examples/`、同梱範囲は `NOTICE.mediaforge`）。
+権利留保（LicenseRef-Showcase）の見本は入れない。
 ## sprite-forge-mcp（考え方のみ・コードは同梱しない）
 
 2D スプライトの品質の関門（閉じた背景の漏れ・差分の版の位置合わせ・透過の角・様式の固定・採用の記録）の

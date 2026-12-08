@@ -157,6 +157,13 @@
         "permission": "workflows.run"
       },
       {
+        "id": "media.sprite.model",
+        "label": "Draw a machine or character from a YAML 3D model as 8-direction pixel art",
+        "endpoint": "/addon/v1/agent/sprite/model",
+        "schema_path": "/schemas/sprite-model-request.json",
+        "permission": "workflows.run"
+      },
+      {
         "id": "media.scene.from_image",
         "label": "Generate an experimental 3D scene from an image Asset",
         "endpoint": "/addon/v1/agent/scene/from-image",
