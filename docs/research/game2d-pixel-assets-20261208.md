@@ -111,3 +111,91 @@
 - Sprite Forge の「ローカル MCP」、Aseprite AI Artist、Pixelbolt（一覧のみ）、Pixel Anims、PixelDetector、PixelPipeline、Pixel Art Fixer（意図に合うもの）、Black Magik。
 - GitHub の API が上限に当たったため、brunocpf/spritekiln と SeaLeee/spritekiln の最終更新日は未取得。
 - gfx1201 での実測はどの候補にも無い。AMD の「見込み」は、基底モデルが MediaForge で R9700 実測済みかどうかと、依存が汎用の PyTorch かどうかからの推定である。
+
+---
+
+# 追補（2026-12-08・VFX／スキルチームの実地確認）
+
+前回の調査で「確認できず」とした 8 件のうち、実在・ライセンス・実行を確かめた。取得先は `/data2tb/game2d-upstream/`
+（リポジトリには入れない）。外部コードは読んでから動かし、`npm ci` や install スクリプトは走らせていない
+（Pixelbolt は実行時依存が 0 なので install 自体が要らない）。ネットワークを使う部分は動かしていない。
+
+## 訂正
+
+前回の表の最終行「Aseprite AI Artist / Pixelbolt / Pixel Anims / PixelDetector / PixelPipeline = 確認できず（実在を確かめられない）」と、
+「Sprite Forge の『ローカル MCP』・Black Magik = 確認できず」は誤りだった。GitHub の匿名 API の上限に当たって検索できなかっただけで、
+いずれも実在する。認証つきの `gh search repos` と `git clone` で確かめた（PixelDetector は実装チームが取得済み）。
+SpriteKiln は同名が 2 つあり、後述のとおり別物。**外部ツールは Web 検索より先に `gh search repos "<名前>"` を引く。**
+
+## 確認結果の表
+
+| ツール | URL | commit | ライセンス | 依存 | 実行 | 判定 |
+|---|---|---|---|---|---|---|
+| Pixelbolt | skulitom/Pixelbolt | `60c5083fec288845f6abaf5da63ecca835653d17`（0.23.0 系） | MIT（LICENSE あり） | **実行時 0**（Node 20+ の標準 API だけ） | 実行した（下記）。CPU・GPU 不要・ネットワーク不要 | **採る**（VFX の裏方） |
+| Aseprite AI Artist | with-pebbly/aseprite-ai-artist | `cd1bd2fa812b7bd2bdfb02c90462d986a33745f8` | MIT（Copyright (c) 2026 with-pebbly） | `@modelcontextprotocol/sdk`・`ws`・`zod` | 実行せず（読むだけ。Aseprite 本体は有償で入れない） | **知識と設計を採る**（コードは使わない） |
+| Sprite Forge MCP（Noamcelermajer 版） | Noamcelermajer/comfyui-text-to-sprite-mcp | `3a398aa2da4fde1982061c9d9b5b5ac1aaf799e2` | MIT（モデルごとの表は THIRD_PARTY_NOTICES.md） | numpy・scipy・Pillow（CLIP 順位付けだけ任意で transformers） | 実行せず（ComfyUI・NVIDIA 前提） | **設計を採る**（土台） |
+| Sprite Forge MCP（kitepon 版） | kitepon/sprite-forge-mcp | `fdb346d368fb4e79a58a3ec7845658da3ef602a4` | MIT（モデルの出典は docs/models.md。各モデルは未確認） | fastapi・fastmcp・httpx・pillow ほか。Python 3.13 | 実行せず（ComfyUI・約 30GB の GPU 前提） | **台帳の形だけ参考** |
+| pixel-anims | dris1153/pixel-anims | `2e217faa5b5c75d1ab864bf21903d8c3438b72f1` | MIT | 実行時 0（site の vite は開発用） | 実行せず | **採らない**（出力が HTML。考え方だけ） |
+| PixelPipeline | PeaarLi/ComfyUI-PixelPipeline | `55002622ece5153eab8d485be7a8de5bf64db5d2` | **GPL-3.0-or-later**（LICENSE 691 行。GitHub が NOASSERTION と出す理由は未確認。全文は GPL-3.0 で、先頭にプロジェクト名と著作権の行がある） | `perfect-pixel[opencv]`（PyPI。リポジトリに LICENSE が無く MIT は自己申告） | 実行せず | **コードは使わない**・設計だけ |
+| SpriteKiln（LucasJRamos） | LucasJRamos/spritekiln | `17ae0ea8d822b9bb543e539118516ae37d25b114` | MIT | numpy・Pillow・PyYAML（任意で numba・rembg・mcp） | 実行せず | 3D→8 方向の道。**後の段の候補**（下記） |
+| SpriteKiln（brunocpf） | brunocpf/spritekiln | 取得せず | **GPL-3.0**（★56・最終 push 2026-10-22） | ComfyUI 必須 | — | **コードは取らない**（前回の判断のまま） |
+| Black Magik | blackmagikstudios.itch.io/pixelart-loras | （itch のページ） | 規約は下記 | — | 取得せず | **採らない** |
+
+## Pixelbolt の実測
+
+- 取得: 59MB（大半は docs・showcase・tests）。使う部分は src 3.1MB・bin 104KB・examples 1.2MB。`package.json` の `dependencies` は無い。
+  `child_process`・`http`・`fetch` を使うのは MCP サーバ・スタジオ・ブラウザ用プレーヤーだけで、CLI の `compile`/`render` は使わない。
+- npm の `pixelbolt@0.23.0`（sha512 `uozk4e8X…CpS2A==`）は同じ版番号でも **git の HEAD と中身が違う**（`validate.js`・`pixel-faults.js` などが無い古い版）。
+  このため npm ではなく git の commit を無改変で `vendor/pixelbolt/` へ写して固定した（取得物と同梱物の `fire-explosion` の PNG は SHA-256 が一致）。
+- CPU 16 コアで `compile`＋`render --gif --look` の 1 件が **0.4〜1.0 秒**（campfire・explosion・splash・fireball-explosion・fire/ice/lightning/holy-spells・
+  electric-arc・healing-circle ほか 13 種）。メモリは Node 1 プロセス。同じ入力は同じ画素（2 回の出力が一致）。
+- 出力: シート PNG・atlas JSON（TexturePacker 形式の `frames` ハッシュ。コマごとに `duration`、`animations`、`meta`）・`animations/<名>.png`（APNG）・`gifs/`・`frames/`・
+  Godot の `.tres`・CSS・`look.png`（目視用の貼り合わせ）。
+- 品質（目視と測定）: 炎・爆発・煙・呪文・氷・雷・回復の円はどれも読める形で、**ドットがそろっている**（半透明の画素が 0、パレットは 9〜10 色、陰影は 3〜4 段）。
+  ループの継ぎ目（最終コマ→先頭コマ）の差は連続するコマ同士の差と同程度（campfire: 継ぎ目 62 画素・連続の平均 77 最大 97。magic-swirl: 252 対 230/273。electric-arc: 440 対 280/490）で、
+  突き当たりの飛びは無い。`--size 64x64 --frames 8` で寸法と枚数を合わせると「切れた量」を警告で返し、`--expect` で合否を返す。
+- 弱い所: 先に作り込まれた型（preset）が中心で、型にない VFX は `fx`/`fluid` のソース JSON を書く必要がある（スキーマは `help schema` で読める）。
+  GIF は半透明を持てないので薄い煙は消える（`--background`）。シミュレーション系（fluid・powder・bodies）は小さい寸法でも枚数が多いと数秒かかりうる（実測は上限の範囲で 1 秒前後）。
+  1 コマの最大寸法 1024・全体 4,194,304 画素の上限を持つ（MediaForge 側では 256・128 コマに絞った）。
+
+## Aseprite AI Artist（要点。詳細はスキル設計の docs/skill-design-sprite.md）
+
+- MCP 道具は README と docs/TOOLS.md の記載どおり **18**（`run_lua` は既定で隠れた 19 個目）。名詞ごとに `op` を並べる設計（`draw`・`layer`・`frame`・`palette`・`export` など）で、
+  「道具を増やすと毎ターンの文脈を食う」という理由を ADR に残している。エラーは `isError` の結果で返し、`code`・`Fix:`（直し方）を付ける。
+- **README の「knowledge 62 ファイル」は `rules/`（62 ファイル）のこと**で、`knowledge/` には `palettes.json`（約 2000 パレット。各項目に作者と Lospec の出典）と 5×7 フォントだけがある。
+- 検査 `validate` の閾値: 孤立画素 1〜3 は警告・4 以上は誤り、半透明 1 個でも警告、縦隣り 2 色の直線境界が `max(8, 幅/3)` 以上でバンディング、`score = max(0, 100 − 15×誤り − 5×警告)`。
+  目視の批評役は 10 点満点で 7 点以上を出荷可とする。
+- 写すときは MIT の表示（Copyright (c) 2026 with-pebbly と LICENSE 全文）を残し、各ファイルに出どころ・commit・改変の旨を書く。`palettes.json` は作者名と出典を消さない。
+  rules には書籍の数値の引用があり、再許諾は未確認なので長文の写しは避ける。
+
+## Sprite Forge MCP 2 版の比較（要点。提案は docs/design-sprite-recipes-proposal.md）
+
+- Noamcelermajer 版は 9 道具・プロファイル JSON 11 本・約 3,700 行で、**ドット絵の工程（格子検出・OKLab パレット・孤立画素の除去・法線・手続き的な動き・検査・atlas）が実在する**。
+  kitepon 版は README が「15 道具」と書くが実際は 62 道具で、中心は Anima・JoyAI によるアニメ調キャラクターの設定画と LoRA 学習。ドット絵の工程はほとんど無い。
+  → 土台は Noamcelermajer 版。kitepon 版からは「キャラクター台帳の形」と運用の原則だけを採る。
+- どちらもコードは実行していない。ComfyUI・NVIDIA GPU が前提のため。
+
+## pixel-anims
+
+出力が Canvas を使う単一の HTML で、PNG・シートが出ない。ただし「状態機械で拍を決める（待機・溜め・解放・戻り）」「全 DUR を POSE_STEP の倍数にしてループを継ぎ目なしにする」
+「パレット 16〜32 色・索引 0 を最暗」「スナップショットで確かめて最大 3 周」という作法は、Pixelbolt のレシピを書くときの手順としてスキルに写す価値がある（考え方のみ・コードは使わない）。
+
+## PixelPipeline のライセンス
+
+リポジトリ直下の LICENSE は GPL-3.0-or-later の全文（Copyright (C) 2026 PearLi）。README は「自分のコードは GPL-3.0-or-later」と明記する。
+格子検出は PyPI の `perfect-pixel` に任せていて、そのリポジトリには LICENSE が無い（PyPI の自己申告が MIT）。**コードは使わない**。
+MediaForge に入れるなら、実装チームが選んだ自作の後処理（pixelart.py）で足りる。
+
+## SpriteKiln の 2 つ
+
+- `LucasJRamos/spritekiln`（★202・MIT）: YAML の骨格・3D 形状・動きから、**numpy と Pillow だけ（GPU・Blender 不要）で 8 方向のドット絵アニメ**を描く。MCP あり・法線・発光層・Aseprite 形式。
+  MediaForge の「手続き型」の第二の柱になりうる（キャラクターの一貫性は 3D のモデルが保証する）。コストは YAML の書き手（LLM）が要ること。今回は取り込まず、**後の段（3A 多方向）の候補として記録**する。
+- `brunocpf/spritekiln`（★56・GPL-3.0・ComfyUI）: コードは取らない。
+
+## Black Magik の規約
+
+ページの記載（取得せず・ページの読み取りのみ）: 「Black Magik Pixel Art LoRAs」6 本（16/24/32/48/64/128 の格子）、**FLUX.3 Image Klein 用**、
+「生成物は商用・非商用に自由に使える。LoRA ファイル自体は再配布できない」、価格は自由設定（Name your own price）。ライセンスの全文は無い。
+→ MediaForge の既定は FLUX.2 klein で FLUX.3 は採らない方針のため**入れない**。再配布禁止なので同梱も不可。
+ただし使い方に価値のある知見がある: 「VAE は 16×16 のブロックを 1 つの潜在セルにするので、格子の N に対し **N×16 の寸法で生成して 16 で最近傍に縮める**」
+（16→256、24→384、32→512、48→768、64→1024）。これは LoRA の有無に関係なく、klein でドット絵を作るときの**生成寸法の決め方**として実装チームへ渡す価値がある（実測が要る）。
