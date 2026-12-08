@@ -420,6 +420,10 @@ async function standaloneCall(method, params) {
     if (response.status === 204) return {};
     return response.json();
   };
+  // ゲーム素材（2D）。埋め込みの WebSocket `sprites.<名前>` と同じ関数（backend の sprite_rpc）。
+  if (method.startsWith("sprites.")) {
+    return json(`/workspace-api/sprites/${method.slice("sprites.".length)}`, {method: "POST", body: JSON.stringify(params)});
+  }
   if (method === "jobs.create") return json("/api/v1/jobs", {method: "POST", body: JSON.stringify(params)});
   if (method === "jobs.get") return json(`/api/v1/jobs/${encodeURIComponent(params.job_id)}`);
   if (method === "jobs.cancel") return json(`/api/v1/jobs/${encodeURIComponent(params.job_id)}`, {method: "DELETE"});

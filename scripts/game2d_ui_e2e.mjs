@@ -29,9 +29,16 @@ const JAPANESE = /[぀-ヿ㐀-鿿]/;
 const browser = await chromium.launch();
 const setPrefs = (values) => fetch(new URL("workspace-api/preferences", base), { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify({ values }) });
 
-async function open({ width, height, scheme = "light", locale = "ja", demo = { speed: 6 }, expert = false }) {
+async function open({ width, height, scheme = "light", locale = "ja", demo = { speed: 6 }, expert = false, withoutCapability = false }) {
   await setPrefs({ expert, mode: "simple", locale: "", create_media: "image", last_view: "create" });
   const context = await browser.newContext({ viewport: { width, height }, colorScheme: scheme, locale: locale === "en" ? "en-US" : "ja-JP", acceptDownloads: true, deviceScaleFactor: width < 500 ? 2 : 1 });
+  // 機能がまだ入っていないサーバーのまね（capability を抜いて返す）。
+  if (withoutCapability) await context.route("**/api/v1/capabilities", async (route) => {
+    const response = await route.fetch();
+    const json = await response.json();
+    delete json.capabilities["sprite.generate"];
+    await route.fulfill({ response, json });
+  });
   const page = await context.newPage();
   const errors = [];
   page.on("console", (message) => { if (message.type() === "error" && !/Failed to load resource|WebSocket/.test(message.text())) errors.push(message.text().slice(0, 200)); });
@@ -252,9 +259,86 @@ await flow("phone-320-dark-en", { width: 320, height: 700 }, { locale: "en", sch
   await context.close();
 }
 
+/* 実サーバー（見本ではない。fake worker）: 画面 → `sprites.*` → job → asset → 画面。動きは GPU を使わない動作（待機・点滅）だけ選ぶ。 */
+async function realFlow(tag, viewport, { locale = "ja" } = {}) {
+  // 画面の外（agent の道）で作った素材が、同じ一覧に並ぶことを見せるために 1 つ作っておく。
+  const api = async (path, body) => (await fetch(new URL(path, base), { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) })).json();
+  const made = await api("api/v1/jobs", { operation: "image.generate", intent: "a small robot", constraints: { width: 512, height: 512, seed: 7 } });
+  let terminal;
+  for (let i = 0; i < 100; i += 1) { terminal = await (await fetch(new URL(`api/v1/jobs/${made.id}`, base))).json(); if (["succeeded", "failed", "canceled"].includes(terminal.status)) break; await new Promise((r) => setTimeout(r, 100)); }
+  await api("api/v1/sprite/postprocess", { asset_ids: [terminal.asset_ids[0]], name: "robot", sprite: { size: 16 } });
+
+  const { context, page, errors } = await open({ ...viewport, locale, demo: null });
+  await page.click("[data-purpose='game2d']");
+  await page.waitForSelector("[data-g2d='form']");
+  await page.waitForSelector("[data-g2d-list] [data-sprite]");
+  check(`${tag} 実サーバー: 見本の注意書きは出ない`, (await page.locator("[data-g2d-demo-note]").count()) === 0);
+  check(`${tag} 実サーバー: 画面の外で作った素材が同じ一覧に並ぶ`, (await page.locator("[data-sprite][data-origin='agent']").count()) >= 1);
+  check(`${tag} 実サーバー: 同梱のパレットがサーバーの一覧から出る`, (await page.locator("#g2d-palette option", { hasText: "PICO-8" }).count()) === 1);
+  await page.fill("#g2d-description", locale === "en" ? "A small red potion" : "小さな赤い薬びん");
+  // 動作は GPU を使わないものだけ（待機・点滅）。種類を「物」にして、先に選んである動作を外す。
+  await page.click("[data-g2d-card='describe'] .fk-chip >> nth=2");
+  for (const chip of await page.locator("[data-g2d-field='actions'] .fk-chip[aria-pressed='true']").all()) {
+    if (!/待機|Idle/.test(await chip.innerText())) await chip.click();
+  }
+  await page.locator("[data-g2d-field='actions'] .fk-chip", { hasText: /点滅|Flash/ }).click();
+  await page.click("[data-g2d-submit]");
+  await page.waitForSelector("[data-g2d-card='candidates'] [data-candidate]", { timeout: 30000 });
+  await page.waitForFunction(() => [...document.querySelectorAll("[data-candidate] canvas")].every((node) => node.dataset.loaded === "true"));
+  check(`${tag} 実サーバー: 候補が 4 枚（サーバーが作った絵）`, (await page.locator("[data-candidate]").count()) === 4);
+  await shot(page, `20-実サーバー-候補-${tag}`);
+  await page.click("[data-candidate] >> nth=2");
+  await page.click("[data-g2d-animate]");
+  await page.waitForSelector("[data-g2d-card='editor']", { timeout: 30000 });
+  await page.waitForFunction(() => document.querySelector("[data-g2d-stage] canvas")?.dataset.loaded === "true");
+  const frameIds = () => page.locator("[data-g2d-frames] [data-frame-id]").evaluateAll((nodes) => nodes.map((node) => node.dataset.frameId));
+  const before = await frameIds();
+  check(`${tag} 実サーバー: 動きのコマが届き再生している`, before.length >= 2 && (await page.getAttribute("[data-g2d-stage]", "data-playing")) === "true", before.join(","));
+  await page.click("[data-g2d-frames] [data-frame-id] >> nth=1");
+  await page.click("[data-g2d-move='1']");
+  await page.click("[data-g2d-toggle]");
+  await page.waitForTimeout(800);
+  check(`${tag} 実サーバー: 保存に失敗していない`, (await page.locator("[data-g2d-card='editor'] [role='alert']").count()) === 0);
+  await shot(page, `21-実サーバー-コマを外す-${tag}`);
+  // 読み込み直しても、外した・並べ替えた結果が残る（asset の版として保存されている）。
+  await page.reload({ waitUntil: "networkidle" });
+  await page.waitForSelector("#app[aria-busy='false']");
+  await page.click("[data-purpose='game2d']");
+  await page.waitForSelector("[data-sprite][data-origin='workspace']");
+  await page.click("[data-sprite][data-origin='workspace'] >> nth=0");
+  await page.waitForSelector("[data-g2d-card='editor']");
+  const after = await frameIds();
+  check(`${tag} 実サーバー: 読み直しても、並べ替えと「外した」が残る`, after.length === before.length && after[1] === before[2] && (await page.locator("[data-g2d-frames] [data-enabled='false']").count()) === 1, `${before} -> ${after}`);
+  // 書き出し: シート（PNG + JSON）。asset として届き、既存の保存の道（ダウンロード）で取れる。
+  await page.click(".g2d-steps [data-step='5']");
+  const downloads = [];
+  page.on("download", (item) => downloads.push(item));
+  await page.click("[data-g2d-download]");
+  for (let i = 0; i < 60 && downloads.length < 2; i += 1) await page.waitForTimeout(250);
+  const names = downloads.map((item) => item.suggestedFilename());
+  check(`${tag} 実サーバー: シートの PNG とコマの JSON が届く`, names.some((n) => n.endsWith(".png")) && names.some((n) => n.endsWith("-bundle.zip")), names.join(","));
+  await shot(page, `22-実サーバー-書き出し-${tag}`, { top: false });
+  // ライブラリの sprite のカードから、同じ素材の画面で開ける。
+  await page.click("[data-nav='library']");
+  await page.waitForSelector("#library-grid .card");
+  const cards = await page.locator("#library-grid .card").count();
+  let opened = false;
+  for (let i = 0; i < Math.min(cards, 12) && !opened; i += 1) {
+    await page.locator("#library-grid .card").nth(i).click();
+    opened = await page.waitForSelector("[data-g2d-card='editor']", { timeout: 1500 }).then(() => true, () => false);
+    if (!opened) { await page.keyboard.press("Escape"); await page.click("[data-nav='library']"); await page.waitForSelector("#library-grid .card"); }
+  }
+  check(`${tag} 実サーバー: ライブラリのカードから素材の画面で開ける`, opened);
+  await fits(page, `${tag} 実サーバー`);
+  check(`${tag} 実サーバー: コンソールにエラーなし`, errors.length === 0, errors.join(" | "));
+  await context.close();
+}
+await realFlow("real-pc-ja", { width: 1280, height: 900 });
+await realFlow("real-phone-en", { width: 390, height: 844 }, { locale: "en" });
+
 /* 機能がまだ入っていないサーバー（見本なし）: 普段の入口には出さない。エキスパートで開くと案内だけが出る。 */
 {
-  const { context, page, errors } = await open({ width: 1280, height: 900, demo: null });
+  const { context, page, errors } = await open({ width: 1280, height: 900, demo: null, withoutCapability: true });
   check("機能が無いあいだ: 普段の入口は 3 つのまま（使えないものを既定で出さない）", (await page.locator("[data-purpose='game2d']").count()) === 0 && (await page.locator("[data-purpose]").count()) === 3);
   await page.click("[data-fk-expert]");
   await page.waitForSelector("[data-purpose='game2d'][data-expert='true']");
