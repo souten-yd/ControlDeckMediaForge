@@ -56,7 +56,7 @@ def native_setup(tmp_path: Path, monkeypatch):
         path.write_bytes(b"test weights")
     monkeypatch.setenv("MEDIA_FORGE_NATIVE_VULKAN_RUNTIME_ROOT", str(runtime))
     monkeypatch.setenv("MEDIA_FORGE_GPU_DEVICE_ID", "gpu0")
-    monkeypatch.setenv("MEDIA_FORGE_VRAM_BUDGET_BYTES", str(12 * 1024**3))
+    monkeypatch.setenv("MEDIA_FORGE_VRAM_BUDGET_BYTES", str(20 * 1024**3))
     request = ImageGenerationRequest("1girl, solo", 1024, 1024, 8, 42, tmp_path / "work/out.png")
     return runtime, model, request, log
 

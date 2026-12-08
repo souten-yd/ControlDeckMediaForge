@@ -38,9 +38,10 @@ class NativeAnimaAdapter:
     # The largest step count that still means "distilled". Above it, Base is used.
     TURBO_MAX_STEPS = 12
     TURBO_CFG = 1.0
-    # Provisional admission floor (weights 5.6 GiB + activations). Replace with the
-    # measured value from the first GPU run; this is not a measurement.
-    MIN_VRAM_BYTES = 8 * 1024**3
+    # Admission floor measured on the R9700 (Vulkan, 1024x1024, flash attention):
+    # peak VRAM 15972 MiB for Turbo 8/4 steps and Base 28 steps alike (weights
+    # 5.2 GiB; the rest is compute buffers). 16 GiB.
+    MIN_VRAM_BYTES = 16 * 1024**3
     MAX_LORAS = 4
 
     def __init__(
