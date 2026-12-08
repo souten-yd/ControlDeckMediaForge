@@ -300,7 +300,7 @@ Web: 選択sceneから同じ版を開いて詳細編集、保存/復旧/停止�
 
 - `media.sprite.postprocess` 入力: `{"asset_ids": ["asset_..."], "name": "hero", "sprite": {}, "animation": {}, "outputs": []}`
 - `media.sprite.generate` 入力: `{"prompt": "...", "kind": "sprite|turnaround", "directions": 4|8, "seed": 1, "model_id": null, "enhance_prompt": false, "name": "...", "sprite": {}, "outputs": []}`
-- `media.sprite.animate` 入力: `{"base_asset_id": "asset_...", "action": "idle|walk|run|attack|hit|die|explode|custom", "description": "", "frames": 6, "seed": 1, "name": "...", "sprite": {}, "animation": {}, "outputs": []}`
+- `media.sprite.animate` 入力: `{"base_asset_id": "asset_...", "action": "idle|walk|run|attack|hit|die|explode|custom", "description": "", "frames": 6, "poses": ["..."], "seed": 1, "name": "...", "sprite": {}, "animation": {}, "outputs": []}`（`poses` は `action=custom` 専用: コマごとの姿勢を 1 文ずつ 2〜16 個。個数がコマ数。`description` は全コマへの追記。custom で `frames` だけ渡すと 422、custom 以外へ `poses` を渡しても 422。`poses` も `frames` も無い custom は従来どおり 1 コマ）
 
 `generate` の追加: 返事に `source_asset_id`（元の大きな画像。`animate` の `base_asset_id` に渡す）、`kind=turnaround` は `directions`（フレームの並び＝タグ名）。`mirror_left`（既定 true）は左向きを右向きの鏡像で作る（GPU のコマ数を減らす）。`enhance_prompt` は ControlDeck の共有 LLM（`HostAIGateway`）で文を補強し、使えなければ `warnings` に `prompt_enhancement_unavailable` を足して元の文で進む。
 `animate` の追加: `idle` `bob` `bounce` `breathe` `shake` `flash` は整えた 1 枚を整数ドットでずらす手続き型（モデル・GPU なし・色が増えない・返事の `method=procedural`）。`walk` `run` `attack` `hit` `die` `explode` `custom` は基準画像から 1 コマずつ `image.edit`（`edit_mode=reference`・同じ seed）で描く（`method=keyframes`・`frame_asset_ids`）。基準が 256px 未満なら 422 `base_too_small`。

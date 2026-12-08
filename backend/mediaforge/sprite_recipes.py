@@ -280,14 +280,15 @@ async def run_animate(store: Any, run: Run, value: SpriteAnimateRequest, *, tag:
             "base_too_small", "基準の画像が小さすぎる。media.sprite.generate が返した source_asset_id（元の大きな画像）を渡す")
     poses = POSES.get(value.action) or [value.description]
     if value.action == "custom":
-        poses = [value.description]
+        poses = list(value.poses) if value.poses else [value.description]
     if value.frames is not None and value.action != "custom" and value.frames < len(poses):
         step = len(poses) / value.frames
         poses = [poses[int(i * step)] for i in range(value.frames)]
     parents = [value.base_asset_id]
     frames_assets = []
     for pose in poses:
-        extra = value.description if value.action != "custom" else ""
+        # description は、custom が 1 コマの姿勢そのものとして使うとき以外は全コマへの追記。
+        extra = value.description if (value.action != "custom" or value.poses) else ""
         frames_assets.append(await _asset_of(run, edit_request(
             value.base_asset_id, pose, value.seed, value.generation_size, extra)))
     parents += frames_assets

@@ -6,7 +6,7 @@ MCP の入力 JSON Schema（schemas/sprite-*.json）と同じ形。追加のみ�
 from __future__ import annotations
 
 import re
-from typing import Literal
+from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
@@ -173,6 +173,8 @@ class SpriteAnimateRequest(BaseModel):
                     "bob", "bounce", "breathe", "shake", "flash"] = "idle"
     description: str = Field(default="", max_length=500)
     frames: int | None = Field(default=None, ge=2, le=16, strict=True)
+    # action=custom のコマごとの姿勢（1 コマ 1 文）。コマ数は個数で決まる。
+    poses: list[Annotated[str, Field(min_length=1, max_length=500)]] | None = Field(default=None, min_length=2, max_length=16)
     seed: int = Field(default=42, ge=0, le=2**31 - 1, strict=True)
     generation_size: int = Field(default=1024, ge=256, le=1024, strict=True, multiple_of=16)
     name: str = Field(default="anim", min_length=1, max_length=60, pattern=NAME)
@@ -185,6 +187,18 @@ class SpriteAnimateRequest(BaseModel):
 
     @model_validator(mode="after")
     def custom_needs_description(self) -> "SpriteAnimateRequest":
-        if self.action == "custom" and not self.description.strip():
-            raise ValueError("action=custom needs a description of the pose")
+        if self.poses is not None and self.action != "custom":
+            raise ValueError("poses is only for action=custom (other actions have their own poses)")
+        if self.action == "custom":
+            if self.poses is None:
+                if self.frames is not None:
+                    raise ValueError("action=custom with frames needs the pose of every frame: "
+                                     "custom はコマごとの姿勢を poses で渡す（frames だけでは 1 コマしか作れない）")
+                if not self.description.strip():
+                    raise ValueError("action=custom needs a description of the pose")
+            else:
+                if any(not pose.strip() for pose in self.poses):
+                    raise ValueError("poses must not contain blank entries")
+                if self.frames is not None and self.frames != len(self.poses):
+                    raise ValueError("frames must equal the number of poses (or be left out)")
         return self
