@@ -24,6 +24,18 @@ SPRITE_BRIEF_ROLE = "sprite"
 
 STYLE = ("Pixel art game sprite, flat colors, a limited palette, hard pixel edges, no anti-aliasing, "
          "no gradients, no outline glow, one character centered, full body, plain background")
+# 様式を崩す語。レトロなドット絵の指定に反するので、見つけたら警告する（黙って消さない）。
+# 出どころ: kitepon/sprite-forge-mcp（MIT・fdb346d）の「様式句が抜けるとアニメ調へ流れる」。
+# MediaForge は STYLE を必ず先頭へ付ける（上の generate_request / edit_request）。
+STYLE_CONFLICT_WORDS = ("anime", "realistic", "photorealistic", "photo", "3d render", "painterly",
+                        "watercolor", "oil painting", "smooth shading", "gradient", "anti-aliased", "vector")
+
+
+def style_conflicts(prompt: str) -> list[str]:
+    low = prompt.lower()
+    return [w for w in STYLE_CONFLICT_WORDS if w in low]
+
+
 KEEP = ("Keep exactly the same character as the reference image: the same design, colors, outfit, "
         "proportions, pixel size and art style.")
 
@@ -117,6 +129,9 @@ async def run_generate(store: Any, run: Run, value: SpriteGenerateRequest, *, en
             raise SpriteRecipeError("invalid_sprite_request", "kind=sprite に base_asset_id は不要")
     else:
         base = await _asset_of(run, generate_request(prompt, value.seed, value.generation_size))
+        clash = style_conflicts(prompt)
+        if clash:
+            warnings = [*(warnings or []), "style_conflict:" + ",".join(clash)]
     outputs = value.outputs or (["png"] if value.kind == "sprite" else ["sheet", "gif"])
     sprite_settings = value.sprite
     if value.kind == "sprite":
@@ -188,9 +203,16 @@ async def run_animate(store: Any, run: Run, value: SpriteAnimateRequest) -> dict
     parents += frames_assets
     images = [_open(store, a) for a in frames_assets]
     built = build_outputs(images, name=value.name, sprite=value.sprite, animation=animation,
-                          outputs=value.outputs or ["sheet", "gif"])
+                          outputs=value.outputs or ["sheet", "gif"],
+                          variant_base=_open(store, value.base_asset_id) if value.align_to_base else None)
     built.report["poses"] = poses
+    # 採用の記録: どの候補をどの条件で採ったか（provenance の parameters.adoption へ）。
+    adoption = {"candidates": frames_assets, "seed": value.seed, "poses": poses,
+                "gates": [{"validator": c["validator"], "status": c["status"]} for c in built.checks],
+                "style_conflicts": style_conflicts(value.description),
+                "aligned_to_base": value.align_to_base}
     return _publish(store, built, name=value.name, parents=parents, operation="sprite.animate",
                     intent=f"Sprite animate ({value.action})", seed=value.seed,
-                    parameters={"action": value.action, "poses": poses, "sprite": value.sprite.model_dump(mode="json")},
+                    parameters={"action": value.action, "poses": poses, "sprite": value.sprite.model_dump(mode="json"),
+                                "adoption": adoption},
                     extra={"method": "keyframes", "frame_asset_ids": frames_assets})

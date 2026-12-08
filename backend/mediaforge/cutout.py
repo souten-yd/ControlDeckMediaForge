@@ -128,6 +128,7 @@ def without_background_clauses(intent: str) -> str:
     return remaining or intent
 
 _REACHED = bytes([0, 255]) + bytes(254)
+_NOT_REACHED = bytes([255, 0]) + bytes(254)
 
 
 def _border(image: Image.Image) -> list[tuple[int, int, int]]:
@@ -283,6 +284,32 @@ def _without_specks(alpha: Image.Image) -> Image.Image:
     )
 
 
+def _enclosed_fringe(
+    alpha: Image.Image, distance: Image.Image, reached: bytearray, size: tuple[int, int]
+) -> Image.Image:
+    """閉じた穴（縁から届かない背景色）の 1 画素外側の縁を、混ざり具合で半透明にする。
+
+    穴の中は上で消えるが、穴の縁には背景色が混ざった画素（アンチエイリアスの輪）が残り、
+    腕とリボンの間などに鍵の色の細い輪が残る。穴そのものの 1 画素外側に限り、混ざり具合に
+    応じた不透明度へ下げる。穴に接していない被写体内部の似た色（唐揚げダンジョンの渦）は
+    1 画素も触らない。出どころ: kitepon/sprite-forge-mcp（MIT・fdb346d）の README が挙げる
+    「閉じた背景の黒が単純な塗りつぶしで残る」失敗。考え方だけを参考にし、コードは写していない。
+    """
+    holes = ImageChops.darker(
+        distance.point(lambda value: 255 if value <= TOLERANCE else 0),
+        Image.frombytes("L", size, bytes(reached).translate(_NOT_REACHED)),
+    )
+    if not holes.getbbox():
+        return alpha
+    ring = ImageChops.subtract(holes.filter(ImageFilter.MaxFilter(3)), holes)
+    softened = distance.point(_ramp)
+    ring_alpha = Image.composite(
+        softened, Image.new("L", size, 255),
+        ImageChops.darker(ring, distance.point(lambda value: 255 if value <= SPILL_TOLERANCE else 0)),
+    )
+    return ImageChops.darker(alpha, ring_alpha)
+
+
 def _subject_survives(alpha: Image.Image, opaque_pixels: int) -> bool:
     """抜いた後に、被写体と呼べるものが残っているか。"""
     if opaque_pixels < MIN_SUBJECT_PIXELS:
@@ -395,6 +422,7 @@ def cut_out_background(path: Path) -> bool:
     # いる範囲）まで連結を無視すると、被写体の中の似た色に穴が空く。唐揚げ
     # ダンジョンの gate がその形で、中央の渦が透けたまま game に入っていた。
     alpha = ImageChops.darker(alpha, distance.point(lambda value: 0 if value <= TOLERANCE else 255))
+    alpha = _enclosed_fringe(alpha, distance, reached, (width, height))
     alpha = _without_specks(alpha)
     raw = alpha.tobytes()
     if raw.count(0) / (width * height) < MIN_REMOVED:

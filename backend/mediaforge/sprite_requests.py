@@ -135,6 +135,9 @@ class SpriteAnimateRequest(BaseModel):
     sprite: SpriteSettings = Field(default_factory=SpriteSettings)
     animation: AnimationSettings = Field(default_factory=AnimationSettings)
     outputs: list[OutputKind] | None = Field(default=None, max_length=5)
+    # 被弾・ダメージ版のように、基準へ重ねて差し替える絵のとき true。基準と同じ縮尺で整え、
+    # 外接矩形の中心を整数画素で合わせ、1px 以内でなければ検査が不合格にする。
+    align_to_base: bool = False
 
     @model_validator(mode="after")
     def custom_needs_description(self) -> "SpriteAnimateRequest":

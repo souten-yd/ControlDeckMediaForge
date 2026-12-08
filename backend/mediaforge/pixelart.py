@@ -27,7 +27,7 @@ import math
 from dataclasses import dataclass, field
 from typing import Literal
 
-from PIL import Image, ImageChops
+from PIL import Image, ImageChops, ImageFilter
 
 Dither = Literal["none", "floyd", "bayer"]
 Anchor = Literal["foot", "center"]
@@ -494,12 +494,59 @@ class SpriteOptions:
     warnings: list[str] = field(default_factory=list)
 
 
+# 鍵の色が不透明のまま残った画素の数え方（閉じた背景の漏れ）。
+# 背景を抜く段（cutout）は「縁から届く背景」と「背景色そのもの」を消すが、すでに透過を持つ画
+# （matting 済みなど）は作り直さない。腕と持ち物の間のように閉じ込められた鍵の色は、そこで
+# 不透明のまま残る。鍵は cutout.FLAT_BACKGROUND_RGB（被写体に出さないよう頼んだ色）。
+KEY_LEAK_TOLERANCE = 40
+# 残った画素の 1 画素外側は、鍵の色が混ざった縁（ハロー）。ここまでの色差なら一緒に消す。
+KEY_LEAK_FRINGE_TOLERANCE = 120
+
+
+def _key_leak_masks(image: Image.Image, key: tuple[int, int, int]) -> tuple[Image.Image, Image.Image]:
+    """（漏れの画素, その縁の画素）の 2 値マスク（255 が該当）。"""
+    from .cutout import _distance
+    rgba = image.convert("RGBA")
+    distance = _distance(rgba.convert("RGB"), key)
+    opaque = rgba.getchannel("A").point(lambda a: 255 if a >= ALPHA_THRESHOLD else 0)
+    leak = ImageChops.darker(opaque, distance.point(lambda d: 255 if d <= KEY_LEAK_TOLERANCE else 0))
+    near = ImageChops.darker(opaque, distance.point(lambda d: 255 if d <= KEY_LEAK_FRINGE_TOLERANCE else 0))
+    fringe = ImageChops.darker(leak.filter(ImageFilter.MaxFilter(3)), near)
+    return leak, ImageChops.subtract(fringe, leak)
+
+
+def key_leak_pixels(image: Image.Image, key: tuple[int, int, int] | None = None) -> int:
+    """不透明のまま残った、鍵の色の画素数（閉じた背景の漏れ）。"""
+    from .cutout import FLAT_BACKGROUND_RGB
+    leak, _ = _key_leak_masks(image, key or FLAT_BACKGROUND_RGB)
+    return leak.histogram()[255]
+
+
+def clear_key_leaks(image: Image.Image, key: tuple[int, int, int] | None = None) -> tuple[Image.Image, int]:
+    """鍵の色の漏れ（と 1 画素の縁）を透明にする。（画像, 消した漏れの画素数）。"""
+    from .cutout import FLAT_BACKGROUND_RGB
+    rgba = image.convert("RGBA")
+    leak, fringe = _key_leak_masks(rgba, key or FLAT_BACKGROUND_RGB)
+    count = leak.histogram()[255]
+    if count == 0:
+        return rgba, 0
+    kill = ImageChops.lighter(leak, fringe)
+    alpha = Image.composite(Image.new("L", rgba.size, 0), rgba.getchannel("A"), kill)
+    out = rgba.copy()
+    out.putalpha(alpha)
+    return out, count
+
+
 def _prepare_alpha(image: Image.Image, remove_background: bool, warnings: list[str]) -> Image.Image:
     from .cutout import cut_out_background
     import tempfile
     from pathlib import Path
     rgba = image.convert("RGBA")
     if rgba.getchannel("A").getextrema()[0] < 255:
+        if remove_background:
+            rgba, cleared = clear_key_leaks(rgba)
+            if cleared:
+                warnings.append(f"enclosed_background_cleared:{cleared}")
         return rgba
     if not remove_background:
         return rgba
