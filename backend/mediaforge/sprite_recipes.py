@@ -176,8 +176,11 @@ def variant_request(base_asset_id: str, mask_asset_id: str, instruction: str, re
     text = (f"{STYLE}. {KEEP} Redraw only the masked region ({region}) as follows: {instruction}. "
             "Leave everything outside the mask exactly as in the reference.")
     return JobRequest(operation="image.edit", intent=text[:8000], inputs=[AssetInput(asset_id=base_asset_id)],
-                      constraints={"edit_mode": "masked_edit", "editable_mask_asset_id": mask_asset_id, "seed": seed,
-                                   "asset_brief": _brief(instruction)})
+                      # klein の経路は image.inpaint（strict_edit＋マスク。白い所だけ描く）。masked_edit は
+                      # FLUX.2-dev（非商用 GGUF）だけが持つ capability で、klein の本番では 422 capability_unavailable になる
+                      # （2026-12-08 実機）。マスクの外は restore_outside でも元へ戻すので、どちらでも結果は同じ。
+                      constraints={"edit_mode": "inpaint", "strict_edit": True, "editable_mask_asset_id": mask_asset_id,
+                                   "seed": seed, "asset_brief": _brief(instruction)})
 
 
 async def run_variant(store: Any, run: Run, value: SpriteGenerateRequest, segment: Segment) -> dict[str, Any]:
@@ -190,7 +193,9 @@ async def run_variant(store: Any, run: Run, value: SpriteGenerateRequest, segmen
     mask = build_mask(detections, base.size, grow=value.mask_grow)
     params = {"region_prompt": value.region_prompt, "mask_grow": value.mask_grow,
               "region_threshold": value.region_threshold, "instances": len(detections)}
-    mask_id = _register_png(store, mask, filename=f"{value.name}-mask.png", parents=[base_id],
+    # 登録するマスクは RGBA（strict の編集は 8bit RGBA だけ受ける。白＝描く所、alpha は全面 255）。
+    mask_rgba = Image.merge("RGBA", (mask, mask, mask, Image.new("L", mask.size, 255)))
+    mask_id = _register_png(store, mask_rgba, filename=f"{value.name}-mask.png", parents=[base_id],
                             operation="sprite.variant_mask", intent=f"Variant mask: {value.region_prompt}",
                             parameters=params, postprocessing=["sam3.text_detect", "mask.union", "mask.grow"], seed=value.seed)
     edited_id = await _asset_of(run, variant_request(base_id, mask_id, value.prompt, value.region_prompt or "", value.seed))

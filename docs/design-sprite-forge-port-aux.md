@@ -46,7 +46,7 @@ Meta の SAM License・sam3.cpp・ggml の MIT の写しを `runtimes/sam3/licen
 ### 差分の版の流れ（既存の道具の中）
 `media.sprite.generate` に `kind=variant`（既存の `kind` の値を 1 つ足す。**実装済み**: `sprite_recipes.run_variant`。入力 `region_prompt`・`mask_grow`・`region_threshold`。SAM が無ければ 503 `sam3_runtime_missing`＋入れ方、0 件なら 422 `no_detection`。返事に `source_asset_id`（戻し済みの版）・`mask_asset_id`・`edited_asset_id`）: `base_asset_id`＋`edit_prompt`＋`region_prompt`（「red dress」）。
 1. `region_prompt` → SAM のマスク（`sprite_mask.build_mask`、`grow=2`）→ マスクの PNG asset。
-2. `image.edit`（`edit_mode=masked_edit`・`editable_mask_asset_id`・基準画像）で描き直す。**既存の編集モード**。
+2. `image.edit`（`edit_mode=inpaint`＋`strict_edit`・RGBA の `editable_mask_asset_id`・基準画像）で描き直す。**既存の編集モード**（klein が持つのは inpaint。`masked_edit` は FLUX.2-dev だけで klein では 422 になった・2026-12-08 実機）。
 3. `restore_outside` で、マスクの外を基準画像の画素へ戻す（差分の版で他が動かない）。
 4. 既存の `postprocess_assets` へ。`parents=[base, mask, edit]` で系譜を残す。
 `region_prompt` を省くと従来の全体編集（`edit_mode=reference`）。道具は増えない。

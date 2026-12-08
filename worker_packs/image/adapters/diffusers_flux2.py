@@ -45,6 +45,7 @@ class DiffusersFlux2KleinAdapter:
         self.pipeline: Any | None = None
         # 塗った所を渡せる経路。重みは base と共有するので、載せ直しは起きない。
         self.inpaint_pipeline: Any | None = None
+        self._applied_loras: list[tuple[str, float]] = []
         self.load_sec: float | None = None
         self.last_generation_sec: float | None = None
         self.placement: dict[str, Any] = {}
@@ -393,6 +394,31 @@ class DiffusersFlux2KleinAdapter:
         pipeline.set_progress_bar_config(disable=True)
         self.inpaint_pipeline = pipeline
         return pipeline
+
+    def apply_loras(self, requested: list[dict]) -> list[str]:
+        """載せる LoRA を、いまのものと入れ替える（diffusers 形式の transformer LoRA）。
+
+        前の要求の LoRA を外してから載せる。外さないと次の生成にも効き続ける。
+        塗りつぶし用の pipeline は重みを base と共有するので、ここで載せた LoRA はそちらにも効く。
+        """
+        assert self.pipeline is not None
+        wanted = [(str(item["id"]), float(item["weight"])) for item in requested]
+        if self._applied_loras == wanted:
+            return [name for name, _ in wanted]
+        if self._applied_loras:
+            self.pipeline.unload_lora_weights()
+            self._applied_loras = []
+        if not requested:
+            return []
+        names: list[str] = []
+        for index, item in enumerate(requested):
+            path = Path(item["path"])
+            name = f"lora{index}"
+            self.pipeline.load_lora_weights(str(path.parent), weight_name=path.name, adapter_name=name)
+            names.append(name)
+        self.pipeline.set_adapters(names, adapter_weights=[w for _, w in wanted])
+        self._applied_loras = wanted
+        return names
 
     def generate(self, request: ImageGenerationRequest) -> ImageGenerationResult:
         import torch
