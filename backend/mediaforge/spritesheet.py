@@ -20,7 +20,7 @@ from typing import Any
 from PIL import Image
 
 from . import pixelart as pa
-from .pixelart import ALPHA_THRESHOLD, PixelArtError, SpriteOptions
+from .pixelart import ALPHA_THRESHOLD, PixelArtError, SpriteOptions, pixels
 
 APP_URL = "https://github.com/souten-yd/ControlDeckMediaForge"
 
@@ -135,7 +135,7 @@ def process_frames(
             reference = (point["x"], int(point["y"]))
         placed.append(frame)
         anchors.append(point)
-    used = sorted({px[:3] for f in placed for px in f.getdata() if px[3] >= ALPHA_THRESHOLD})
+    used = sorted({px[:3] for f in placed for px in pixels(f) if px[3] >= ALPHA_THRESHOLD})
     return placed, {
         "grid_pitch": None if not grids else round(pitch or 1.0, 3),
         "canvas": list(canvas),
@@ -209,7 +209,7 @@ def render_gif(frames: list[Image.Image], durations_ms: list[int] | int = 100) -
     """GIF（透過あり・無限ループ）。256 色を超えるパレットは GIF では持てない。"""
     durations = durations_ms if isinstance(durations_ms, list) else [durations_ms] * len(frames)
     # 全コマの共通パレットを先に作る（コマごとの量子化はちらつく）。0 番を透明にする。
-    colours = sorted({px[:3] for f in frames for px in f.getdata() if px[3] >= ALPHA_THRESHOLD})
+    colours = sorted({px[:3] for f in frames for px in pixels(f) if px[3] >= ALPHA_THRESHOLD})
     if len(colours) > 255:
         raise PixelArtError("palette_too_large_for_gif", "GIF は 255 色まで（パレットを固定する）")
     flat = [0, 0, 0]
@@ -254,7 +254,7 @@ def render_rgb565(image: Image.Image, *, key: int = RGB565_KEY) -> tuple[bytes, 
     """
     out = bytearray()
     shifted = 0
-    for r, g, b, a in image.convert("RGBA").getdata():
+    for r, g, b, a in pixels(image.convert("RGBA")):
         if a < ALPHA_THRESHOLD:
             value = key
         else:
@@ -285,7 +285,7 @@ def _differing(a: Image.Image, b: Image.Image) -> int:
 
 
 def _mean_colour(f: Image.Image) -> tuple[float, float, float] | None:
-    px = [p for p in f.getdata() if p[3] >= ALPHA_THRESHOLD]
+    px = [p for p in pixels(f) if p[3] >= ALPHA_THRESHOLD]
     if not px:
         return None
     n = len(px)
@@ -303,9 +303,9 @@ def inspect_frames(frames: list[Image.Image], *, loop: bool = True) -> list[dict
     add("frame_size", "passed" if len(sizes) == 1 else "failed", sizes=[list(s) for s in sorted(sizes)])
     if len(sizes) != 1:
         return results
-    colours = sorted({px[:3] for f in frames for px in f.getdata() if px[3] >= ALPHA_THRESHOLD})
+    colours = sorted({px[:3] for f in frames for px in pixels(f) if px[3] >= ALPHA_THRESHOLD})
     add("palette", "passed" if len(colours) <= 64 else "warning", colors=len(colours))
-    translucent = sum(1 for f in frames for px in f.getdata() if 0 < px[3] < 255)
+    translucent = sum(1 for f in frames for px in pixels(f) if 0 < px[3] < 255)
     add("binary_alpha", "passed" if translucent == 0 else "warning", translucent_pixels=translucent)
     anchors = []
     for f in frames:

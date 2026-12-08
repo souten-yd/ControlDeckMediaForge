@@ -51,6 +51,11 @@ MIN_PEAKINESS = 1.8
 ALPHA_THRESHOLD = 128
 
 
+def pixels(image: Image.Image):
+    """全画素の並び（Pillow 13 で getdata が非推奨になった）。"""
+    return image.get_flattened_data() if hasattr(image, "get_flattened_data") else image.getdata()
+
+
 class PixelArtError(ValueError):
     def __init__(self, code: str, message: str = ""):
         super().__init__(message or code)
@@ -95,8 +100,8 @@ def _edge_profiles(image: Image.Image) -> tuple[list[float], list[float]]:
     vertical = ImageChops.difference(flat, ImageChops.offset(flat, 0, 1)).convert("L")
     columns = horizontal.convert("F").resize((width, 1), Image.Resampling.BOX)
     rows = vertical.convert("F").resize((1, height), Image.Resampling.BOX)
-    col = list(columns.getdata())
-    row = list(rows.getdata())
+    col = list(columns.get_flattened_data() if hasattr(columns, 'get_flattened_data') else columns.getdata())
+    row = list(rows.get_flattened_data() if hasattr(rows, 'get_flattened_data') else rows.getdata())
     col[0] = 0.0  # offset が巻き戻す端
     row[0] = 0.0
     return col, row
@@ -353,7 +358,7 @@ def _auto_palette(source: Image.Image, count: int, tolerance: int = 28) -> list[
     数えると 1 枚で 16 色を超え、アニメの全コマで共通のパレットも作れない。
     """
     counts: dict[tuple[int, int, int], int] = {}
-    for r, g, b, a in source.getdata():
+    for r, g, b, a in pixels(source):
         if a >= ALPHA_THRESHOLD:
             counts[(r, g, b)] = counts.get((r, g, b), 0) + 1
     kept: list[tuple[int, int, int]] = []
@@ -534,7 +539,7 @@ def process_sprite(image: Image.Image, options: SpriteOptions) -> tuple[Image.Im
         if colour not in palette:
             palette = [*palette, colour]
     placed, anchor_point = place_on_canvas(quantized, canvas, anchor=options.anchor, margin=options.margin)
-    used = sorted({px[:3] for px in placed.getdata() if px[3] >= ALPHA_THRESHOLD})
+    used = sorted({px[:3] for px in pixels(placed) if px[3] >= ALPHA_THRESHOLD})
     report = {
         "grid": grid.as_dict(),
         "content_cells": list(content.size),

@@ -236,3 +236,129 @@ Web: 選択sceneから同じ版を開いて詳細編集、保存/復旧/停止�
 各engineの対応表は対象version/import設定を固定し、実機検証後だけ更新する。
 計画・コード・テスト・公開・導入・実使用確認の状態を分離し、
 予定日や全機能対応を根拠なく約束しない。
+
+## 8. 2D スプライト・アニメ（2026-12-08 着手）
+
+利用者依頼: ドット絵（スプライト）とアニメーションを作る道具群を、CLI と OpenCode（MCP）から使えるようにする。
+3D と同じ Jobs・asset・provenance・Broker・MCP の道に載せる。**別の asset 基盤・別アドオンを作らない。**
+既存の LLM・モデルは共有の経路で使う（独自の LLM を持たない）。同じ仕事をする経路は 1 つにする。
+
+### 8.1 段の名前と状態
+
+| 段 | 内容 | 状態 |
+|---|---|---|
+| 1A | 後処理（格子の復元）の 4 方式の比較・選定 | 完了（§8.6） |
+| 1B | パレット固定・透過・分割・シート・GIF/APNG/RGB565 | 実装（`pixelart.py` `spritesheet.py`） |
+| 1D | CLI・MCP（`media.sprite.*`）・OpenCode 用スキル | MCP/CLI は本チーム、スキルの文章は VFX チーム |
+| 2A | klein への LoRA 読み込み | GPU の合図の後。既存 custom_models の仕組みに載せる |
+| 2B | Limbicnation/pixel-art-lora の品質比較 | 2A の後。GPU の合図の後 |
+| 3A | 多方向（4/8）・タイル | `turnaround` を先に（1 体の向き）。タイルは後 |
+| 3B | Wan 系の動画モデル | 後（評価候補のまま。この段では入れない） |
+| 4 | 自動評価・再生成・素材管理 | 後 |
+
+### 8.2 処理の流れ（決定論の後処理が土台）
+
+```text
+生成（FLUX.2 klein・既存の image.generate/image.edit・asset_brief.role=sprite → 既存の背景除去）
+  → 格子の検出と吸着（にじんだ大きなドット → 正しい格子）
+  → 縮尺（目標の大きさ 8〜256px。16/24/32/48/64/96/128 を想定）
+  → パレット固定（同梱 pico8/gameboy・任意の #rrggbb 列・自動 N 色。ディザは none/floyd/bayer）
+  → 輪郭線（任意）→ 足元の基準点をそろえて canvas へ置く
+  → 出力: PNG・スプライトシート PNG＋Aseprite 互換 JSON・GIF・APNG・RGB565・検査
+```
+
+後処理は CPU・Pillow だけで、GPU・Broker lease を使わない。生成する recipe だけが既存の image job を経由して GPU を使う。
+アニメの全コマは **同じ格子幅・同じ縮尺・同じパレット・同じ足元の点**で整える（コマごとに整えるとちらつく）。
+
+### 8.3 道具（MCP と同名の HTTP）とその入出力 — 契約（追加のみ・以後の破壊的変更は version を上げる）
+
+| MCP 道具 | endpoint（agent） | 役目 |
+|---|---|---|
+| `media.sprite.postprocess` | `/addon/v1/agent/sprite/postprocess` | 既存の画像 asset（1 枚＝静止、複数＝アニメのコマ）を、ドット絵として整えて出力する |
+| `media.sprite.generate` | `/addon/v1/agent/sprite/generate` | 文から 1 体のスプライト（`kind=sprite`）か 4/8 方向（`kind=turnaround`）を作り、後処理する |
+| `media.sprite.animate` | `/addon/v1/agent/sprite/animate` | 基準のスプライトから、動作の各コマを編集で作り、後処理してシートにする |
+| `media.sprite.vfx`（予約・VFX チーム） | `/addon/v1/agent/sprite/vfx` | 手続き型の VFX（爆発・火花など）のコマを作り、**同じ出力段**へ渡す |
+
+作業場（画面）用の同じ内容: `POST /api/v1/sprite/postprocess|generate|animate`（`202` で job を返し、`GET /api/v1/jobs/{id}` で進捗を読む。agent 側は同期で完了まで待つ）。
+
+共通の入力 `sprite`（すべて任意）:
+
+```json
+{"size": 32, "canvas_height": null, "margin": 1, "grid_pitch": null,
+ "palette": "pico8 | gameboy | [\"#rrggbb\", ...]", "colors": 16,
+ "dither": "none | floyd | bayer", "outline": "auto | #rrggbb | null",
+ "anchor": "foot | center", "resample": "box | nearest", "remove_background": true}
+```
+
+`grid_pitch`: 省略=自動、`0`=吸着しない、数値=その幅（1.5〜48）で固定。
+
+共通の入力 `animation`（コマが複数のとき）:
+`{"tag": "walk", "fps": 8, "loop": true, "columns": null, "align": "foot | none", "direction": "forward | reverse | pingpong"}`。
+
+共通の入力 `outputs`（既定: 静止=`["png"]`、アニメ=`["sheet","gif"]`）: `png` `sheet`（PNG＋Aseprite 互換 JSON）`gif` `apng` `rgb565`
+（M5Stack 向けのリトルエンディアン生バイト＋寸法の JSON。透明は 0xF81F）。
+
+- `media.sprite.postprocess` 入力: `{"asset_ids": ["asset_..."], "name": "hero", "sprite": {}, "animation": {}, "outputs": []}`
+- `media.sprite.generate` 入力: `{"prompt": "...", "kind": "sprite|turnaround", "directions": 4|8, "seed": 1, "model_id": null, "enhance_prompt": false, "name": "...", "sprite": {}, "outputs": []}`
+- `media.sprite.animate` 入力: `{"base_asset_id": "asset_...", "action": "idle|walk|run|attack|hit|die|explode|custom", "description": "", "frames": 6, "seed": 1, "name": "...", "sprite": {}, "animation": {}, "outputs": []}`
+
+出力（共通）: `{"job_id", "status", "asset_ids": [主の PNG, 束の zip?], "files": [{"name","kind","asset_id?"}], "report": {grid, canvas, scale, palette, anchors, warnings}, "checks": [{"validator","status"}]}`。
+
+**asset の形**: 主の出力は PNG asset（静止=スプライト、アニメ=シート）。GIF・APNG・シート JSON・RGB565 は
+**1 つの zip asset**（既存の `application/zip`）に束ねる。新しい mime 型は足さない。シート JSON は provenance の
+`parameters.aseprite` にも入れる。asset の parent は入力の asset、provenance の `postprocessing` に段名を並べる。
+Aseprite 互換 JSON の足元の基準点は `meta.slices[name=anchor].keys[0].pivot`。
+
+**VFX チームへ**: コマ（RGBA の `PIL.Image` の並び）を作ったら、後処理の中核 `mediaforge.spritesheet.process_frames` と
+出力の登録 `mediaforge.sprite_outputs.publish`（PR2 で追加）へ渡すこと。VFX 専用の asset 基盤・書き出しは作らない。
+
+エラー（HTTP 422 の `code`）: `invalid_sprite_request` `empty_sprite` `no_frames` `too_many_frames`（256 枚まで）
+`invalid_palette_colour` `invalid_palette_size` `unknown_palette` `invalid_grid_pitch` `frame_size_mismatch`
+`palette_too_large_for_gif` `asset_not_found`。
+
+### 8.4 統廃合（既存の経路との関係）
+
+| 仕事 | 使う既存の経路 | 新設しない理由 |
+|---|---|---|
+| 画像生成・編集 | `image.generate` / `image.edit`（`asset_brief.role=sprite`、`edit_mode=reference|multi_reference`） | 同じ klein・同じ Broker lease・同じ provenance |
+| 背景除去 | `cutout.py` `matting.py`（生成 job の中で実行済み。不透明な入力の平らな背景は `cut_out_background`） | 既存の実績（唐揚げダンジョン）をそのまま使う |
+| プロンプトの補強 | `host/ai.py` `HostAIGateway`（ControlDeck の `llm-addon-ai` の共有ルート） | MediaForge に LLM を持たない |
+| 決定論の合成と asset 登録 | `compose_record` と同じ流儀（job を作り、`store.register_asset`） | 同じ台帳・同じ画面 |
+| LoRA | `custom_models.py` の仕組み（2A） | 差し込み口を増やさない |
+| 逐次の複数 job の束ね | `media.generate.batch` の流儀（順に投入・`keep_worker_warm`） | 別のスケジューラを作らない |
+
+### 8.5 できないこと・後でやること
+
+- 動画モデル（Wan 系）は評価候補のまま。この段では入れない（3B）。
+- Pixel Art LoRA は未導入（klein は `supports_lora=false`）。採否と実機の品質比較は 2A/2B（GPU の合図の後）。
+- RD Flow 64 は重みが非商用でサービス提供不可のため入れない。
+- 自動評価（見た目の良し悪し）・再生成は 4。機械の検査（ループの継ぎ目・色のぶれ・足元のずれ）は 1B に含む。
+- タイル（継ぎ目なしの地面）は 3A の後半。
+
+### 8.6 後処理の選定（1A）— 4 方式を同じ入力で比べた
+
+比較対象と取得（コードは `/data2tb/game2d-upstream/` と使い捨ての venv で読んで動かした。MediaForge へは取り込んでいない）:
+
+| 方式 | 版・SHA | ライセンス | 依存 |
+|---|---|---|---|
+| unfake.py | PyPI 1.0.7 | MIT | numpy・opencv・pillow（Rust 拡張） |
+| Pixel Snapper | PyPI pixel-snapper 0.1.0（元: Hugo-Dz/spritefusion-pixel-snapper） | MIT | なし（Rust 拡張） |
+| proper-pixel-art | PyPI 2.0.0 | MIT 系（LICENSE 同梱） | numpy・scipy・opencv・av・pyyaml |
+| PixelDetector | Astropulse/pixeldetector `6267db449241135515a6252f46db119f446683b0` | MIT | numpy・scipy・pillow |
+| **自作（採用）** | `backend/mediaforge/pixelart.py` | 本リポジトリ | Pillow のみ |
+
+入力: 16×24 のスプライトを 1 ドット 5.3〜18.4px（整数でない幅）に拡大し、ガウスぼかし・ノイズ・JPEG を掛けた 1024px 級の合成画像 8 種。
+合格 = ドット数が一致し、色が合うこと。
+
+| 方式 | 格子の復元（8 件中の完全一致） | 1 枚の時間 |
+|---|---|---|
+| 自作（山の間隔から幅を推定し、山へ吸着する境界） | 6 件（残りは強いぼかし 2.0 の未検出と JPEG q40 の 1 行ずれ） | 0.03〜0.16 秒 |
+| Pixel Snapper | 1 件（他は ±1〜数ドットのずれ） | 0.1〜0.5 秒 |
+| proper-pixel-art | 0 件（±1〜4 ドットのずれ） | 0.3〜1.2 秒 |
+| unfake.py | 0 件（半分の大きさへ潰れる、または ±1） | 0.1〜0.3 秒 |
+| PixelDetector | 0 件（山の間隔の中央値が 3px 前後になり、3 倍の細かさへ分割） | 0.6〜1.9 秒 |
+
+結論: 他の 4 方式は依存が重い（numpy・scipy・opencv・Rust 拡張）うえ、この入力では格子の復元が自作を下回った。
+core に numpy を入れずに済み、版の固定や LICENSE の持ち込みも要らないため、**自作を採用**する。
+合成画像による比較であり、klein の実出力での再比較は GPU の合図の後に行う（同じ 8 件の表に実画像の行を足す）。
+考え方の出どころ（コードは写していない）: unfake.js の「格子推定→ドット代表色」、Pixel Snapper の「縁の山の周期性から格子を切る」。
