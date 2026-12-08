@@ -114,6 +114,11 @@ def build_outputs(
         checks = ss.inspect_frames(frames, loop=animation.loop)
     if variant_base is not None:
         checks = [*checks, *ss.inspect_variants(variant_base, frames)]
+    if "clipped_pixels" in report:
+        # 置いた結果が canvas からはみ出して切れた画素。見た目では気づけないので検査に出す。
+        clipped = int(report["clipped_pixels"])
+        checks = [*checks, {"validator": "sprite.clipped", "status": "warning" if clipped else "passed",
+                            "clipped_pixels": clipped}]
     if "rgb565" in outputs:
         metas = []
         for index, frame in enumerate(frames):

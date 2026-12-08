@@ -2,6 +2,13 @@
 
 MediaForge の変更の記録（新しい順）。0.33.24 までの各版は `docs/release-v*.md` にある。0.35.0 以降は版ごとの記録を `docs/release-v*.md` にも置く。
 
+## 未リリース — スプライト後処理の不具合 3 件（ChaosDiving の素材づくりで見つかった AI-002・006・011）
+
+- **横長の絵が右へはみ出して黙って切れる**（`pixelart.place_on_canvas`）: `anchor="center"` は横も外接矩形の中心で置く（足元＝最下段 2 行の中心では、横に泳ぐ絵の体が片側へはみ出していた）。
+  どの anchor でも canvas から切れた画素は数え、`report.clipped_pixels`・`report.warnings` の `sprite_clipped:N`・`checks` の `sprite.clipped` に出す。
+- **暗い絵で格子が検出できず `grid_not_detected`**: 同じ要求の他のコマで検出できた幅、無ければ生成時の寸法（長辺 ÷ 128。512px → 4px）を使い、warning は `grid_estimated_from_other_frames:N` / `grid_estimated_from_size:N`（推定値を使った旨）にする。寸法からも決められない（幅が 1.5〜48 の外）ときだけ従来の `grid_not_detected`。
+- **画像 worker を単体で呼ぶと、描き終えてから `'version'` で落ちる**: 入口で `version`・`weights_hash`・`license` を検査し、欠けていれば生成の前に `worker model is missing required fields: …` で断る。
+
 ## 0.35.0 — ゲーム素材（2D）: ドット絵のスプライト・アニメーション・エフェクト・3D モデルからの絵
 
 ゲーム用の 2D 素材を作る機能を足した。画面は 作る → **ゲーム素材（2D）**。OpenCode・MCP からも同じ道具で使える。

@@ -221,6 +221,33 @@ def detect_grid(image: Image.Image, *, pitch: float | None = None) -> GridEstima
     return GridEstimate(x[1], y[1], detected, x_cuts=tuple(x[0]), y_cuts=tuple(y[0]))
 
 
+# 画像生成モデルのドット絵は、1 辺を「ドットの数」で割った幅で描かれる（512px → 4px、1024px → 8px）。
+# 暗い絵などで格子が検出できないとき、この幅を推定値として使う。
+GENERATED_DOTS_ACROSS = 128
+
+
+def uniform_grid(size: tuple[int, int], pitch: float) -> GridEstimate:
+    """検出ではなく、幅 pitch・原点 0 の等間隔の格子（detected=True）。推定値を使うときの格子。"""
+    def cuts(extent: int) -> tuple[int, ...]:
+        points = {0, extent}
+        k = 1
+        while round(k * pitch) < extent:
+            points.add(int(round(k * pitch)))
+            k += 1
+        ordered = sorted(points)
+        if len(ordered) > 2 and ordered[-1] - ordered[-2] < pitch * 0.4:
+            del ordered[-2]
+        return tuple(ordered)
+    axis = Axis(float(pitch), 0.0, 0.0)
+    return GridEstimate(axis, axis, True, x_cuts=cuts(size[0]), y_cuts=cuts(size[1]))
+
+
+def estimate_pitch_from_size(size: tuple[int, int]) -> float | None:
+    """生成時の寸法からの 1 ドットの幅の推定。範囲外（小さすぎる・大きすぎる）なら None。"""
+    pitch = max(size) / GENERATED_DOTS_ACROSS
+    return pitch if MIN_PITCH <= pitch <= MAX_PITCH else None
+
+
 # ---------------------------------------------------------------- 格子への吸着
 
 def _cell_colour(cell: Image.Image) -> tuple[int, int, int, int]:
@@ -454,26 +481,44 @@ def foot_anchor(image: Image.Image) -> tuple[float, int]:
     return (min(xs) + max(xs) + 1) / 2.0, bottom
 
 
-def place_on_canvas(
+def place_with_clip(
     image: Image.Image, canvas: tuple[int, int], *, anchor: Anchor = "foot", margin: int = 0,
     reference: tuple[float, int] | None = None,
-) -> tuple[Image.Image, dict[str, float]]:
-    """canvas の下辺中央（foot）か中央（center）へ置く。reference があれば、その基準点へ足元を合わせる。"""
+) -> tuple[Image.Image, dict[str, float], int]:
+    """place_on_canvas と同じ。加えて、canvas からはみ出して切れた不透明画素の数を返す。
+
+    横の基準は anchor で決まる。"foot" は足元（最下段 2 行の x の中心）、"center" は外接矩形の中心
+    （横に泳ぐ絵は足元が端にあり、足元で合わせると体が片側へはみ出すため）。
+    """
     out = Image.new("RGBA", canvas, (0, 0, 0, 0))
-    ax, ay = foot_anchor(image)
+    if anchor == "center":
+        box = image.getchannel("A").getbbox() or (0, 0, image.width, image.height)
+        ax, ay = (box[0] + box[2]) / 2.0, box[3] - 1
+        if reference is None:
+            target_x = canvas[0] / 2.0
+            target_y = canvas[1] / 2.0 + (box[3] - 1 - (box[1] + box[3] - 1) / 2.0)
+    else:
+        ax, ay = foot_anchor(image)
+        if reference is None:
+            target_x, target_y = canvas[0] / 2.0, canvas[1] - margin - 1
     if reference is not None:
         target_x, target_y = reference
-    elif anchor == "foot":
-        target_x, target_y = canvas[0] / 2.0, canvas[1] - margin - 1
-    else:
-        box = image.getchannel("A").getbbox() or (0, 0, image.width, image.height)
-        target_x = canvas[0] / 2.0
-        target_y = canvas[1] / 2.0 + (box[3] - 1 - (box[1] + box[3] - 1) / 2.0)
     left = int(round(target_x - ax))
     top = int(round(target_y - ay))
     out.alpha_composite(image, (max(left, 0), max(top, 0)),
                         (max(-left, 0), max(-top, 0), image.width, image.height))
-    return out, {"x": target_x, "y": float(target_y)}
+    total = sum(1 for px in pixels(image.getchannel("A")) if px >= ALPHA_THRESHOLD)
+    kept = sum(1 for px in pixels(out.getchannel("A")) if px >= ALPHA_THRESHOLD)
+    return out, {"x": target_x, "y": float(target_y)}, max(total - kept, 0)
+
+
+def place_on_canvas(
+    image: Image.Image, canvas: tuple[int, int], *, anchor: Anchor = "foot", margin: int = 0,
+    reference: tuple[float, int] | None = None,
+) -> tuple[Image.Image, dict[str, float]]:
+    """canvas の下辺中央（foot）か中央（center）へ置く。reference があれば、その基準点へ合わせる。"""
+    out, point, _clipped = place_with_clip(image, canvas, anchor=anchor, margin=margin, reference=reference)
+    return out, point
 
 
 # ---------------------------------------------------------------- 一括
@@ -573,7 +618,13 @@ def process_sprite(image: Image.Image, options: SpriteOptions) -> tuple[Image.Im
     else:
         grid = detect_grid(rgba, pitch=options.grid_pitch)
     if not grid.detected and options.grid_pitch != 0:
-        warnings.append("grid_not_detected")
+        estimated = estimate_pitch_from_size(rgba.size)
+        if estimated is None:
+            warnings.append("grid_not_detected")
+        else:
+            # 暗い絵などで縁の山が立たないとき。生成時の寸法からの推定幅で切る。
+            grid = uniform_grid(rgba.size, estimated)
+            warnings.append(f"grid_estimated_from_size:{estimated:g}")
     cells = binarize_alpha(snap_to_grid(rgba, grid))
     content = trim(cells)
     margin = options.margin + (1 if options.outline else 0)
@@ -585,7 +636,9 @@ def process_sprite(image: Image.Image, options: SpriteOptions) -> tuple[Image.Im
         quantized = add_outline(quantized, colour)
         if colour not in palette:
             palette = [*palette, colour]
-    placed, anchor_point = place_on_canvas(quantized, canvas, anchor=options.anchor, margin=options.margin)
+    placed, anchor_point, clipped = place_with_clip(quantized, canvas, anchor=options.anchor, margin=options.margin)
+    if clipped:
+        warnings.append(f"sprite_clipped:{clipped}")
     used = sorted({px[:3] for px in pixels(placed) if px[3] >= ALPHA_THRESHOLD})
     report = {
         "grid": grid.as_dict(),
@@ -594,6 +647,7 @@ def process_sprite(image: Image.Image, options: SpriteOptions) -> tuple[Image.Im
         "palette_size": len(used),
         "palette": ["#%02x%02x%02x" % c for c in used],
         "anchor": anchor_point,
+        "clipped_pixels": clipped,
         "warnings": list(warnings),
     }
     return placed, report

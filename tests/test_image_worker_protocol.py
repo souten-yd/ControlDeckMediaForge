@@ -835,3 +835,25 @@ def test_reference_worker_honors_admitted_canvas_and_reports_fitting(monkeypatch
     assert ("reference.fit_to_output" in result["postprocessing"]) is bounded
     assert source.read_bytes() == before
     assert Image.open(result["outputs"][0]["path"]).size == (512, 384)
+
+
+@pytest.mark.parametrize("field", ["version", "weights_hash", "license"])
+def test_image_worker_rejects_missing_model_metadata_before_generation(monkeypatch, tmp_path, field):
+    """AI-002: 結果に載せる項目が欠けた要求は、重い生成の後ではなく入口で断る。"""
+    model_root = tmp_path / "models"
+    work_root = tmp_path / "work"
+    model = model_root / "model"
+    model.mkdir(parents=True)
+    work_root.mkdir()
+    monkeypatch.setenv("MEDIA_FORGE_MODEL_ROOT", str(model_root))
+    monkeypatch.setenv("MEDIA_FORGE_WORK_ROOT", str(work_root))
+
+    class Adapter:
+        def __init__(self, *_a, **_k):
+            raise AssertionError("生成の前に断るはず")
+
+    monkeypatch.setattr(image_worker, "DiffusersFlux2KleinAdapter", Adapter)
+    request = payload(model, work_root / "job" / "outputs")
+    del request["model"][field]
+    with pytest.raises(ValueError, match=f"missing required fields: {field}"):
+        image_worker.ImageWorker().handle(request)

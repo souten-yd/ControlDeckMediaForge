@@ -167,3 +167,66 @@ def test_cli_writes_sheet_gif_and_rgb565(tmp_path):
     assert code == 0
     assert {p.name for p in out.iterdir()} >= {"w.png", "w.json", "w.gif", "w_000.rgb565", "w.rgb565.json"}
     assert sprite_cli.main(["postprocess", str(tmp_path / "nope.png"), "--out", str(out)]) == 2
+
+
+def swimmer():
+    """横に泳ぐ絵: 最下段（足ひれ）が左端にあり、体は右へ伸びる（AI-006）。"""
+    im = Image.new("RGBA", (40, 16), (0, 0, 0, 0))
+    d = ImageDraw.Draw(im)
+    d.rectangle((6, 4, 38, 11), fill=(40, 120, 200, 255))
+    d.rectangle((0, 12, 3, 15), fill=(200, 80, 40, 255))
+    return im
+
+
+def test_center_anchor_places_wide_sprite_by_bbox_without_clipping():
+    """AI-006: anchor=center は外接矩形の中心で置く。足元で合わせると右へはみ出して切れていた。"""
+    placed, point, clipped = pa.place_with_clip(swimmer(), (48, 48), anchor="center")
+    box = placed.getchannel("A").getbbox()
+    assert clipped == 0
+    assert abs(box[0] + box[2] - 48) <= 1  # ほぼ左右対称（奇数幅は 1 画素のずれ）
+    out, report = pa.process_sprite(swimmer(), pa.SpriteOptions(size=48, anchor="center", grid_pitch=0))
+    assert report["clipped_pixels"] == 0
+    assert not any(w.startswith("sprite_clipped") for w in report["warnings"])
+
+
+def test_foot_anchor_clipping_is_counted_and_warned():
+    """AI-006: 足元で置いてはみ出すなら、切れた画素数を数えて警告する（黙って切らない）。"""
+    _placed, _point, clipped = pa.place_with_clip(swimmer(), (48, 48), anchor="foot")
+    assert clipped > 0
+    out, report = pa.process_sprite(swimmer(), pa.SpriteOptions(size=48, anchor="foot", grid_pitch=0, margin=0))
+    assert report["clipped_pixels"] > 0
+    assert f"sprite_clipped:{report['clipped_pixels']}" in report["warnings"]
+
+
+def dark_sprite():
+    """暗い藍の濃淡だけの絵（AI-011）。縁の山が立たず、格子が検出できない。"""
+    im = Image.new("RGB", (512, 512), (10, 12, 24))
+    d = ImageDraw.Draw(im)
+    d.rectangle((160, 96, 352, 416), fill=(14, 16, 30))
+    d.rectangle((200, 140, 312, 200), fill=(12, 14, 27))
+    return im
+
+
+def test_undetected_grid_falls_back_to_size_estimate():
+    """AI-011: 検出に失敗したら、生成時の寸法（512px → 4px）で切り、推定値を使った旨の警告にする。"""
+    image = dark_sprite()
+    assert not pa.detect_grid(image).detected
+    assert pa.estimate_pitch_from_size(image.size) == 4.0
+    _out, report = pa.process_sprite(image, pa.SpriteOptions(size=32, remove_background=False))
+    assert "grid_not_detected" not in report["warnings"]
+    assert "grid_estimated_from_size:4" in report["warnings"]
+    assert report["grid"]["pitch_x"] == 4.0
+
+
+def test_frames_without_grid_use_other_frames_pitch_then_size():
+    """AI-011: 同じ要求のほかのコマで検出できたらその幅、どれも検出できなければ寸法からの推定。"""
+    lit = ai_like(sprite(), 8.0, width=512)
+    dark = dark_sprite()
+    detected = pa.detect_grid(lit)
+    if detected.detected:
+        _placed, report = ss.process_frames([lit, dark], pa.SpriteOptions(size=32, remove_background=False))
+        assert any(w.startswith("grid_estimated_from_other_frames:") for w in report["warnings"])
+        assert "grid_not_detected" not in report["warnings"]
+    _placed, report = ss.process_frames([dark, dark_sprite()], pa.SpriteOptions(size=32, remove_background=False))
+    assert "grid_estimated_from_size:4" in report["warnings"]
+    assert "grid_not_detected" not in report["warnings"]
