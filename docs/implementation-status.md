@@ -1,5 +1,23 @@
 # Media Forge implementation status
 
+## 2026-12-08 0.35.0 ゲーム素材（2D）の道具一式（Release 済み・#669〜#681）
+
+PR #669〜#681 で入った物。GPU を使うのは生成（klein の `image.generate`・`image.edit`）だけで、後処理・VFX・SpriteKiln・関門・SAM は CPU。
+- 設計と調査: #669（2D 素材 AI の調査）、#670（設計の契約 §8・格子検出・パレット固定・足元の基準点・シート＋Aseprite 互換 JSON・GIF・APNG・RGB565）。
+- 道具: #672 `media.sprite.postprocess`・`media.sprite.vfx`・`./mf.sh sprite`、#674 `media.sprite.generate`（sprite・turnaround）・`media.sprite.animate`（手続き型と 1 コマずつの image.edit）と使い方 `docs/game2d-howto.md`。出力の出口は `sprite_outputs.publish` の 1 つ。
+- VFX: #671 Pixelbolt（MIT・`60c5083`）を `vendor/pixelbolt/` に無改変で同梱。Node 22.23.3 は SHA-256 固定で取得（`./mf.sh node build`）。13 種で 1 件 0.4〜1.0 秒（CPU）。
+- SpriteKiln: #675 `media.sprite.model`（validate/render/review/schema/examples）。専用 venv（`./mf.sh env build spritekiln`）・版は全て固定・YAML は実行前に `sprite_model_scan.py` で検査・同梱は CC0 の例（knight・gargula）のみ。
+- 関門: #676 閉じた背景の漏れ・差分の版の位置合わせ（`align_to_base`）・透過の角・様式の警告・採用の記録（provenance `parameters.adoption`）。
+- 画面: #673 作る → ゲーム素材（2D）の 5 段の画面と `sprites.*`（`sprite_workspace.py`）の結線。
+- Anima / JoyAI の adapter: #677 Anima 2B（Vulkan・sd.cpp 6dcb5bb 共有・非商用ライセンスのため gated）と JoyAI-Image-Edit-Plus 16B（ROCm・外部・手動選択）。GPU 推論は未実施。
+- SAM 3: #678 補助の設計（ToonOut は足さない判断）と `sprite_mask.py`、#680 sam3.cpp の runtime（固定 commit・重み SHA-256 照合・検出のあいだだけ子として起動）と `media.sprite.generate kind=variant`。実機 CPU で build 約 4 分・検出約 16 秒。
+- bundle: #679 0.35.0。bundle に vendor・`config/node-runtime.json`・SpriteKiln の requirements・`sprite_model_scan.py`・`scripts/node_runtime.py` を含める直し。道具の入れ先を `sprite_runtime.py` に一本化し、未導入は 503 に `install` を付ける。画面の「道具を入れる」・HTTP・`./mf.sh` の 3 経路で同じ結果。
+- #681 Anima の姿勢制御パッチ: sd.cpp 6dcb5bb の別 build（既存 97d2990・6dcb5bb は不変）。約 120 行。Turbo v1.1・512²・8 歩で strength 0 と 1 の絵が変わることを CPU で確認。
+
+NOT TESTED:
+- klein の実出力での `kind=variant`・Anima・JoyAI の GPU 推論・Anima の姿勢への追従（実 DWPose の骨格が要る）。
+- ポーズ画像を adapter へ渡す結線（パッチ build の固定の後）。
+
 ## 2026-12-08 ゲーム素材（2D）の画面（見本で動く。サーバーの API は未接続・未マージ）
 
 branch feat/game2d-ui（base 556982c）、PR #673。作る → 「ゲーム素材（2D）」の入口と、5 段の画面（何を作るか → 大きさ・パレット・

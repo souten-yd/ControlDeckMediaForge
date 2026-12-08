@@ -254,6 +254,13 @@ def examples(name: str | None = None) -> dict[str, Any]:
         return {"examples": {k: ("CC0 character: " if k.startswith("example:") else "") + _kind_summary(v)
                              for k, v in sources.items()},
                 "hint": "Start from a template (`extends: humanoid`) or an example, and add `use:` kits."}
+    if name not in sources and ":" not in name:
+        # 名前だけでも通す（knight → example:knight）。複数に当たるときは曖昧として一覧を添える。
+        hits = [k for k in sources if k.split(":", 1)[1] == name]
+        if len(hits) == 1:
+            name = hits[0]
+        elif hits:
+            raise ModelInvalid(f"ambiguous example name {name!r}; use one of {', '.join(hits)}")
     if name not in sources:
         raise ModelInvalid(f"unknown example; choose from {', '.join(sources)}")
     return {"name": name, "yaml": sources[name].read_text(encoding="utf-8")}
