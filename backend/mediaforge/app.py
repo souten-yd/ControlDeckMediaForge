@@ -142,7 +142,9 @@ from .sprite_outputs import postprocess_assets, render_model_assets, render_vfx_
 from .sprite_requests import (
     SpriteAnimateRequest, SpriteGenerateRequest, SpriteModelRequest, SpritePostprocessRequest, SpriteVfxRequest,
 )
-from .sprite_recipes import SpriteRecipeError, run_animate, run_generate
+from .sprite_recipes import SpriteRecipeError, run_animate, run_generate, run_variant
+from .sam3_server import Sam3Server
+from .sprite_mask import MaskError
 from . import sprite_model
 from . import sprite_runtime
 from .sprite_workspace import SpriteWorkspace, SpriteWorkspaceError
@@ -3180,6 +3182,11 @@ def create_app(
         store, submit=submit_sprite_child, cancel_job=lambda job_id: manager.cancel(job_id),
         wait_cleanup=lambda job_id: manager.wait_cleanup(job_id), keep_warm=manager.keep_worker_warm)
 
+    def sam3_segment(image_path: str, text_prompt: str, threshold: float) -> list[dict[str, Any]]:
+        """文で検出する（同期・CPU）。sam3-server は検出のあいだだけ子として起動し、終わったら止める。"""
+        with Sam3Server(sprite_runtime.sam3_server(), sprite_runtime.sam3_weights()) as segmenter:
+            return segmenter.detect(image_path, text_prompt, score_threshold=threshold)
+
     async def run_sprite_recipe(payload: object, model: type[BaseModel], identity: HostIdentity | None) -> dict[str, Any]:
         value = payload.get("input", payload) if isinstance(payload, dict) else None
         if isinstance(payload, dict):
@@ -3192,12 +3199,19 @@ def create_app(
         try:
             # 順に投入する間、画像 model を降ろさない（media.generate.batch と同じ）
             async with manager.keep_worker_warm():
+                if isinstance(request_value, SpriteGenerateRequest) and request_value.kind == "variant":
+                    return await run_variant(store, runner, request_value, sam3_segment)
                 if isinstance(request_value, SpriteGenerateRequest):
                     enhanced, warnings = (await sprite_enhance(request_value.prompt, identity)
                                           if request_value.enhance_prompt else (None, []))
                     return await run_generate(store, runner, request_value, enhanced=enhanced, warnings=warnings)
                 return await run_animate(store, runner, request_value)
         except SpriteRecipeError as exc:
+            raise HTTPException(status_code=422, detail={"code": exc.code, "message": str(exc)[:300]}) from exc
+        except MaskError as exc:
+            if exc.code == "sam3_runtime_missing":
+                raise HTTPException(status_code=503, detail={"code": exc.code, "install": sprite_runtime.install_hint("sam3"),
+                                                              "message": str(exc)[:300]}) from exc
             raise HTTPException(status_code=422, detail={"code": exc.code, "message": str(exc)[:300]}) from exc
         except PixelArtError as exc:
             status = 404 if exc.code == "asset_not_found" else 422

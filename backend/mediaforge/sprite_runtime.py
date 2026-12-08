@@ -23,13 +23,16 @@ from typing import Any
 from .config import REPOSITORY_ROOT
 
 NODE_VERSION = "22.23.3"
-TOOLS = ("node", "spritekiln")
+TOOLS = ("node", "spritekiln", "sam3")
 _override = os.environ.get("MEDIA_FORGE_SPRITE_RUNTIME_ROOT")
 RUNTIMES_ROOT = Path(_override) if _override else REPOSITORY_ROOT / "runtimes"
 NODE_ROOT = RUNTIMES_ROOT / f"node-{NODE_VERSION}"
 NODE_MANIFEST = REPOSITORY_ROOT / "config" / "node-runtime.json"
 KILN_ROOT = RUNTIMES_ROOT / "spritekiln"
 KILN_REQUIREMENTS = REPOSITORY_ROOT / "runtimes" / "spritekiln" / "requirements.txt"
+SAM3_ROOT = RUNTIMES_ROOT / "sam3"
+SAM3_MANIFEST = REPOSITORY_ROOT / "config" / "sam3-runtime.json"
+SAM3_ESTIMATE_BYTES = 760_000_000  # 重み 706,606,590 B + 実行ファイル
 KILN_ESTIMATE_BYTES = 150_000_000
 NODE_ESTIMATE_BYTES = 31_001_304
 
@@ -39,6 +42,8 @@ INSTALL = {
              "label": "Node.js 22（手続き型 VFX 用）", "bytes": NODE_ESTIMATE_BYTES},
     "spritekiln": {"id": "spritekiln", "tools": ["media.sprite.model"], "screen": "game2d.runtime",
                    "cli": "./mf.sh env build spritekiln", "label": "SpriteKiln（3D モデル → ドット絵用）", "bytes": KILN_ESTIMATE_BYTES},
+    "sam3": {"id": "sam3", "tools": ["media.sprite.generate(kind=variant)"], "screen": "game2d.runtime", "cli": "./mf.sh sam3 build",
+             "label": "SAM 3（文で指した部分だけ描き直す。CPU・Meta SAM License）", "bytes": SAM3_ESTIMATE_BYTES},
 }
 
 
@@ -59,6 +64,21 @@ def kiln_python() -> Path:
     return KILN_ROOT / ".venv" / "bin" / "python"
 
 
+def sam3_server() -> Path:
+    return SAM3_ROOT / "bin" / "sam3-server"
+
+
+def sam3_weights() -> Path:
+    return SAM3_ROOT / "weights" / "sam3-q4_0.ggml"
+
+
+def _script_module(name: str) -> Any:
+    root = str(REPOSITORY_ROOT)
+    if root not in sys.path:
+        sys.path.append(root)
+    return __import__(f"scripts.{name}", fromlist=[name])  # bundle では _MEIPASS/scripts に同梱
+
+
 def _requirements_digest() -> str:
     return hashlib.sha256(KILN_REQUIREMENTS.read_bytes()).hexdigest()
 
@@ -70,6 +90,12 @@ def _ready(tool: str) -> bool:
         try:
             return node_executable().is_file() and json.loads(stamp.read_text(encoding="utf-8")).get("version") == NODE_VERSION
         except (OSError, ValueError):
+            return False
+    if tool == "sam3":
+        try:
+            module = _script_module("sam3_runtime")
+            return module.runtime_status(SAM3_ROOT, module.load_spec(SAM3_MANIFEST)).get("state") == "ready"
+        except Exception:  # noqa: BLE001 - 軽い確認。読めなければ入っていない
             return False
     stamp = KILN_ROOT / ".venv" / ".req-stamp"
     try:
@@ -107,6 +133,15 @@ def _node_module() -> Any:
     from scripts import node_runtime  # noqa: PLC0415 - bundle では _MEIPASS/scripts に同梱
 
     return node_runtime
+
+
+def _install_sam3(phase) -> None:
+    module = _script_module("sam3_runtime")
+    phase("building")
+    try:
+        module.build_runtime(SAM3_ROOT, module.load_spec(SAM3_MANIFEST))
+    except module.Sam3RuntimeError as exc:
+        raise RuntimeInstallError(str(exc)[:300]) from exc
 
 
 def _install_node(phase) -> None:
@@ -162,7 +197,7 @@ def _worker(tool: str) -> None:
                 _running[tool]["phase"] = value
 
     try:
-        (_install_node if tool == "node" else _install_spritekiln)(phase)
+        {"node": _install_node, "spritekiln": _install_spritekiln, "sam3": _install_sam3}[tool](phase)
         error: dict[str, Any] | None = None
     except RuntimeInstallError as exc:
         error = {"code": exc.code, "message": str(exc)}

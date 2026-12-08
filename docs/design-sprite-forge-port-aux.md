@@ -37,10 +37,14 @@
 重み: PABannier/sam3.cpp `sam3-q4_0.ggml` 706,606,590 B（rev `a3892b63`）。ライセンスは **SAM License（Meta、2025-11-19）**: 商用可・再配布は同ライセンスの写しを添える・ITAR/軍事など輸出管理の用途は不可・研究公表は謝辞。
 SAM 3.1 は動画の multiplex（追跡）が主で、sam3.cpp の 3.1 は検出のみ・変換が torch 経由。**静止画の「文で指す」には SAM 3 で足りる**ので 3.1 は使わない（上流が 3.1 を選んだ理由は ComfyUI の都合）。
 実測（`sam3-server --nogpu`・1024px の絵・`score_threshold=0.3`）: 「red dress」1 件（ドレスだけ）・「hair」1 件・「boots」2 件（両足）・「wooden staff」1 件、いずれも目視で正しい輪郭。0.5 では「red skirt」が 0 件だったので、**既定は 0.3**、0 件は `no_detection` で落とす。
-実装: `backend/mediaforge/sprite_mask.py`（検出 JSON→PNG マスク、grow・feather、`restore_outside`、loopback 限定の `detect`）。モデルは同梱せず、モデル管理（カタログ）から取得して `sam3-server` を子として起動する（ワーカーと同じ作法。**未実装・次の段**）。
+実装: `backend/mediaforge/sprite_mask.py`（検出 JSON→PNG マスク、grow・feather、`restore_outside`、loopback 限定の `detect`）。**入れ方（実装済み）**: `config/sam3-runtime.json`（sam3.cpp `f7ff7d03`・ggml `bce2c1a9` の固定 commit、重みは rev・サイズ・SHA-256 `5dafc790…`）と `scripts/sam3_runtime.py`
+が、画面（Game 2D の「道具を入れる」）・`POST /api/v1/sprite/runtime/sam3`・`./mf.sh sam3 build|status` のどれからでも同じ結果で入れる（Node・SpriteKiln と同じ `sprite_runtime.py` の道）。
+git・cmake・g++・make が要る。実測: build 約 4 分（4 並列・nice）＋重み 0.7GB。静的リンクの `bin/sam3-server`（3.9MB）。重みは bundle に入れず、
+Meta の SAM License・sam3.cpp・ggml の MIT の写しを `runtimes/sam3/licenses/` へ置く（写しの元は `config/licenses/`、bundle に同梱）。
+**起動**: `backend/mediaforge/sam3_server.py` が検出のあいだだけ子として起動する（`127.0.0.1`・空きポート・`--nogpu`・nice 5・起動 120 秒/寿命 1800 秒の上限・例外でも止める）。実測: 起動 0.6 秒＋検出 約 16 秒、終了後に子は残らない。
 
 ### 差分の版の流れ（既存の道具の中）
-`media.sprite.generate` に `kind=variant`（既存の `kind` の値を 1 つ足す）: `base_asset_id`＋`edit_prompt`＋`region_prompt`（「red dress」）。
+`media.sprite.generate` に `kind=variant`（既存の `kind` の値を 1 つ足す。**実装済み**: `sprite_recipes.run_variant`。入力 `region_prompt`・`mask_grow`・`region_threshold`。SAM が無ければ 503 `sam3_runtime_missing`＋入れ方、0 件なら 422 `no_detection`。返事に `source_asset_id`（戻し済みの版）・`mask_asset_id`・`edited_asset_id`）: `base_asset_id`＋`edit_prompt`＋`region_prompt`（「red dress」）。
 1. `region_prompt` → SAM のマスク（`sprite_mask.build_mask`、`grow=2`）→ マスクの PNG asset。
 2. `image.edit`（`edit_mode=masked_edit`・`editable_mask_asset_id`・基準画像）で描き直す。**既存の編集モード**。
 3. `restore_outside` で、マスクの外を基準画像の画素へ戻す（差分の版で他が動かない）。
@@ -69,7 +73,7 @@ MediaForge には既に ControlDeck の共有ルート（`HostAIGateway` の `vi
 
 ## 5. GPU の合図の後に残る作業
 1. klein の実出力で ToonOut と lite を比べ直す（§1 の表の実画像の行）。
-2. `sam3-server` を子として起動する配線（取得・起動・停止・ポート）と `kind=variant` の実装、JoyAI の `masked_edit` での実機確認（拡散班と）。
+2. JoyAI（klein）の `masked_edit` での `kind=variant` の実機確認（拡散班と）。SAM 側（取得・起動・停止・マスク・戻し）は CPU で試験済み。
 3. `candidates` の実装と、講評の点が人の目と合うかの実測。
 4. 速度が要れば sam3.cpp へ ggml Vulkan の初期化を足して比較（必要なら）。
 
