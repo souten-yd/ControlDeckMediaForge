@@ -343,7 +343,7 @@ Aseprite 互換 JSON の足元の基準点は `meta.slices[name=anchor].keys[0].
 |---|---|---|---|
 | unfake.py | PyPI 1.0.7 | MIT | numpy・opencv・pillow（Rust 拡張） |
 | Pixel Snapper | PyPI pixel-snapper 0.1.0（元: Hugo-Dz/spritefusion-pixel-snapper） | MIT | なし（Rust 拡張） |
-| proper-pixel-art | PyPI 2.0.0 | MIT 系（LICENSE 同梱） | numpy・scipy・opencv・av・pyyaml |
+| proper-pixel-art | PyPI 2.0.0 | MIT | numpy・scipy・opencv・av・pyyaml |
 | PixelDetector | Astropulse/pixeldetector `6267db449241135515a6252f46db119f446683b0` | MIT | numpy・scipy・pillow |
 | **自作（採用）** | `backend/mediaforge/pixelart.py` | 本リポジトリ | Pillow のみ |
 
