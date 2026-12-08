@@ -1840,6 +1840,189 @@
         "headroom_vram_bytes": 1073741824,
         "measured_runtime_sec": 50.99115124309901
       }
+    },
+    {
+      "model_id": "circlestone-labs/Anima",
+      "family": "anima",
+      "version": "base-v1.0+turbo-v1.1",
+      "revision": "1bb9a04f43992ebb2ad28bcdb79bf14fc6ddf101",
+      "weights_hash": "sha256:bd43b7cffe1ed1153d9c41e7beb2f18cb1273eafbaa3af3edd6a173dc90a006e",
+      "license": "CircleStone-Labs-Non-Commercial-1.2",
+      "runtime_adapter": "native.stable-diffusion-cpp-anima",
+      "capabilities": [
+        "image.text_to_image"
+      ],
+      "hardware_backends": [
+        "vulkan"
+      ],
+      "state": "experimental",
+      "measurement_confidence": "low",
+      "policy_rank": {
+        "auto": 1000,
+        "fast": 1000,
+        "balanced": 1000,
+        "quality": 1000,
+        "low_vram": 1000
+      },
+      "required_files": [
+        "README.md",
+        "LICENSE.md"
+      ],
+      "weights": [
+        {
+          "path": "split_files/diffusion_models/anima-base-v1.0.safetensors",
+          "size_bytes": 4182218328,
+          "sha256": "bd43b7cffe1ed1153d9c41e7beb2f18cb1273eafbaa3af3edd6a173dc90a006e"
+        },
+        {
+          "path": "split_files/diffusion_models/anima-turbo-v1.1.safetensors",
+          "size_bytes": 4182230656,
+          "sha256": "fba11953276b57edf59d1dc4f1857ac05aa079c56f982b4d7c20298d57d3f7eb"
+        },
+        {
+          "path": "split_files/text_encoders/qwen_3_06b_base.safetensors",
+          "size_bytes": 1192135096,
+          "sha256": "cd2a512003e2f9f3cd3c32a9c3573f820bb28c940f73c57b1ddaa983d9223eba"
+        },
+        {
+          "path": "split_files/vae/qwen_image_vae.safetensors",
+          "size_bytes": 253806246,
+          "sha256": "a70580f0213e67967ee9c95f05bb400e8fb08307e017a924bf3441223e023d1f"
+        }
+      ],
+      "generation_limits": {
+        "max_width": 1536,
+        "max_height": 1536,
+        "max_pixels": 1048576
+      },
+      "runtime_options": {
+        "native_width": 1024,
+        "native_height": 1024,
+        "default_steps": 8,
+        "guidance_scale": 4.0,
+        "negative_prompt": "worst quality, low quality, score_1, score_2, score_3, artist name, blurry, jpeg artifacts, chromatic aberration",
+        "base_model": "Anima"
+      },
+      "manual_only": true
+    },
+    {
+      "model_id": "jdopensource/JoyAI-Image-Edit-Plus-Diffusers",
+      "family": "joyai-image-edit-plus",
+      "version": "edit-plus-bf16",
+      "revision": "c2686460c7b64d8aa11bc4d0da423fb316b33f9e",
+      "weights_hash": "sha256:b9ae2762e4d81c9b168d14a37d540bbe3d58e370c8e964488957831b0598b785",
+      "license": "Apache-2.0",
+      "runtime_adapter": "diffusers.joyimage-edit-plus",
+      "capabilities": [
+        "image.single_reference_edit",
+        "image.multi_reference_edit"
+      ],
+      "hardware_backends": [
+        "rocm"
+      ],
+      "state": "experimental",
+      "measurement_confidence": "low",
+      "policy_rank": {
+        "auto": 1000,
+        "fast": 1000,
+        "balanced": 1000,
+        "quality": 1000,
+        "low_vram": 1000
+      },
+      "required_files": [
+        "README.md",
+        "model_index.json",
+        "processor/chat_template.jinja",
+        "processor/processor_config.json",
+        "processor/tokenizer.json",
+        "processor/tokenizer_config.json",
+        "scheduler/scheduler_config.json",
+        "text_encoder/config.json",
+        "text_encoder/generation_config.json",
+        "text_encoder/model.safetensors.index.json",
+        "tokenizer/chat_template.jinja",
+        "tokenizer/tokenizer.json",
+        "tokenizer/tokenizer_config.json",
+        "transformer/config.json",
+        "transformer/diffusion_pytorch_model.safetensors.index.json",
+        "vae/config.json"
+      ],
+      "weights": [
+        {
+          "path": "text_encoder/model-00001-of-00004.safetensors",
+          "size_bytes": 4905357176,
+          "sha256": "b9ae2762e4d81c9b168d14a37d540bbe3d58e370c8e964488957831b0598b785"
+        },
+        {
+          "path": "text_encoder/model-00002-of-00004.safetensors",
+          "size_bytes": 4915962456,
+          "sha256": "328ef00c46b51b697d7a5c7efb8f46f0439863c96ad7637a44a97a50aa619c51"
+        },
+        {
+          "path": "text_encoder/model-00003-of-00004.safetensors",
+          "size_bytes": 4974674312,
+          "sha256": "4b375095244456e0a6b84980fe1033c190995cc61ff07e7de5b4e6954a20b1ea"
+        },
+        {
+          "path": "text_encoder/model-00004-of-00004.safetensors",
+          "size_bytes": 2738345504,
+          "sha256": "73f5d73a7859ce0a5832e2a99d3bd3395568ffc0a00052eea1dead71a7df9445"
+        },
+        {
+          "path": "transformer/diffusion_pytorch_model-00001-of-00007.safetensors",
+          "size_bytes": 4970222408,
+          "sha256": "1273aa85e705da950fd37ee4e7cb4dde46794d3fecc495d92358b6097ca6be28"
+        },
+        {
+          "path": "transformer/diffusion_pytorch_model-00002-of-00007.safetensors",
+          "size_bytes": 4967585880,
+          "sha256": "410566a22c858a900a7ea76c81efefcf6a7aa39f03aee5218515accd61bd8c2c"
+        },
+        {
+          "path": "transformer/diffusion_pytorch_model-00003-of-00007.safetensors",
+          "size_bytes": 4866946400,
+          "sha256": "1080ff300c71cbd685f0f9b8b8a5240949c0553d668a9ad068441822651a1833"
+        },
+        {
+          "path": "transformer/diffusion_pytorch_model-00004-of-00007.safetensors",
+          "size_bytes": 4967584992,
+          "sha256": "f2a4117e80f7dec48aec065e96a4f571417ebfac2e2a2e9fc374cd8c53ca709f"
+        },
+        {
+          "path": "transformer/diffusion_pytorch_model-00005-of-00007.safetensors",
+          "size_bytes": 4967609680,
+          "sha256": "de302cc81dab6dfdf9cb68bb107935275e85d0d61d6f2f1ddd5eff59504626a3"
+        },
+        {
+          "path": "transformer/diffusion_pytorch_model-00006-of-00007.safetensors",
+          "size_bytes": 4967585000,
+          "sha256": "c392fcd663e60ff26308f8621e7b4e83fea8fe4a1761a1a14a2ee0a0c44659fe"
+        },
+        {
+          "path": "transformer/diffusion_pytorch_model-00007-of-00007.safetensors",
+          "size_bytes": 2819921264,
+          "sha256": "e3f9d06e73fa6236969dc4d22e1f759167a2e142cfc1c616bfa57432c08ed9bc"
+        },
+        {
+          "path": "vae/diffusion_pytorch_model.safetensors",
+          "size_bytes": 253806966,
+          "sha256": "39ffe6326a57bbc7c8a704d862e482588e3affc858bdbfc123a91b5ac3a3a42a"
+        }
+      ],
+      "generation_limits": {
+        "max_width": 1024,
+        "max_height": 1024,
+        "max_pixels": 1048576
+      },
+      "runtime_options": {
+        "default_steps": 30,
+        "guidance_scale": 4.0,
+        "native_width": 1024,
+        "native_height": 1024,
+        "text_encoder_quantization": "int8",
+        "transformer_quantization": "int8"
+      },
+      "manual_only": true
     }
   ]
 }

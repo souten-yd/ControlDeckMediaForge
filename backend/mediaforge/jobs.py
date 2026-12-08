@@ -45,7 +45,7 @@ from .m5_companion import (
 from .models import ModelDescriptor, ModelRegistry, ModelRegistryError
 from .models.generation_defaults import normalize_base_model, snap_to_native
 from .outpaint import outpaint_plan, validate_outpaint
-from .models.adapters import VIDEO_ADAPTERS, runtime_installed, with_runtime_availability
+from .models.adapters import NATIVE_VULKAN_ADAPTERS, VIDEO_ADAPTERS, runtime_installed, with_runtime_availability
 from .paths import contained
 from .profiles import profile_prompt
 from .reference_set import (
@@ -2413,7 +2413,7 @@ class JobManager:
                     raise WorkerFailure("worker_not_installed", "image runtime is not installed")
                 executable = self.image_runtime_python
                 module = "worker_packs.image.worker"
-                if selected.runtime_adapter == "native.stable-diffusion-cpp-qwen-image-21":
+                if selected.runtime_adapter in NATIVE_VULKAN_ADAPTERS:
                     if not runtime_installed(selected.runtime_adapter, vulkan_root=self.native_vulkan_runtime_root):
                         raise WorkerFailure("worker_not_installed", "native Vulkan image runtime is not installed")
                     if execution is None or execution.lease_id is None or execution.device_id != "gpu0":
@@ -3014,7 +3014,7 @@ class JobManager:
         要求を組み立てる時点では自分の device はまだ決まっていないので、そこを
         見ると常に空になる（実機で minimum_bytes が一度も出なかったのがこれ）。
         """
-        if selected.runtime_adapter == "native.stable-diffusion-cpp-qwen-image-21":
+        if selected.runtime_adapter in NATIVE_VULKAN_ADAPTERS:
             # Each sd-cli invocation releases all weights before responding.
             return False
         warm = self._warm_worker

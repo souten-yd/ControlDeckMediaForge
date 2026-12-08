@@ -14,11 +14,13 @@ from PIL import Image
 
 from .adapters import (
     DiffusersFlux2KleinAdapter,
+    DiffusersJoyImageEditPlusAdapter,
     DiffusersSingleFileAdapter,
     DiffusersStableDiffusionAdapter,
     ImageEditRequest,
     ImageGenerationRequest,
     NativeFlux2Adapter,
+    NativeAnimaAdapter,
     NativeQwenImage21Adapter,
     SpandrelUpscaleAdapter,
 )
@@ -69,6 +71,8 @@ def _integer(value: object, label: str) -> int:
 ADAPTERS = {
     "diffusers.flux2-klein": "DiffusersFlux2KleinAdapter",
     "diffusers.sdxl": "DiffusersStableDiffusionAdapter",
+    # 16B の複数参照編集。Diffusers 0.43 の JoyImageEditPlusPipeline を ROCm で回す。
+    "diffusers.joyimage-edit-plus": "DiffusersJoyImageEditPlusAdapter",
     # 単一 safetensors。Civitai などが配る形。ディレクトリを読む
     # from_pretrained では開けないので、別の adapter が要る。
     "diffusers.sdxl-single-file": "DiffusersSingleFileAdapter",
@@ -79,7 +83,15 @@ ADAPTERS = {
     # pinned build（sd-cli）で回す。駆動系を 2 つ持たない。
     "native.stable-diffusion-cpp-flux2": "NativeFlux2Adapter",
     "native.stable-diffusion-cpp-qwen-image-21": "NativeQwenImage21Adapter",
+    # Anima 2B。Qwen-Image-2.1 と同じ Vulkan build を使う（runtime を 2 つ持たない）。
+    "native.stable-diffusion-cpp-anima": "NativeAnimaAdapter",
 }
+
+# 透過は native では採らない（背景除去は core の既存の段が受け持つ）。
+OPAQUE_NATIVE_ADAPTERS = frozenset({
+    "native.stable-diffusion-cpp-qwen-image-21",
+    "native.stable-diffusion-cpp-anima",
+})
 
 
 class ImageWorker:
@@ -424,7 +436,7 @@ class ImageWorker:
                     reference_paths=profile_reference_paths,
                 ))
             generation_sec += float(adapter.last_generation_sec or 0)
-            if runtime_adapter == "native.stable-diffusion-cpp-qwen-image-21":
+            if runtime_adapter in OPAQUE_NATIVE_ADAPTERS:
                 # Native alpha is not accepted for this measured configuration.
                 # Keep RGB untouched and let core's existing matting stage handle
                 # explicit cutout requests; tiny VAE alpha errors must not make
@@ -472,7 +484,7 @@ class ImageWorker:
                 ),
             },
             "seed": seed,
-            "postprocessing": ["alpha.set_opaque"] if runtime_adapter == "native.stable-diffusion-cpp-qwen-image-21" else (
+            "postprocessing": ["alpha.set_opaque"] if runtime_adapter in OPAQUE_NATIVE_ADAPTERS else (
                 ["reference.fit_to_output", "pil.convert.rgba"] if bounded_reference else
                 ["pil.convert.rgba", "outpaint.source_pixel_copy"]
                 if operation == "image.edit" and edit_mode == "outpaint"
