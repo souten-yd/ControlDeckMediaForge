@@ -279,7 +279,7 @@ Web: 選択sceneから同じ版を開いて詳細編集、保存/復旧/停止�
 | `media.sprite.animate` | `/addon/v1/agent/sprite/animate` | 基準のスプライトから、動作の各コマを編集で作り、後処理してシートにする |
 | `media.sprite.vfx`（VFX チームの Pixelbolt を接続済み） | `/addon/v1/agent/sprite/vfx` | 手続き型の VFX（爆発・火花など）のコマを作り、**同じ出力段**へ渡す。GPU・Broker lease なし |
 
-作業場（画面）用の同じ内容: `POST /api/v1/sprite/postprocess|generate|animate`（`202` で job を返し、`GET /api/v1/jobs/{id}` で進捗を読む。agent 側は同期で完了まで待つ）。
+作業場（画面）用の同じ内容: `POST /api/v1/sprite/postprocess|generate|animate|vfx`。**どれも同期**（完了まで待って結果を返す。generate/animate は数分かかり得る）。画像を描く job は通常の job として `GET /api/v1/jobs` に出るので、進捗はそこで読める。画面は長い要求に備えて非同期の入口が要るなら、この契約に `202` 版を足す（追加のみ）。
 
 共通の入力 `sprite`（すべて任意）:
 
@@ -302,6 +302,9 @@ Web: 選択sceneから同じ版を開いて詳細編集、保存/復旧/停止�
 - `media.sprite.generate` 入力: `{"prompt": "...", "kind": "sprite|turnaround", "directions": 4|8, "seed": 1, "model_id": null, "enhance_prompt": false, "name": "...", "sprite": {}, "outputs": []}`
 - `media.sprite.animate` 入力: `{"base_asset_id": "asset_...", "action": "idle|walk|run|attack|hit|die|explode|custom", "description": "", "frames": 6, "seed": 1, "name": "...", "sprite": {}, "animation": {}, "outputs": []}`
 
+`generate` の追加: 返事に `source_asset_id`（元の大きな画像。`animate` の `base_asset_id` に渡す）、`kind=turnaround` は `directions`（フレームの並び＝タグ名）。`mirror_left`（既定 true）は左向きを右向きの鏡像で作る（GPU のコマ数を減らす）。`enhance_prompt` は ControlDeck の共有 LLM（`HostAIGateway`）で文を補強し、使えなければ `warnings` に `prompt_enhancement_unavailable` を足して元の文で進む。
+`animate` の追加: `idle` `bob` `bounce` `breathe` `shake` `flash` は整えた 1 枚を整数ドットでずらす手続き型（モデル・GPU なし・色が増えない・返事の `method=procedural`）。`walk` `run` `attack` `hit` `die` `explode` `custom` は基準画像から 1 コマずつ `image.edit`（`edit_mode=reference`・同じ seed）で描く（`method=keyframes`・`frame_asset_ids`）。基準が 256px 未満なら 422 `base_too_small`。
+
 出力（共通）: `{"job_id", "status", "asset_ids": [主の PNG, 束の zip?], "files": [{"name","kind","asset_id?"}], "report": {grid, canvas, scale, palette, anchors, warnings}, "checks": [{"validator","status"}]}`。
 
 **asset の形**: 主の出力は PNG asset（静止=スプライト、アニメ=シート）。GIF・APNG・シート JSON・RGB565 は
@@ -316,7 +319,7 @@ Aseprite 互換 JSON の足元の基準点は `meta.slices[name=anchor].keys[0].
 `invalid_palette_colour` `invalid_palette_size` `unknown_palette` `invalid_grid_pitch` `frame_size_mismatch`
 `palette_too_large_for_gif` `asset_not_found`。
 
-**CLI**（サーバー・GPU・モデル不要。生成は MCP から）: `./mf.sh sprite postprocess IN.png [IN2.png ...] --out DIR --name hero --size 32 --palette pico8 --outputs sheet,gif,rgb565` / `./mf.sh sprite grid IN.png` / `./mf.sh sprite palettes`。
+**CLI**（サーバー・GPU・モデル不要。生成は MCP から）: `./mf.sh sprite postprocess IN.png [IN2.png ...] --out DIR --name hero --size 32 --palette pico8 --outputs sheet,gif,rgb565` / `./mf.sh sprite motion IN.png --motion breathe --frames 4 --out DIR` / `./mf.sh sprite vfx ...` / `./mf.sh sprite grid IN.png` / `./mf.sh sprite palettes`。生成（文から・動作のコマ）は GPU と Broker を使うので MCP からだけ。
 
 **`media.sprite.vfx` の入力**: `{"list": false, "find": null, "preset": "fire-explosion", "source": null, "size": [64, 64], "frames": 8, "name": "boom", "sprite": null, "animation": {}, "outputs": []}`。
 `list=true` は preset 名→説明を返すだけ（job を作らない）。`preset` と `source`（Pixelbolt のソース JSON）は排他。`sprite` を省くと絵は Pixelbolt のまま

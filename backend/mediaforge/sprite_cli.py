@@ -4,6 +4,7 @@
         [--palette pico8|gameboy|#rrggbb,#rrggbb,...] [--colors 16] [--dither none|floyd|bayer]
         [--outline auto|#rrggbb] [--grid-pitch N] [--fps 8] [--outputs png,sheet,gif,apng,rgb565]
   ./mf.sh sprite vfx --list [--find 火]  /  --preset NAME --out DIR [--size 64x64] [--frames 8] [--outputs sheet,gif]
+  ./mf.sh sprite motion IN.png --motion breathe --frames 4 --out DIR   待機などの短いループ（モデル不要）
   ./mf.sh sprite grid IN.png          画像のドットの格子を推定して表示する（何も書かない）
   ./mf.sh sprite palettes             同梱パレットの一覧
 
@@ -72,6 +73,16 @@ def main(argv: list[str] | None = None) -> int:
     fx.add_argument("--out")
     fx.add_argument("--name", default="vfx")
     fx.add_argument("--outputs", default="sheet,gif")
+    mo = sub.add_parser("motion", help="1 枚のドット絵から待機などの短いループを作る（モデル不要）")
+    mo.add_argument("input")
+    mo.add_argument("--motion", choices=["bob", "bounce", "breathe", "shake", "flash"], default="breathe")
+    mo.add_argument("--frames", type=int, default=4)
+    mo.add_argument("--out", required=True)
+    mo.add_argument("--name", default="anim")
+    mo.add_argument("--size", type=int, default=32)
+    mo.add_argument("--palette")
+    mo.add_argument("--fps", type=int, default=8)
+    mo.add_argument("--outputs", default="sheet,gif")
     grid = sub.add_parser("grid", help="ドットの格子を推定して表示する")
     grid.add_argument("input")
     sub.add_parser("palettes", help="同梱パレットの一覧")
@@ -94,6 +105,21 @@ def main(argv: list[str] | None = None) -> int:
                 images, durations = vfx.load_frames(result)
             built = build_outputs(images, name=args.name, sprite=SpriteSettings(), animation=AnimationSettings(),
                                   outputs=args.outputs.split(","), already_processed=True, durations_ms=durations)
+            out = Path(args.out)
+            out.mkdir(parents=True, exist_ok=True)
+            (out / built.primary_name).write_bytes(built.primary)
+            for member, data in built.extras.items():
+                (out / member).write_bytes(data)
+            print(json.dumps({"files": [built.primary_name, *built.extras], "checks": built.checks}, indent=2))
+            return 0
+        if args.command == "motion":
+            from . import spritesheet as ss
+            from .sprite_motion import motion_frames
+            sprite = SpriteSettings(size=args.size, palette=_palette(args.palette))
+            single, _ = ss.process_frames(_load([args.input]), __import__("mediaforge.sprite_outputs", fromlist=["x"]).options_of(sprite))
+            frames = motion_frames(single[0], args.motion, args.frames)
+            built = build_outputs(frames, name=args.name, sprite=sprite, animation=AnimationSettings(fps=args.fps, tag=args.motion),
+                                  outputs=args.outputs.split(","), already_processed=True)
             out = Path(args.out)
             out.mkdir(parents=True, exist_ok=True)
             (out / built.primary_name).write_bytes(built.primary)

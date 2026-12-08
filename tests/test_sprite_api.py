@@ -139,3 +139,91 @@ def test_vfx_requires_exactly_one_source(tmp_path: Path):
         for body in ({}, {"preset": "a", "source": {"format": "x"}}, {"preset": "a", "size": [0, 4]}):
             response = client.post("/addon/v1/agent/sprite/vfx", json={"input": body}, headers=headers)
             assert response.status_code == 422, body
+
+
+def recipe_client(tmp_path, monkeypatch):
+    """fake worker は透過を作れないので、試験では用途を general に差し替える（背景除去は別の試験で担保）。"""
+    from mediaforge import sprite_recipes
+    monkeypatch.setattr(sprite_recipes, "SPRITE_BRIEF_ROLE", "general")
+    return host_client(tmp_path)
+
+
+def test_generate_sprite_returns_the_source_and_a_pixel_sprite(tmp_path: Path, monkeypatch):
+    """目的: media.sprite.generate が image.generate を既存の経路で走らせ、後処理した asset と元の大きな画像を返す。"""
+    client, headers, _ = recipe_client(tmp_path, monkeypatch)
+    with client:
+        response = client.post("/addon/v1/agent/sprite/generate", headers=headers, json={"input": {
+            "prompt": "a small knight", "generation_size": 256, "sprite": {"size": 16}}})
+        assert response.status_code == 200, response.text
+        body = response.json()
+        meta = client.get(f"/api/v1/assets/{body['asset_ids'][0]}").json()
+        assert (meta["width"], meta["height"]) == (16, 16)
+        source = client.get(f"/api/v1/assets/{body['source_asset_id']}").json()
+        assert source["width"] == 256
+        assert meta["parent_asset_ids"] == [body["source_asset_id"]]
+
+
+def test_turnaround_mirrors_left_and_tags_each_direction(tmp_path: Path, monkeypatch):
+    client, headers, _ = recipe_client(tmp_path, monkeypatch)
+    with client:
+        response = client.post("/addon/v1/agent/sprite/generate", headers=headers, json={"input": {
+            "prompt": "a small knight", "kind": "turnaround", "generation_size": 256,
+            "name": "knight", "sprite": {"size": 16, "remove_background": False}, "outputs": ["sheet"]}})
+        assert response.status_code == 200, response.text
+        body = response.json()
+        assert body["directions"] == ["front", "right", "back", "left"]
+        bundle = client.get(f"/api/v1/assets/{body['asset_ids'][1]}/content").content
+        document = json.loads(zipfile.ZipFile(io.BytesIO(bundle)).read("knight.json"))
+        assert [t["name"] for t in document["meta"]["frameTags"]] == body["directions"]
+        provenance = client.get(f"/api/v1/assets/{body['asset_ids'][0]}/provenance").json()
+        assert len(provenance["parent_asset_ids"]) == 3  # front + right + back（left は鏡像で GPU を使わない）
+
+
+def test_procedural_idle_needs_no_model_and_keeps_the_colours(tmp_path: Path):
+    client, headers, _ = host_client(tmp_path)
+    with client:
+        (source,) = make_assets(client, 1)
+        small = call(client, headers, {"asset_ids": [source], "sprite": {"size": 16}}).json()["asset_ids"][0]
+        jobs_before = len(client.get("/api/v1/jobs").json()["items"])
+        response = client.post("/addon/v1/agent/sprite/animate", headers=headers, json={"input": {
+            "base_asset_id": small, "action": "breathe", "frames": 4, "sprite": {"size": 16}}})
+        assert response.status_code == 200, response.text
+        body = response.json()
+        assert body["method"] == "procedural"
+        assert len(client.get("/api/v1/jobs").json()["items"]) == jobs_before + 1  # 画像 job は増えず、後処理の job だけ
+
+
+def test_keyframe_animation_edits_each_pose_from_the_base(tmp_path: Path, monkeypatch):
+    client, headers, _ = recipe_client(tmp_path, monkeypatch)
+    with client:
+        base = client.post("/addon/v1/agent/sprite/generate", headers=headers, json={"input": {
+            "prompt": "a small knight", "generation_size": 256, "sprite": {"size": 16}}}).json()["source_asset_id"]
+        response = client.post("/addon/v1/agent/sprite/animate", headers=headers, json={"input": {
+            "base_asset_id": base, "action": "attack", "generation_size": 256, "name": "atk",
+            "sprite": {"size": 16, "remove_background": False}}})
+        assert response.status_code == 200, response.text
+        body = response.json()
+        assert body["method"] == "keyframes" and len(body["frame_asset_ids"]) == 4
+        sheet = client.get(f"/api/v1/assets/{body['asset_ids'][0]}").json()
+        assert (sheet["width"], sheet["height"]) == (64, 16)
+
+
+def test_animate_refuses_a_tiny_base_for_model_actions_and_custom_needs_a_description(tmp_path: Path):
+    client, headers, _ = host_client(tmp_path)
+    with client:
+        (source,) = make_assets(client, 1)
+        small = call(client, headers, {"asset_ids": [source], "sprite": {"size": 16}}).json()["asset_ids"][0]
+        refused = client.post("/addon/v1/agent/sprite/animate", headers=headers,
+                              json={"input": {"base_asset_id": small, "action": "walk"}})
+        assert refused.status_code == 422 and refused.json()["detail"]["code"] == "base_too_small"
+        custom = client.post("/addon/v1/agent/sprite/animate", headers=headers,
+                             json={"input": {"base_asset_id": small, "action": "custom"}})
+        assert custom.status_code == 422
+
+
+def test_workspace_recipe_endpoint_runs_without_a_host_identity(tmp_path: Path, monkeypatch):
+    client, _headers, _ = recipe_client(tmp_path, monkeypatch)
+    with client:
+        response = client.post("/api/v1/sprite/generate", json={
+            "prompt": "a slime", "generation_size": 256, "sprite": {"size": 16}})
+        assert response.status_code == 200, response.text

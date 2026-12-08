@@ -95,3 +95,49 @@ class SpriteVfxRequest(BaseModel):
         if self.outputs:
             return list(dict.fromkeys(self.outputs))
         return ["png"] if frame_count == 1 else ["sheet", "gif"]
+
+
+ANIMATE_ACTIONS = ("idle", "walk", "run", "attack", "hit", "die", "explode", "custom",
+                   "bob", "bounce", "breathe", "shake", "flash")
+
+
+class SpriteGenerateRequest(BaseModel):
+    """Draw one pixel-art sprite from text, or the same character facing 4 or 8 directions."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    prompt: str = Field(min_length=1, max_length=2000)
+    kind: Literal["sprite", "turnaround"] = "sprite"
+    directions: Literal[4, 8] = 4
+    mirror_left: bool = True
+    seed: int = Field(default=42, ge=0, le=2**31 - 1, strict=True)
+    base_asset_id: str | None = Field(default=None, pattern=r"^asset_[0-9a-f]{32}$")
+    enhance_prompt: bool = False
+    generation_size: int = Field(default=1024, ge=256, le=1024, strict=True, multiple_of=16)
+    name: str = Field(default="sprite", min_length=1, max_length=60, pattern=NAME)
+    sprite: SpriteSettings = Field(default_factory=SpriteSettings)
+    outputs: list[OutputKind] | None = Field(default=None, max_length=5)
+
+
+class SpriteAnimateRequest(BaseModel):
+    """Make the frames of an action (walk, attack, idle...) from one base sprite and assemble the sheet."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    base_asset_id: str = Field(pattern=r"^asset_[0-9a-f]{32}$")
+    action: Literal["idle", "walk", "run", "attack", "hit", "die", "explode", "custom",
+                    "bob", "bounce", "breathe", "shake", "flash"] = "idle"
+    description: str = Field(default="", max_length=500)
+    frames: int | None = Field(default=None, ge=2, le=16, strict=True)
+    seed: int = Field(default=42, ge=0, le=2**31 - 1, strict=True)
+    generation_size: int = Field(default=1024, ge=256, le=1024, strict=True, multiple_of=16)
+    name: str = Field(default="anim", min_length=1, max_length=60, pattern=NAME)
+    sprite: SpriteSettings = Field(default_factory=SpriteSettings)
+    animation: AnimationSettings = Field(default_factory=AnimationSettings)
+    outputs: list[OutputKind] | None = Field(default=None, max_length=5)
+
+    @model_validator(mode="after")
+    def custom_needs_description(self) -> "SpriteAnimateRequest":
+        if self.action == "custom" and not self.description.strip():
+            raise ValueError("action=custom needs a description of the pose")
+        return self

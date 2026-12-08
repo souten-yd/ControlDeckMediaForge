@@ -1,0 +1,48 @@
+# 2D ゲーム素材の作り方（ドット絵・アニメ）
+
+MediaForge で、ゲーム用のドット絵（スプライト）とアニメーションを作る手順。OpenCode（MCP）と CLI の呼び方、できること・できないこと。
+契約の正は `docs/design-game-asset-authoring.md` §8。
+
+## 道具の選び方
+
+| やりたいこと | 道具 | GPU |
+|---|---|---|
+| 文から 1 体のキャラ・物を作る | `media.sprite.generate`（`kind=sprite`） | 使う（klein） |
+| 同じキャラの 4/8 方向 | `media.sprite.generate`（`kind=turnaround`） | 使う |
+| 待機・上下に揺れる・点滅などの短いループ | `media.sprite.animate`（`action=idle|bob|bounce|breathe|shake|flash`） | 使わない |
+| 歩く・走る・攻撃・被弾・倒れる・爆発 | `media.sprite.animate`（編集で 1 コマずつ） | 使う |
+| 爆発・火・魔法などの効果 | `media.sprite.vfx`（`list=true` で一覧） | 使わない |
+| すでにある画像をドット絵に整える | `media.sprite.postprocess` | 使わない |
+
+## OpenCode（MCP）からの例
+
+1. キャラを作る: `media.sprite.generate {"prompt": "青い鎧の小さな騎士", "name": "knight", "sprite": {"size": 32, "palette": "pico8", "outline": "auto"}}`
+   → `asset_ids[0]`（32×32 の PNG）と `source_asset_id`（元の大きな画像）が返る。
+2. 待機: `media.sprite.animate {"base_asset_id": "<source_asset_id>", "action": "breathe", "name": "knight_idle", "sprite": {"size": 32, "palette": "pico8"}}`
+3. 歩く: `media.sprite.animate {"base_asset_id": "<source_asset_id>", "action": "walk", "frames": 4, "name": "knight_walk", "sprite": {"size": 32, "palette": "pico8"}}`
+4. 爆発: `media.sprite.vfx {"list": true, "find": "explosion"}` → `media.sprite.vfx {"preset": "fire-explosion", "name": "boom", "outputs": ["sheet", "gif"]}`
+5. プロジェクトへ置く: `media.pack`（主の PNG と、zip の束）。
+
+返事の `checks` に警告（ループの継ぎ目・色のぶれ・足元のずれ）があれば、`seed` を変える・`frames` を増やす・`align` を変えるなどで作り直す。
+
+## CLI（サーバー・GPU 不要）
+
+```bash
+./mf.sh sprite postprocess a.png b.png c.png --out out --name walk --size 32 --palette pico8 --outputs sheet,gif,rgb565
+./mf.sh sprite motion hero.png --motion breathe --frames 4 --out out --name hero_idle --size 32
+./mf.sh sprite vfx --list --find explosion        # ./mf.sh node build が先に要る
+./mf.sh sprite vfx --preset fire-explosion --out out --outputs sheet,gif
+./mf.sh sprite grid image.png                     # ドットの格子を推定して表示する
+```
+
+## 出力
+
+主の結果は PNG（スプライト、またはスプライトシート）。`sheet`（Aseprite 互換 JSON）・`gif`・`apng`・`rgb565`
+（M5Stack 向け。リトルエンディアンの生バイトと寸法の JSON。透明は 0xF81F）は 1 つの zip にまとまる。
+
+## できないこと（いまの段）
+
+- 動画モデル（Wan 系）による動き、Pixel Art LoRA、タイル（継ぎ目なしの地面）、自動の見た目評価・再生成は未対応。
+- キャラの一貫性は「基準画像からの編集」で取る。完全な保証ではなく、`checks` と目視で確かめる。
+- 実機（klein）での画質の評価は GPU の合図の後に記録する（`docs/implementation-status.md`）。
+- 自分のアイデアや規格に由来する秘密の素材は、MediaForge はローカルだけで動くので外へ出ない（クラウドは使わない）。

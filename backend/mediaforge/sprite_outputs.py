@@ -49,7 +49,7 @@ class BuiltOutputs:
 def build_outputs(
     images: list[Image.Image], *, name: str, sprite: SpriteSettings, animation: AnimationSettings,
     outputs: list[str], names: list[str] | None = None, already_processed: bool = False,
-    durations_ms: list[int] | None = None,
+    durations_ms: list[int] | None = None, tags: list[ss.Tag] | None = None,
 ) -> BuiltOutputs:
     """画像（1 枚＝静止、複数＝コマ）を整えて、要求された形式をすべて作る（CPU・決定論）。"""
     if already_processed:
@@ -80,7 +80,7 @@ def build_outputs(
     else:
         sheet, aseprite = ss.build_sheet(
             frames, columns=animation.columns, names=names or [f"{name} {i}" for i in range(len(frames))],
-            durations_ms=duration, tags=[ss.Tag(animation.tag, 0, len(frames) - 1, animation.direction)],
+            durations_ms=duration, tags=tags or [ss.Tag(animation.tag, 0, len(frames) - 1, animation.direction)],
             pivot=report["anchors"][0], image_name=f"{name}.png",
         )
         sheet.save(buffer, format="PNG")
