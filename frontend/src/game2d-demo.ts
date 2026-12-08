@@ -339,6 +339,8 @@ export function createDemoClient(settings: DemoSettings = {}): Game2dClient {
   return {
     demo: true,
     options: async () => DEMO_OPTIONS,
+    tools: async () => [],
+    installTool: async () => [],
     list: async () => { if (!seeded) { seeded = true; seedLibrary(); } return [...projects.values()].map(summary).sort((left, right) => right.updated_at.localeCompare(left.updated_at)); },
     get: async (id) => ensure(id),
     create: async (request) => startCandidates(make(request, "workspace")),

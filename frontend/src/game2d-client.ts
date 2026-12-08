@@ -51,6 +51,8 @@ function rpcClient(): Game2dClient {
     demo: false,
     options: () => legacy.call("sprites.options"),
     list: async () => (await legacy.call("sprites.list")).items ?? [],
+    tools: async () => (await legacy.call("sprites.runtime")).tools ?? [],
+    installTool: async (tool) => (await legacy.call("sprites.runtime_install", { tool })).tools ?? [],
     get: async (id) => watch(await legacy.call("sprites.get", { sprite_id: id })),
     create: async (request) => watch(await legacy.call("sprites.create", { request })),
     regenerate: async (id) => watch(await legacy.call("sprites.regenerate", { sprite_id: id })),

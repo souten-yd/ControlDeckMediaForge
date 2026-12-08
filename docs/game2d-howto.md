@@ -28,7 +28,7 @@ MediaForge で、ゲーム用のドット絵（スプライト）とアニメー
 
 ## 機体・8 方向のキャラを YAML で書く（`media.sprite.model`）
 
-SpriteKiln（MIT）を専用の環境で呼ぶ（`./mf.sh env build spritekiln` が先に要る。版は 0.4.0 固定）。CPU だけで、同じ YAML は同じ画素になる。
+SpriteKiln（MIT）を専用の環境で呼ぶ（先に入れる: 画面の「ゲーム素材（2D）→ 道具を入れる」・`POST /api/v1/sprite/runtime/spritekiln`・`./mf.sh env build spritekiln` のどれでも同じ。版は 0.4.0 固定）。CPU だけで、同じ YAML は同じ画素になる。
 1 枚絵・有機的な絵は `generate`、エフェクトは `vfx`、機体・方向で動くキャラは `model`。
 手順（絵を見て直す）: `op=examples`・`op=schema`（`topic=spec` から）で書き方を読む → YAML を書く →
 `op=validate`（エラーは行・桁つき）→ `op=render` を `draft=true`・`directions` を絞って → コンタクトシートを見て直す → 仕上げは全方向で `draft` なしの `render`。
@@ -41,7 +41,7 @@ SpriteKiln（MIT）を専用の環境で呼ぶ（`./mf.sh env build spritekiln` 
 ```bash
 ./mf.sh sprite postprocess a.png b.png c.png --out out --name walk --size 32 --palette pico8 --outputs sheet,gif,rgb565
 ./mf.sh sprite motion hero.png --motion breathe --frames 4 --out out --name hero_idle --size 32
-./mf.sh sprite vfx --list --find explosion        # ./mf.sh node build が先に要る
+./mf.sh sprite vfx --list --find explosion        # 先に Node を入れる（画面の「道具を入れる」・POST /api/v1/sprite/runtime/node・./mf.sh node build）
 ./mf.sh sprite vfx --preset fire-explosion --out out --outputs sheet,gif
 ./mf.sh sprite model validate hero.yaml           # 行・桁つきの検査
 ./mf.sh sprite model render hero.yaml --out out --dirs s,e --anims walk --draft
@@ -65,3 +65,11 @@ OpenCode・MCP で作った素材（`sprite.*` の asset）も同じ一覧に並
 - キャラの一貫性は「基準画像からの編集」で取る。完全な保証ではなく、`checks` と目視で確かめる。
 - 実機（klein）での画質の評価は GPU の合図の後に記録する（`docs/implementation-status.md`）。
 - 自分のアイデアや規格に由来する秘密の素材は、MediaForge はローカルだけで動くので外へ出ない（クラウドは使わない）。
+
+## 道具の入れ方（本番の bundle）
+
+bundle には Pixelbolt 本体・SpriteKiln の例・Node と SpriteKiln の定義（固定の版・SHA-256・requirements）だけが入る。
+Node.js 22（約 31 MB）と SpriteKiln の venv（約 150 MB・PyPI）は、利用者が画面（作る → ゲーム素材（2D）。
+エフェクトを選んだとき、またはエキスパート）の「道具を入れる」で、feature data の `runtimes/` へ入れる
+（`sprite_runtime.py`。`GET /api/v1/sprite/runtime` で状態、`POST /api/v1/sprite/runtime/{node|spritekiln}` で開始）。
+入っていないときの `media.sprite.vfx` / `media.sprite.model` は 503 と、`install`（何を入れれば使えるか）を返す。

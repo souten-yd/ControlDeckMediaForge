@@ -36,13 +36,13 @@ def test_bundle_builder_excludes_heavy_runtime_and_binds_package_identity():
     assert "blender-runtime-catalog.json'}:config" in builder
 
 
-@pytest.mark.parametrize("name", ["frontend", "schemas", "worker_packs", "creative", "profiles"])
+@pytest.mark.parametrize("name", ["frontend", "schemas", "worker_packs", "creative", "profiles", "vendor"])
 def test_release_resource_staging_excludes_nested_bytecode_without_cleaning_source(tmp_path, name):
     from scripts.build_release_bundle import stage_bundle_data
 
     source = tmp_path / "source"
     destination = tmp_path / "staged"
-    for directory in ("frontend", "schemas", "worker_packs", "creative", "profiles"):
+    for directory in ("frontend", "schemas", "worker_packs", "creative", "profiles", "vendor"):
         (source / directory).mkdir(parents=True)
     nested = source / name / "nested"
     (nested / "__pycache__").mkdir(parents=True)

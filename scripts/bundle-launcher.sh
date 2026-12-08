@@ -15,6 +15,8 @@ export MEDIA_FORGE_BLENDER_MANAGED_ROOT="${MEDIA_FORGE_BLENDER_MANAGED_ROOT:-$FE
 export MEDIA_FORGE_BLENDER_WEB_ROOT="${MEDIA_FORGE_BLENDER_WEB_ROOT:-$FEATURE_DATA/runtimes/blender-web}"
 # Wan 2.2 は上流の wan package を要する。場所を渡さないと本番では動かせない。
 export MEDIA_FORGE_WAN_SOURCE_ROOT="${MEDIA_FORGE_WAN_SOURCE_ROOT:-$FEATURE_DATA/runtimes/wan2.2-source}"
+# 2D ゲーム素材の CPU 道具（Node・SpriteKiln）は、画面の「道具を入れる」でここへ入る。
+export MEDIA_FORGE_SPRITE_RUNTIME_ROOT="${MEDIA_FORGE_SPRITE_RUNTIME_ROOT:-$FEATURE_DATA/runtimes}"
 export MEDIA_FORGE_ENV_STATUS_FILE="${MEDIA_FORGE_ENV_STATUS_FILE:-$FEATURE_DATA/environment-status.json}"
 export HF_HOME="${HF_HOME:-$SHARED_CACHE/huggingface}"
 export PIP_CACHE_DIR="${PIP_CACHE_DIR:-$SHARED_CACHE/pip}"

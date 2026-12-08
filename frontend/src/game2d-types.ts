@@ -57,6 +57,8 @@ export interface Game2dOptions {
   dithers: string[];
   /** エフェクトで選べる preset。空なら、エフェクトも説明の文から作る。 */
   effect_presets: EffectPreset[];
+  /** 画面から入れられる道具（Node = エフェクトの型、SpriteKiln = 3D モデル）の状態。 */
+  tools?: ToolStatus[];
   export_formats: ExportFormat[];
   export_scales: number[];
 }
@@ -153,11 +155,25 @@ export interface AnimationEdit {
   frames: { id: string; duration_ms: number; enabled: boolean }[];
 }
 
+export type ToolId = "node" | "spritekiln";
+export interface ToolStatus {
+  id: ToolId;
+  state: "ready" | "missing" | "installing" | "failed";
+  /** 入れるときの取得の大きさの目安（バイト）。 */
+  bytes: number;
+  phase?: string;
+  message?: string;
+}
+
 export interface Game2dClient {
   /** 見本（サーバーに繋がず、その場で描いた絵で流れだけを確かめる）か。 */
   readonly demo: boolean;
   options(): Promise<Game2dOptions>;
   list(): Promise<SpriteSummary[]>;
+  /** 道具の状態を取り直す。 */
+  tools(): Promise<ToolStatus[]>;
+  /** 道具を入れる仕事を始める。 */
+  installTool(tool: ToolId): Promise<ToolStatus[]>;
   get(id: string): Promise<SpriteProject>;
   /** 候補を作る仕事を始める。 */
   create(request: SpriteRequest): Promise<SpriteProject>;

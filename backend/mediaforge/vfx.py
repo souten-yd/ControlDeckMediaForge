@@ -17,9 +17,10 @@ import subprocess
 import tempfile
 from typing import Any
 
-REPOSITORY_ROOT = Path(__file__).resolve().parents[2]
-NODE_VERSION = "22.23.3"
-NODE_EXECUTABLE = REPOSITORY_ROOT / "runtimes" / f"node-{NODE_VERSION}" / "install" / "bin" / "node"
+from .config import REPOSITORY_ROOT
+from .sprite_runtime import NODE_VERSION, node_executable
+
+NODE_EXECUTABLE = node_executable()  # 入れる先は sprite_runtime（checkout は runtimes/、bundle は feature data）
 PIXELBOLT_CLI = REPOSITORY_ROOT / "vendor" / "pixelbolt" / "bin" / "pixelbolt.js"
 
 PRESET_PATTERN = re.compile(r"^[a-z0-9][a-z0-9-]{0,63}$")
@@ -55,7 +56,7 @@ class VfxResult:
 
 def _run(args: list[str], *, timeout: float, cwd: Path) -> dict[str, Any]:
     if not NODE_EXECUTABLE.is_file() or not PIXELBOLT_CLI.is_file():
-        raise VfxUnavailable("Node runtime is missing; run ./mf.sh node build")
+        raise VfxUnavailable("Node runtime is missing; install it from the 2D game assets screen or run ./mf.sh node build")
     env = {"PATH": "/usr/bin:/bin", "HOME": str(cwd), "NODE_OPTIONS": ""}
     try:
         done = subprocess.run(  # noqa: S603 - 配列引数・固定の実行ファイル
