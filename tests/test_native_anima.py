@@ -4,7 +4,7 @@
 - 歩数でモデルと CFG が決まる（Turbo は 12 歩以下・CFG1、Base は CFG4 と negative）。
 - LoRA は prompt の <lora:...> と --lora-model-dir で渡り、work の外を指さない。
 - Qwen-Image-2.1 と同じ build を共有し、build の改ざん・別 GPU・lease 無しでは走らない。
-- 参照（ポーズ）画像は黙って無視せず断る（パッチ版 sd-cli が固定されるまで）。
+- 姿勢の骨格画像はパッチ版 runtime（patch と sha256 が一致）でだけ渡し、それ以外は黙って無視せず断る。
 根拠: docs/design-sprite-forge-diffusion.md、upstream docs/models/anima.md（Turbo は CFG1・8〜12 歩）。
 """
 
@@ -35,11 +35,12 @@ def native_setup(tmp_path: Path, monkeypatch):
     log = tmp_path / ARGV_LOG
     executable.write_text(
         f"#!{sys.executable}\n"
-        "import json,sys\nfrom PIL import Image\n"
+        "import json,os,sys\nfrom PIL import Image\n"
         "if '--list-devices' in sys.argv:\n"
         " print('Vulkan0\\tTest GPU');sys.exit(0)\n"
         "args=sys.argv\n"
         f"open({str(log)!r},'w').write(json.dumps(args))\n"
+        f"open({str(log)!r}+'.env','w').write(os.environ.get('SD_ANIMA_CONTROL_EMBEDDER',''))\n"
         "Image.new('RGB',(int(args[args.index('-W')+1]),int(args[args.index('-H')+1])),(10,20,30)).save(args[args.index('--output')+1])\n"
     )
     executable.chmod(0o700)
@@ -102,10 +103,62 @@ def test_loras_travel_as_prompt_tags_inside_the_work_folder(native_setup, tmp_pa
     assert "--lora-model-dir" not in _argv(log)
 
 
-def test_reference_and_pose_are_refused_not_ignored(native_setup):
+POSE_PATCH = {"patch": NativeAnimaAdapter.POSE_PATCH, "patch_sha256": NativeAnimaAdapter.POSE_PATCH_SHA256}
+
+
+def _patched(runtime: Path, model: Path, **extra) -> None:
+    profile = json.loads((runtime / "runtime.json").read_text())
+    profile.update(extra or POSE_PATCH)
+    (runtime / "runtime.json").write_text(json.dumps(profile))
+    adapter = model / NativeAnimaAdapter.POSE_ADAPTER
+    adapter.parent.mkdir(parents=True, exist_ok=True)
+    adapter.write_bytes(b"pose adapter")
+
+
+def _skeleton(request, size=None) -> Path:
+    path = request.output_path.parent / "skeleton.png"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    Image.new("RGB", size or (request.width, request.height)).save(path)
+    return path
+
+
+def test_pose_is_refused_on_the_stock_runtime_not_ignored(native_setup):
     _, model, request, _ = native_setup
-    with pytest.raises(ValueError, match="reference or pose"):
-        NativeAnimaAdapter(model).generate(replace(request, reference_paths=(request.output_path,)))
+    with pytest.raises(ValueError, match="patched Anima runtime"):
+        NativeAnimaAdapter(model).generate(replace(request, reference_paths=(_skeleton(request),)))
+
+
+def test_pose_runs_on_the_patched_runtime_with_control_image_and_adapter(native_setup):
+    runtime, model, request, log = native_setup
+    _patched(runtime, model)
+    skeleton = _skeleton(request)
+    NativeAnimaAdapter(model).generate(replace(request, reference_paths=(skeleton,)))
+    argv = _argv(log)
+    assert argv[argv.index("--control-image") + 1] == str(skeleton)
+    assert argv[argv.index("--control-strength") + 1] == "1.0"
+    assert argv[argv.index("--prompt") + 1] == "1girl, solo <lora:pose:1>"
+    directory = Path(argv[argv.index("--lora-model-dir") + 1])
+    assert directory.is_relative_to(request.output_path.parent)
+    assert Path(log.with_name(log.name + ".env").read_text()) == (model / NativeAnimaAdapter.POSE_ADAPTER)
+    # 骨格が無い次の job には、制御の引数も環境も残らない。
+    NativeAnimaAdapter(model).generate(request)
+    assert "--control-image" not in _argv(log)
+    assert log.with_name(log.name + ".env").read_text() == ""
+
+
+def test_pose_refuses_a_wrong_patch_missing_adapter_wrong_size_or_many_images(native_setup):
+    runtime, model, request, _ = native_setup
+    _patched(runtime, model, patch=NativeAnimaAdapter.POSE_PATCH, patch_sha256="0" * 64)
+    with pytest.raises(ValueError, match="patched Anima runtime"):
+        NativeAnimaAdapter(model).generate(replace(request, reference_paths=(_skeleton(request),)))
+    _patched(runtime, model)
+    with pytest.raises(ValueError, match="match the output size"):
+        NativeAnimaAdapter(model).generate(replace(request, reference_paths=(_skeleton(request, (512, 512)),)))
+    with pytest.raises(ValueError, match="one pose skeleton"):
+        NativeAnimaAdapter(model).generate(replace(request, reference_paths=(_skeleton(request),) * 2))
+    (model / NativeAnimaAdapter.POSE_ADAPTER).unlink()
+    with pytest.raises(ValueError):
+        NativeAnimaAdapter(model).generate(replace(request, reference_paths=(_skeleton(request),)))
 
 
 @pytest.mark.parametrize("width,height", [(1000, 1024), (256, 256), (1600, 1024)])
