@@ -1,0 +1,96 @@
+/* ゲーム素材（2D）の画面（src/game2d-studio.tsx）。部品はキットのものを使い、ここはドット絵の出し方と並べ方だけを持つ。
+   色は --fk-* から作る。例外は「暗い / 明るい背景で絵を確かめる」の 2 色だけ（テーマに左右されてはいけない）。 */
+.g2d { --g2d-check: color-mix(in srgb, var(--fk-text) 9%, var(--fk-surface)); min-width: 0; }
+#app[data-create-media="game2d"] [data-purposes] { margin-bottom: calc(var(--fk-unit) * 4); }
+
+/* ドット絵は最近傍で出す（canvas の大きさは必ず元の整数倍）。 */
+.g2d-pixels { display: block; flex: none; image-rendering: pixelated; image-rendering: crisp-edges; image-rendering: pixelated; }
+.g2d-tile, .g2d-stage {
+  background: conic-gradient(var(--g2d-check) 25%, var(--fk-surface) 0 50%, var(--g2d-check) 0 75%, var(--fk-surface) 0) 0 0 / 16px 16px;
+}
+.g2d-tile { display: inline-grid; place-items: center; flex: none; max-width: 100%; border-radius: var(--fk-radius-sm); border: 1px solid var(--fk-border); overflow: hidden; }
+.g2d-tile[data-failed="true"] { background: var(--fk-danger-soft); }
+
+/* 上の帯: いまどこにいるか。携帯では横へ送る。 */
+.g2d-steps { display: flex; gap: 4px; margin: 0; padding: 2px; list-style: none; overflow-x: auto; overscroll-behavior-x: contain; scrollbar-width: none; }
+.g2d-steps::-webkit-scrollbar { display: none; }
+.g2d-steps li { flex: 1 0 auto; display: flex; }
+.g2d-steps button {
+  flex: 1 1 auto; display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-height: 36px; padding: 0 10px 0 6px;
+  border: 1px solid transparent; border-radius: 18px; background: transparent; color: var(--fk-muted); font-size: 12px; font-weight: 600;
+  white-space: nowrap; cursor: pointer; transition: background var(--fk-motion), color var(--fk-motion);
+}
+.g2d-steps button:disabled { cursor: default; opacity: 0.6; }
+.g2d-steps button:hover:not(:disabled) { background: var(--fk-hover); color: var(--fk-text); }
+.g2d-steps b, .g2d-num {
+  display: inline-grid; place-items: center; flex: none; width: 22px; height: 22px; border-radius: 50%;
+  background: var(--fk-sunk); color: var(--fk-muted); font-size: 12px; font-weight: 700; line-height: 1;
+}
+.g2d-steps button[data-state="done"] b { background: var(--fk-ok-soft); color: var(--fk-ok); }
+.g2d-steps button[data-state="current"] { background: var(--fk-accent-soft); border-color: color-mix(in srgb, var(--fk-accent) 55%, var(--fk-border)); color: var(--fk-accent-text); }
+.g2d-steps button[data-state="current"] b, .g2d-num { background: var(--fk-accent); color: var(--fk-accent-ink); }
+.g2d-num { margin-right: 8px; vertical-align: 1px; }
+
+.g2d-split { display: grid; grid-template-columns: minmax(0, 1fr); gap: calc(var(--fk-unit) * 5); align-items: start; }
+@media (min-width: 900px) { .g2d-split { grid-template-columns: minmax(0, 11fr) minmax(0, 9fr); } }
+.g2d-problem { font-size: 13px; color: var(--fk-danger); margin-top: 6px; }
+.g2d-center { text-align: center; }
+.g2d-guide { margin: 0; padding-left: 1.4em; font-size: 13px; line-height: 1.7; color: var(--fk-text); }
+
+/* パレットの色。 */
+.g2d-swatches { display: flex; flex-wrap: wrap; gap: 3px; margin-top: 6px; }
+.g2d-swatches > * { width: 20px; height: 20px; padding: 0; border: 1px solid color-mix(in srgb, var(--fk-text) 25%, transparent); border-radius: 4px; flex: none; }
+.g2d-swatches > button { width: 28px; height: 28px; cursor: pointer; }
+.g2d-color-add { position: relative; overflow: hidden; }
+.g2d-color-add input { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer; }
+
+/* 一覧。 */
+.g2d-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: calc(var(--fk-unit) * 2); }
+.g2d-item {
+  display: flex; align-items: center; gap: 12px; min-width: 0; padding: 10px; text-align: left; cursor: pointer;
+  border: 1px solid var(--fk-border); border-radius: calc(var(--fk-radius) + 2px); background: var(--fk-surface); color: var(--fk-text);
+  transition: border-color var(--fk-motion);
+}
+.g2d-item:hover { border-color: color-mix(in srgb, var(--fk-text) 35%, var(--fk-border)); }
+.g2d-item[aria-current="true"] { border-color: var(--fk-accent); }
+.g2d-item-body { display: flex; flex-direction: column; gap: 2px; min-width: 0; flex: 1 1 0; }
+.g2d-item-body b { font-size: 14px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.g2d-item-badges { display: flex; flex-wrap: wrap; gap: 4px; }
+.g2d-item-badges:empty { display: none; }
+
+/* 開いている素材の見出し。 */
+.g2d-head { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.g2d-head-body { display: flex; flex-direction: column; gap: 2px; min-width: 0; flex: 1 1 0; }
+.g2d-head-body b { font-size: 16px; font-weight: 700; line-height: 1.4; }
+.g2d-head .g2d-swatches { margin-top: 2px; }
+.g2d-head .g2d-swatches > * { width: 12px; height: 12px; border-radius: 3px; }
+
+/* 候補。 */
+.g2d-candidates { display: grid; gap: 8px; }
+.g2d-candidate {
+  display: flex; flex-direction: column; align-items: center; gap: 6px; min-width: 0; padding: 8px 4px; cursor: pointer;
+  border: 2px solid var(--fk-border); border-radius: var(--fk-radius); background: var(--fk-surface); color: var(--fk-muted); font-size: 12px; font-weight: 600;
+  transition: border-color var(--fk-motion), background var(--fk-motion);
+}
+.g2d-candidate:hover { border-color: color-mix(in srgb, var(--fk-text) 35%, var(--fk-border)); }
+.g2d-candidate[aria-checked="true"] { border-color: var(--fk-accent); background: var(--fk-accent-soft); color: var(--fk-accent-text); }
+
+/* 動きを確かめる: 再生（左）とコマ（右。携帯では下）。 */
+.g2d-editor { display: grid; grid-template-columns: minmax(0, 1fr); gap: calc(var(--fk-unit) * 5); align-items: start; }
+@media (min-width: 900px) { .g2d-editor { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); } }
+.g2d-stage {
+  display: grid; place-items: center; min-height: 200px; max-height: 70dvh; padding: 12px; overflow: auto;
+  border: 1px solid var(--fk-border); border-radius: var(--fk-radius);
+}
+.g2d-stage[data-backdrop="dark"] { background: #16161a; }
+.g2d-stage[data-backdrop="light"] { background: #f4f4f5; }
+.g2d-frames { display: flex; flex-wrap: wrap; gap: 6px; }
+.g2d-frame {
+  display: flex; flex-direction: column; align-items: center; gap: 2px; min-width: 0; padding: 4px; cursor: pointer;
+  border: 2px solid transparent; border-radius: var(--fk-radius-sm); background: transparent; color: var(--fk-muted); font-size: 11px; font-weight: 600;
+}
+.g2d-frame:hover { background: var(--fk-hover); }
+.g2d-frame[data-now="true"] { border-color: color-mix(in srgb, var(--fk-accent) 45%, transparent); }
+.g2d-frame[aria-selected="true"] { border-color: var(--fk-accent); background: var(--fk-accent-soft); color: var(--fk-accent-text); }
+.g2d-frame[data-enabled="false"] { color: var(--fk-warn); }
+.g2d-gap { margin-top: 8px; }

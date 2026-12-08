@@ -3,6 +3,7 @@
    (2) その中身をキットの部品と同じ見た目に載せる層（このファイル）。
    色・角・間隔は必ず --fk-* を読む。ここで色を決めない。 */
 @import "./legacy.css";
+@import "./game2d.css";
 
 #app[aria-busy="true"] #root { display: none; }
 #app { min-height: 100dvh; }

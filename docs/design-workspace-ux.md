@@ -22,6 +22,38 @@ SonicForge 0.7.0 と同じ Forge UI Kit に載せ替えた。**この節が、�
 キット（`frontend/vendor/forge-kit.*`）の正本は ControlDeckSonicForge/frontend/kit。写した側では編集しない。
 足すものが要るときは SonicForge 側で直して版を上げ、両方へ配る。
 
+## ゲーム素材（2D）の画面（2026-12-08、実装目標。画面は見本で動く・サーバーの API は未接続）
+
+利用者の依頼「ゲーム用のドット絵（スプライト）とアニメーションを作る道具群の操作画面を作り、使いやすくする。
+使い方が分からない状態にしない。既存の画面と競合させない」。機能の中身（backend・API・MCP）は別のブランチ
+（feat/game2d-core）で作る。**この節は画面の決めごとで、API の契約は docs/design-game-asset-authoring.md の 2D の章が正になる**
+（言葉と選択肢は §8.3 に合わせた。素材を束ねる単位・一覧・コマごとの編集の保存・埋め込み用の RPC は **結線済み**:
+backend の `sprites.*`（`backend/mediaforge/sprite_workspace.py`）。新しい保存先は作らず、既存の asset・provenance・job から引く。
+画面が使う形は `frontend/src/game2d-types.ts`）。
+
+結線の決めごと: 埋め込みは WebSocket RPC の `sprites.options|list|get|create|regenerate|animate|update_animation|export`、単体表示は
+`POST /workspace-api/sprites/<名前>`（同じ関数）。仕事（候補作り・動き作り）は親 job 1 つ（`constraints.sprite_kind`）で、進み具合・待ち・中止は
+既存の Jobs（`job.changed`・`jobs.cancel`。単体表示は問い合わせ）。候補は `sprite.candidate` の asset（元の大きな画像が parent）、動作のシートは
+`sprite.animate`、コマの外す・並べ替え・長さは新しい版の asset（いちばん新しい版を見る）。画面の外（OpenCode・MCP）で作った sprite asset は
+元の画像でまとめて同じ一覧に出る（`origin=agent`。CLI は store を使わないので並ばない）。向き 4・8 は向きの見本（turnaround）を作り、動きは正面だけ。
+
+| 項目 | 決めたこと |
+|---|---|
+| 入口 | 作る → `PurposeBar` の「ゲーム素材（2D）」。**入口はここ 1 つ**。ナビ・別アプリ・別の Jobs / ライブラリは作らない |
+| 出し分け | capability（`sprite.generate`。画像生成の可否に合わせる）が available / experimental のときだけ普段の入口に出す。無いあいだはエキスパートの入口（破線）で、開くと「まだ入っていません」と使い方だけを出す。作るボタンは出さない |
+| 経路 | `/game2d`（ホストの URL へ route.sync）。単体表示のサーバーも `/game2d` を配る。ライブラリのカードは `game2d.sprite_id` を持ち、押すとこの画面で開く |
+| 流れ | ① 何を作るか（機体・人物・小物・エフェクト＋説明）→ ② 大きさ（16〜128px）・パレット（自動 N 色 / 同梱の pico8・gameboy / 自分のパレット）・向き（1 / 4 / 8）・動作（モデルを使わない動き＝揺れ・はずみ・呼吸・震え・点滅は GPU 不要と添える。エフェクトは用意された動き＝VFX の preset からも選べる） → ③ 候補を並べて 1 枚選ぶ → ④ 動作ごとにコマを並べ、ループで再生して確かめる → ⑤ 書き出し（シート PNG＋JSON・GIF・APNG、整数倍） |
+| 迷わせない | 上に 5 段の帯（いまの段・済んだ段・まだ行けない段）。各段に 1 文の説明。素材が 1 つも無いときは 4 行の「使い方」。足りない入力はその欄の下に文で出す |
+| ドット絵の表示 | canvas へ最近傍で描き、**必ず元の整数倍**（枠に収まる最大の整数倍が「自動」。×1・×2・×4・×8 を選べる）。CSS でも `image-rendering: pixelated`。背景は市松（エキスパートで暗い / 明るい） |
+| 再生 | 開いたときからループで再生。1 回で終わる動き（攻撃・爆発）は少し間を置いて繰り返して見せ、その旨を書く。コマを押すと止めてその 1 枚を出す |
+| コマの編集 | 前へ / 後ろへ・外す / 戻す（外したコマは消さない。再生と書き出しに入れない）・速さ（ゆっくり / ふつう / 速い）・ループ。1 コマの長さ（ms）はエキスパート |
+| エキスパート | 候補の数・輪郭線・ディザ・1 動作のコマ数・シード、再生の背景、コマの長さ、RGB565（M5Stack 向け）の書き出し。切のあいだは名前を 1 行で知らせ、既定から変えてあるものは「効いています」と必ず見せる |
+| 待ち・失敗 | キットの `JobCard`（進み具合・待ちの理由・順番・見込み・使用中の相手・中止）。失敗は既存の失敗の表（`failure(code)`）の 1 文と「もう一度試す」「設定に戻る」。画面の下の帯は、同じ仕事を二重に出さない |
+| ライブラリ | この画面・OpenCode・CLI のどれで作ったものも、同じ一覧（画面の右。携帯では下）に並び、押すと開ける。画面の外で作ったものには「OpenCode で作成」「CLI で作成」の札。全体のライブラリのカードに `game2d.sprite_id` があれば、押すとこの画面で開く |
+| 書き出し | 「ダウンロード」（この端末へ）と「書き出し」（ControlDeck のプロジェクトへ）。既存の `saveToDevice` / `exportAsset` を通す |
+| 見本 | `frontend/src/game2d-demo.ts`。サーバーに繋がず、乱数で描いた図形で流れだけを動かす。**E2E の合図（`window.__MF_GAME2D_DEMO__`）か、単体表示の `?game2d=demo` のときだけ**。本番の埋め込みでは使わない。使っているあいだは画面の上にその旨を出す |
+| 置き場 | `frontend/src/game2d-*.ts(x)`・`game2d.css`（React + キット）。legacy には入口の切り替えだけ |
+
 ## 3Dビューアの埋め込み画面での読み込み（2026-09-22）
 
 遅延ロードする3Dビューアbundleは、Hostが渡したBridge sessionを既存の

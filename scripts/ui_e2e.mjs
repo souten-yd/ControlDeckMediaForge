@@ -52,6 +52,14 @@ const resetPrefs = () => setPrefs({ expert: false, mode: "simple", locale: "", c
 
 async function open({ width, height, scheme, locale, url = base, prepare }) {
   const context = await browser.newContext({ viewport: { width, height }, colorScheme: scheme, locale: locale === "en" ? "en-US" : "ja-JP", acceptDownloads: true });
+  // ゲーム素材（2D）は実サーバーでは使える（scripts/game2d_ui_e2e.mjs が通しで確かめる）。ここは既存の画面の確認なので、
+  // 「機能がまだ無いサーバー」の形（入口はエキスパートの中）で見る。
+  await context.route("**/api/v1/capabilities", async (route) => {
+    const response = await route.fetch();
+    const json = await response.json();
+    delete json.capabilities["sprite.generate"];
+    await route.fulfill({ response, json });
+  });
   const page = await context.newPage();
   const errors = [];
   page.on("console", (message) => { if (message.type() === "error" && !/Failed to load resource|WebSocket/.test(message.text())) errors.push(message.text().slice(0, 200)); });
@@ -137,7 +145,9 @@ if (run("main")) {
   // エキスパート: 入口が増え、細かい設定が出る。サーバーに覚える。
   await purpose(page, "image");
   await expertOn(page, true);
-  check("エキスパート: 動画の入口が出る（試験中の印つき）", (await page.locator("[data-purpose]").count()) === 4 && (await page.getAttribute("[data-purpose='video']", "data-expert")) === "true");
+  check("エキスパート: 動画の入口が出る（試験中の印つき）", (await page.locator("[data-purpose]:not([data-purpose='game2d'])").count()) === 4 && (await page.getAttribute("[data-purpose='video']", "data-expert")) === "true");
+  // ゲーム素材（2D）は、機能がまだ無いサーバーではエキスパートの入口（scripts/game2d_ui_e2e.mjs が通しで確かめる）。
+  check("エキスパート: ゲーム素材（2D）の入口も、機能が無いあいだは試験中の印つき", (await page.getAttribute("[data-purpose='game2d']", "data-expert")) === "true");
   check("エキスパート: 細かい設定が DOM に出る", (await page.locator("#advanced-create").count()) === 1 && (await page.locator("#director-control").isVisible()));
   await shot(page, `04-作る-画像-エキスパート-${tag}`);
   await purpose(page, "video");

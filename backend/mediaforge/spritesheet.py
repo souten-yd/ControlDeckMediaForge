@@ -272,6 +272,88 @@ def render_rgb565(image: Image.Image, *, key: int = RGB565_KEY) -> tuple[bytes, 
 
 # ---------------------------------------------------------------- 検査
 
+# 閉じた背景の漏れの不合格線。
+LEAK_FAIL_PIXELS = 8
+LEAK_FAIL_RATIO = 0.005
+# 差分の版（被弾・ダメージなど）が基準から動いてよい量。重ねて差し替えるので 1 画素まで。
+VARIANT_TOLERANCE_PX = 1.0
+# 合わせ直すときに動かしてよい上限（キャンバスの辺に対する割合）。これを超えるなら別物の絵。
+VARIANT_MAX_SHIFT_RATIO = 0.125
+
+
+def _corner_alphas(frame: Image.Image) -> list[int]:
+    a = frame.convert("RGBA").getchannel("A")
+    w, h = a.size
+    return [a.getpixel(c) for c in ((0, 0), (w - 1, 0), (0, h - 1), (w - 1, h - 1))]
+
+
+def _opaque_box(frame: Image.Image) -> tuple[int, int, int, int] | None:
+    return frame.convert("RGBA").getchannel("A").point(lambda a: 255 if a >= ALPHA_THRESHOLD else 0).getbbox()
+
+
+def _centre(box: tuple[int, int, int, int]) -> tuple[float, float]:
+    return ((box[0] + box[2]) / 2.0, (box[1] + box[3]) / 2.0)
+
+
+def variant_offset(base: Image.Image, variant: Image.Image) -> tuple[float, float] | None:
+    """基準に対する差分の版の、不透明な外接矩形の中心のずれ（x, y）。片方が空なら None。"""
+    bb, vb = _opaque_box(base), _opaque_box(variant)
+    if bb is None or vb is None:
+        return None
+    (bx, by), (vx, vy) = _centre(bb), _centre(vb)
+    return (vx - bx, vy - by)
+
+
+def align_variant(base: Image.Image, variant: Image.Image) -> tuple[Image.Image, tuple[int, int]]:
+    """差分の版を、基準の外接矩形の中心へ整数画素だけ動かして合わせる。（画像, 動かした量）。
+
+    拡縮・回転はしない（ドットが崩れる）。ずれが小さい（VARIANT_TOLERANCE_PX 以内）か、
+    大きすぎる（キャンバスの辺の 1/8 超。別物の絵）ときは動かさない。
+    """
+    offset = variant_offset(base, variant)
+    if offset is None:
+        return variant, (0, 0)
+    dx, dy = round(-offset[0]), round(-offset[1])
+    limit = max(base.size) * VARIANT_MAX_SHIFT_RATIO
+    if (abs(offset[0]) <= VARIANT_TOLERANCE_PX and abs(offset[1]) <= VARIANT_TOLERANCE_PX) \
+            or abs(offset[0]) > limit or abs(offset[1]) > limit or (dx, dy) == (0, 0):
+        return variant, (0, 0)
+    shifted = Image.new("RGBA", variant.size, (0, 0, 0, 0))
+    shifted.alpha_composite(variant.convert("RGBA"), (dx, dy))
+    return shifted, (dx, dy)
+
+
+def inspect_variants(base: Image.Image, variants: list[Image.Image]) -> list[dict[str, Any]]:
+    """差分の版（被弾・ダメージなど）が基準と同じ場所・大きさか。基準へ重ねて差し替えるための関門。
+
+    出どころ: kitepon/sprite-forge-mcp（MIT・fdb346d）の「ダメージ版は基準と canvas 完全一致・
+    外接矩形の中心差 1.0px 以内」。考え方だけを参考にし、コードは写していない。
+    """
+    results: list[dict[str, Any]] = []
+    sizes_equal = all(v.size == base.size for v in variants)
+    results.append({"validator": "sprite.variant_canvas", "status": "passed" if sizes_equal else "failed",
+                    "base": list(base.size), "variants": [list(v.size) for v in variants]})
+    if not sizes_equal:
+        return results
+    worst = 0.0
+    worst_size = 0
+    empty = False
+    bb = _opaque_box(base)
+    for v in variants:
+        off = variant_offset(base, v)
+        vb = _opaque_box(v)
+        if off is None or bb is None or vb is None:
+            empty = True
+            continue
+        worst = max(worst, abs(off[0]), abs(off[1]))
+        worst_size = max(worst_size, abs((vb[2] - vb[0]) - (bb[2] - bb[0])), abs((vb[3] - vb[1]) - (bb[3] - bb[1])))
+    status = "failed" if empty or worst > VARIANT_TOLERANCE_PX else "passed"
+    results.append({"validator": "sprite.variant_alignment", "status": status,
+                    "max_centre_offset_px": round(worst, 2), "tolerance_px": VARIANT_TOLERANCE_PX,
+                    "max_size_delta_px": worst_size, **({"reason": "empty_frame"} if empty else {})})
+    return results
+
+
 def _differing(a: Image.Image, b: Image.Image) -> int:
     pa_, pb = a.load(), b.load()
     count = 0
@@ -307,6 +389,15 @@ def inspect_frames(frames: list[Image.Image], *, loop: bool = True) -> list[dict
     add("palette", "passed" if len(colours) <= 64 else "warning", colors=len(colours))
     translucent = sum(1 for f in frames for px in pixels(f) if 0 < px[3] < 255)
     add("binary_alpha", "passed" if translucent == 0 else "warning", translucent_pixels=translucent)
+    # 閉じた背景の漏れ（鍵の色が不透明のまま残る）。1 画素でも目に付くので、数画素なら警告、
+    # 8 画素以上か不透明の 0.5% 以上なら不合格。
+    leak = sum(pa.key_leak_pixels(f) for f in frames)
+    opaque = sum(1 for f in frames for px in pixels(f) if px[3] >= ALPHA_THRESHOLD)
+    leak_failed = leak >= LEAK_FAIL_PIXELS or (opaque and leak / opaque >= LEAK_FAIL_RATIO)
+    add("enclosed_background", "passed" if leak == 0 else "failed" if leak_failed else "warning",
+        leaked_pixels=leak)
+    corners = [f for f in frames if _corner_alphas(f) != [0, 0, 0, 0]]
+    add("transparent_corners", "passed" if not corners else "warning", frames_with_opaque_corner=len(corners))
     anchors = []
     for f in frames:
         try:
