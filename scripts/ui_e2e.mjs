@@ -137,7 +137,9 @@ if (run("main")) {
   // エキスパート: 入口が増え、細かい設定が出る。サーバーに覚える。
   await purpose(page, "image");
   await expertOn(page, true);
-  check("エキスパート: 動画の入口が出る（試験中の印つき）", (await page.locator("[data-purpose]").count()) === 4 && (await page.getAttribute("[data-purpose='video']", "data-expert")) === "true");
+  check("エキスパート: 動画の入口が出る（試験中の印つき）", (await page.locator("[data-purpose]:not([data-purpose='game2d'])").count()) === 4 && (await page.getAttribute("[data-purpose='video']", "data-expert")) === "true");
+  // ゲーム素材（2D）は、機能がまだ無いサーバーではエキスパートの入口（scripts/game2d_ui_e2e.mjs が通しで確かめる）。
+  check("エキスパート: ゲーム素材（2D）の入口も、機能が無いあいだは試験中の印つき", (await page.getAttribute("[data-purpose='game2d']", "data-expert")) === "true");
   check("エキスパート: 細かい設定が DOM に出る", (await page.locator("#advanced-create").count()) === 1 && (await page.locator("#director-control").isVisible()));
   await shot(page, `04-作る-画像-エキスパート-${tag}`);
   await purpose(page, "video");
