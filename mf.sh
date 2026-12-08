@@ -612,6 +612,7 @@ Usage:
   ./mf.sh model remove flux2-klein-4b
   ./mf.sh ui-build [--check]
   ./mf.sh bundle build <version> <output-dir>
+  ./mf.sh sprite postprocess|grid|palettes ...   (pixel-art post-processing, no GPU; --help)
   ./mf.sh test
   ./mf.sh tests run|report|failures|catalog ...   (test harness: ledger, cordon; see testharness.toml)
 EOF
@@ -632,6 +633,12 @@ main() {
       [ -x "$VENV/bin/python" ] || die "先に ./mf.sh test などで .venv を作ってください"
       cd "$REPO_ROOT"
       exec "$VENV/bin/python" "$tool" --config "$REPO_ROOT/testharness.toml" "$@"
+      ;;
+    # ドット絵の後処理（サーバー・GPU・モデル不要）。生成は MCP の media.sprite.generate / animate から。
+    sprite)
+      shift
+      [ -x "$VENV/bin/python" ] || die "先に ./mf.sh test などで .venv を作ってください"
+      PYTHONPATH="$REPO_ROOT/backend${PYTHONPATH:+:$PYTHONPATH}" exec "$VENV/bin/python" -m mediaforge.sprite_cli "$@"
       ;;
     test) [ "$#" -eq 1 ] || die "test takes no arguments"; export_cache_paths yes; ensure_env "$VENV" "$REPO_ROOT/requirements.txt" "core"; "$VENV/bin/python" -m pytest ;;
     env)

@@ -236,3 +236,153 @@ Web: 選択sceneから同じ版を開いて詳細編集、保存/復旧/停止�
 各engineの対応表は対象version/import設定を固定し、実機検証後だけ更新する。
 計画・コード・テスト・公開・導入・実使用確認の状態を分離し、
 予定日や全機能対応を根拠なく約束しない。
+
+## 8. 2D スプライト・アニメ（2026-12-08 着手）
+
+利用者依頼: ドット絵（スプライト）とアニメーションを作る道具群を、CLI と OpenCode（MCP）から使えるようにする。
+3D と同じ Jobs・asset・provenance・Broker・MCP の道に載せる。**別の asset 基盤・別アドオンを作らない。**
+既存の LLM・モデルは共有の経路で使う（独自の LLM を持たない）。同じ仕事をする経路は 1 つにする。
+
+### 8.1 段の名前と状態
+
+| 段 | 内容 | 状態 |
+|---|---|---|
+| 1A | 後処理（格子の復元）の 4 方式の比較・選定 | 完了（§8.6） |
+| 1B | パレット固定・透過・分割・シート・GIF/APNG/RGB565 | 実装（`pixelart.py` `spritesheet.py`） |
+| 1D | CLI・MCP（`media.sprite.*`）・OpenCode 用スキル | MCP/CLI は本チーム、スキルの文章は VFX チーム |
+| 2A | klein への LoRA 読み込み | GPU の合図の後。既存 custom_models の仕組みに載せる |
+| 2B | Limbicnation/pixel-art-lora の品質比較 | 2A の後。GPU の合図の後 |
+| 3A | 多方向（4/8）・タイル | `turnaround` を先に（1 体の向き）。タイルは後 |
+| 3B | Wan 系の動画モデル | 後（評価候補のまま。この段では入れない） |
+| 4 | 自動評価・再生成・素材管理 | 後 |
+
+### 8.2 処理の流れ（決定論の後処理が土台）
+
+```text
+生成（FLUX.2 klein・既存の image.generate/image.edit・asset_brief.role=sprite → 既存の背景除去）
+  → 格子の検出と吸着（にじんだ大きなドット → 正しい格子）
+  → 縮尺（目標の大きさ 8〜256px。16/24/32/48/64/96/128 を想定）
+  → パレット固定（同梱 pico8/gameboy・任意の #rrggbb 列・自動 N 色。ディザは none/floyd/bayer）
+  → 輪郭線（任意）→ 足元の基準点をそろえて canvas へ置く
+  → 出力: PNG・スプライトシート PNG＋Aseprite 互換 JSON・GIF・APNG・RGB565・検査
+```
+
+後処理は CPU・Pillow だけで、GPU・Broker lease を使わない。生成する recipe だけが既存の image job を経由して GPU を使う。
+アニメの全コマは **同じ格子幅・同じ縮尺・同じパレット・同じ足元の点**で整える（コマごとに整えるとちらつく）。
+
+### 8.3 道具（MCP と同名の HTTP）とその入出力 — 契約（追加のみ・以後の破壊的変更は version を上げる）
+
+| MCP 道具 | endpoint（agent） | 役目 |
+|---|---|---|
+| `media.sprite.postprocess` | `/addon/v1/agent/sprite/postprocess` | 既存の画像 asset（1 枚＝静止、複数＝アニメのコマ）を、ドット絵として整えて出力する |
+| `media.sprite.generate` | `/addon/v1/agent/sprite/generate` | 文から 1 体のスプライト（`kind=sprite`）か 4/8 方向（`kind=turnaround`）を作り、後処理する |
+| `media.sprite.animate` | `/addon/v1/agent/sprite/animate` | 基準のスプライトから、動作の各コマを編集で作り、後処理してシートにする |
+| `media.sprite.vfx`（VFX チームの Pixelbolt を接続済み） | `/addon/v1/agent/sprite/vfx` | 手続き型の VFX（爆発・火花など）のコマを作り、**同じ出力段**へ渡す。GPU・Broker lease なし |
+
+作業場（画面）用の同じ内容: `POST /api/v1/sprite/postprocess|generate|animate|vfx`。**どれも同期**（完了まで待って結果を返す。generate/animate は数分かかり得る）。画像を描く job は通常の job として `GET /api/v1/jobs` に出るので、進捗はそこで読める。画面は長い要求に備えて非同期の入口が要るなら、この契約に `202` 版を足す（追加のみ）。
+
+共通の入力 `sprite`（すべて任意）:
+
+```json
+{"size": 32, "canvas_height": null, "margin": 1, "grid_pitch": null,
+ "palette": "pico8 | gameboy | [\"#rrggbb\", ...]", "colors": 16,
+ "dither": "none | floyd | bayer", "outline": "auto | #rrggbb | null",
+ "anchor": "foot | center", "resample": "box | nearest", "remove_background": true}
+```
+
+`grid_pitch`: 省略=自動、`0`=吸着しない、数値=その幅（1.5〜48）で固定。
+
+共通の入力 `animation`（コマが複数のとき）:
+`{"tag": "walk", "fps": 8, "loop": true, "columns": null, "align": "foot | none", "direction": "forward | reverse | pingpong"}`。
+
+共通の入力 `outputs`（既定: 静止=`["png"]`、アニメ=`["sheet","gif"]`）: `png` `sheet`（PNG＋Aseprite 互換 JSON）`gif` `apng` `rgb565`
+（M5Stack 向けのリトルエンディアン生バイト＋寸法の JSON。透明は 0xF81F）。
+
+- `media.sprite.postprocess` 入力: `{"asset_ids": ["asset_..."], "name": "hero", "sprite": {}, "animation": {}, "outputs": []}`
+- `media.sprite.generate` 入力: `{"prompt": "...", "kind": "sprite|turnaround", "directions": 4|8, "seed": 1, "model_id": null, "enhance_prompt": false, "name": "...", "sprite": {}, "outputs": []}`
+- `media.sprite.animate` 入力: `{"base_asset_id": "asset_...", "action": "idle|walk|run|attack|hit|die|explode|custom", "description": "", "frames": 6, "seed": 1, "name": "...", "sprite": {}, "animation": {}, "outputs": []}`
+
+`generate` の追加: 返事に `source_asset_id`（元の大きな画像。`animate` の `base_asset_id` に渡す）、`kind=turnaround` は `directions`（フレームの並び＝タグ名）。`mirror_left`（既定 true）は左向きを右向きの鏡像で作る（GPU のコマ数を減らす）。`enhance_prompt` は ControlDeck の共有 LLM（`HostAIGateway`）で文を補強し、使えなければ `warnings` に `prompt_enhancement_unavailable` を足して元の文で進む。
+`animate` の追加: `idle` `bob` `bounce` `breathe` `shake` `flash` は整えた 1 枚を整数ドットでずらす手続き型（モデル・GPU なし・色が増えない・返事の `method=procedural`）。`walk` `run` `attack` `hit` `die` `explode` `custom` は基準画像から 1 コマずつ `image.edit`（`edit_mode=reference`・同じ seed）で描く（`method=keyframes`・`frame_asset_ids`）。基準が 256px 未満なら 422 `base_too_small`。
+
+出力（共通）: `{"job_id", "status", "asset_ids": [主の PNG, 束の zip?], "files": [{"name","kind","asset_id?"}], "report": {grid, canvas, scale, palette, anchors, warnings}, "checks": [{"validator","status"}]}`。
+
+**asset の形**: 主の出力は PNG asset（静止=スプライト、アニメ=シート）。GIF・APNG・シート JSON・RGB565 は
+**1 つの zip asset**（既存の `application/zip`）に束ねる。新しい mime 型は足さない。シート JSON は provenance の
+`parameters.aseprite` にも入れる。asset の parent は入力の asset、provenance の `postprocessing` に段名を並べる。
+Aseprite 互換 JSON の足元の基準点は `meta.slices[name=anchor].keys[0].pivot`。
+
+**VFX チームへ**: コマ（RGBA の `PIL.Image` の並び）を作ったら、後処理の中核 `mediaforge.spritesheet.process_frames` と
+出力の登録 `mediaforge.sprite_outputs.publish`（PR2 で追加）へ渡すこと。VFX 専用の asset 基盤・書き出しは作らない。
+
+エラー（HTTP 422 の `code`）: `invalid_sprite_request` `empty_sprite` `no_frames` `too_many_frames`（256 枚まで）
+`invalid_palette_colour` `invalid_palette_size` `unknown_palette` `invalid_grid_pitch` `frame_size_mismatch`
+`palette_too_large_for_gif` `asset_not_found`。
+
+**CLI**（サーバー・GPU・モデル不要。生成は MCP から）: `./mf.sh sprite postprocess IN.png [IN2.png ...] --out DIR --name hero --size 32 --palette pico8 --outputs sheet,gif,rgb565` / `./mf.sh sprite motion IN.png --motion breathe --frames 4 --out DIR` / `./mf.sh sprite vfx ...` / `./mf.sh sprite grid IN.png` / `./mf.sh sprite palettes`。生成（文から・動作のコマ）は GPU と Broker を使うので MCP からだけ。
+
+**`media.sprite.vfx` の入力**: `{"list": false, "find": null, "preset": "fire-explosion", "source": null, "size": [64, 64], "frames": 8, "name": "boom", "sprite": null, "animation": {}, "outputs": []}`。
+`list=true` は preset 名→説明を返すだけ（job を作らない）。`preset` と `source`（Pixelbolt のソース JSON）は排他。`sprite` を省くと絵は Pixelbolt のまま
+（縮めない・色を変えない）、渡すと同じ整形段（大きさ・パレット・輪郭）を通る。各コマの表示時間は Pixelbolt の値を使う（`animation.fps` は無視）。
+provenance の operation は `sprite.vfx`・postprocessing に `vfx.pixelbolt`。Node が無いときは 503 `vfx_runtime_missing`（`./mf.sh node build`）。
+CLI: `./mf.sh sprite vfx --list` / `--preset NAME --out DIR`。
+
+### 8.4 統廃合（既存の経路との関係）
+
+| 仕事 | 使う既存の経路 | 新設しない理由 |
+|---|---|---|
+| 画像生成・編集 | `image.generate` / `image.edit`（`asset_brief.role=sprite`、`edit_mode=reference|multi_reference`） | 同じ klein・同じ Broker lease・同じ provenance |
+| 背景除去 | `cutout.py` `matting.py`（生成 job の中で実行済み。不透明な入力の平らな背景は `cut_out_background`） | 既存の実績（唐揚げダンジョン）をそのまま使う |
+| プロンプトの補強 | `host/ai.py` `HostAIGateway`（ControlDeck の `llm-addon-ai` の共有ルート） | MediaForge に LLM を持たない |
+| 決定論の合成と asset 登録 | `compose_record` と同じ流儀（job を作り、`store.register_asset`） | 同じ台帳・同じ画面 |
+| LoRA | `custom_models.py` の仕組み（2A） | 差し込み口を増やさない |
+| 逐次の複数 job の束ね | `media.generate.batch` の流儀（順に投入・`keep_worker_warm`） | 別のスケジューラを作らない |
+
+### 8.5 できないこと・後でやること
+
+- 動画モデル（Wan 系）は評価候補のまま。この段では入れない（3B）。
+- Pixel Art LoRA は未導入（klein は `supports_lora=false`）。採否と実機の品質比較は 2A/2B（GPU の合図の後）。
+- RD Flow 64 は重みが非商用でサービス提供不可のため入れない。
+- 自動評価（見た目の良し悪し）・再生成は 4。機械の検査（ループの継ぎ目・色のぶれ・足元のずれ）は 1B に含む。
+- タイル（継ぎ目なしの地面）は 3A の後半。
+
+### 8.6 後処理の選定（1A）— 4 方式を同じ入力で比べた
+
+比較対象と取得（コードは `/data2tb/game2d-upstream/` と使い捨ての venv で読んで動かした。MediaForge へは取り込んでいない）:
+
+| 方式 | 版・SHA | ライセンス | 依存 |
+|---|---|---|---|
+| unfake.py | PyPI 1.0.7 | MIT | numpy・opencv・pillow（Rust 拡張） |
+| Pixel Snapper | PyPI pixel-snapper 0.1.0（元: Hugo-Dz/spritefusion-pixel-snapper） | MIT | なし（Rust 拡張） |
+| proper-pixel-art | PyPI 2.0.0 | MIT | numpy・scipy・opencv・av・pyyaml |
+| PixelDetector | Astropulse/pixeldetector `6267db449241135515a6252f46db119f446683b0` | MIT | numpy・scipy・pillow |
+| **自作（採用）** | `backend/mediaforge/pixelart.py` | 本リポジトリ | Pillow のみ |
+
+入力: 16×24 のスプライトを 1 ドット 5.3〜18.4px（整数でない幅）に拡大し、ガウスぼかし・ノイズ・JPEG を掛けた 1024px 級の合成画像 8 種。
+合格 = ドット数が一致し、色が合うこと。
+
+| 方式 | 格子の復元（8 件中の完全一致） | 1 枚の時間 |
+|---|---|---|
+| 自作（山の間隔から幅を推定し、山へ吸着する境界） | 6 件（残りは強いぼかし 2.0 の未検出と JPEG q40 の 1 行ずれ） | 0.03〜0.16 秒 |
+| Pixel Snapper | 1 件（他は ±1〜数ドットのずれ） | 0.1〜0.5 秒 |
+| proper-pixel-art | 0 件（±1〜4 ドットのずれ） | 0.3〜1.2 秒 |
+| unfake.py | 0 件（半分の大きさへ潰れる、または ±1） | 0.1〜0.3 秒 |
+| PixelDetector | 0 件（山の間隔の中央値が 3px 前後になり、3 倍の細かさへ分割） | 0.6〜1.9 秒 |
+
+結論: 他の 4 方式は依存が重い（numpy・scipy・opencv・Rust 拡張）うえ、この入力では格子の復元が自作を下回った。
+core に numpy を入れずに済み、版の固定や LICENSE の持ち込みも要らないため、**自作を採用**する。
+合成画像による比較であり、klein の実出力での再比較は GPU の合図の後に行う（同じ 8 件の表に実画像の行を足す）。
+考え方の出どころ（コードは写していない）: unfake.js の「格子推定→ドット代表色」、Pixel Snapper の「縁の山の周期性から格子を切る」。
+
+### 8.7 VFX チームの提案（docs/design-sprite-recipes-proposal.md）への判断
+
+| 提案 | 判断 |
+|---|---|
+| `media.sprite.vfx` を同じ出力段へ | 採用・実装済み（`sprite_outputs.render_vfx_assets`） |
+| 引数に tuple のスキーマを使わない | 採用（`size` は長さ 2 の配列。全スキーマで `prefixItems` を使わない） |
+| MCP は名詞ごとの op に畳む | 採用（`media.sprite.*` は 4 本。増やす前に既存の引数で足りるか確かめる） |
+| 検査の閾値（孤立画素 2%・欠け 2%・背景残り 93%・単色 0.035・バンディング） | **実画像で確かめてから**決める。いまの検査は半透明・足元・色のぶれ・ループ継ぎ目・隣接差の跳ね（合成画像で閾値を確認済み）。klein の実出力は GPU の合図の後 |
+| N×16 で生成して 1/16 に縮める | 2A/2B の実測で決める（採否は未定。`generate` の `size` を生成寸法に写す形にしておく） |
+| 手続き的な動き（bounce/bob/breathe/shake/pulse/flash） | 採用予定。`animate` の `action` のうち idle 系を決定論の変形で作り、足りない動きだけ編集へ回す（PR3） |
+| キャラクター台帳 | 4 の段で（`base_asset_id`＋provenance の系譜で足りる間は新しい台帳を作らない） |
+| 結果に `look`（貼り合わせ）と `hint` | `hint` は 422 に追加済み（vfx）。`look` は PR3 で検討 |
