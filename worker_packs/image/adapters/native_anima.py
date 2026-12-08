@@ -25,7 +25,7 @@ from pathlib import Path
 from PIL import Image
 
 from .base import ImageEditRequest, ImageGenerationRequest, ImageGenerationResult
-from .native_vulkan import contained_file, run_child, verified_runtime
+from .native_vulkan import contained_file, run_child, runtime_profile, verified_runtime
 
 
 class NativeAnimaAdapter:
@@ -43,6 +43,11 @@ class NativeAnimaAdapter:
     # 5.2 GiB; the rest is compute buffers). 16 GiB.
     MIN_VRAM_BYTES = 16 * 1024**3
     MAX_LORAS = 4
+    # Pose control (xihye/Anima-Control-Pose) needs the patched sd-cli. The adapter file
+    # sits in the model folder; the runtime must declare exactly this patch.
+    POSE_ADAPTER = "control/anima_pose_preview2.safetensors"
+    POSE_PATCH = "anima-control-6dcb5bb.patch"
+    POSE_PATCH_SHA256 = "f0abdcd16b0281dd96c8cc9d30a6f65d02e7e888b8e252e33fc10eb563d50f1b"
 
     def __init__(
         self, model_path: Path, *, device_mode: str = "full_device",
@@ -91,13 +96,21 @@ class NativeAnimaAdapter:
     def _model_file(self, relative: str) -> Path:
         return contained_file(self.model_path, relative, label="native Anima")
 
-    def _lora_directory(self, work: Path) -> tuple[Path | None, str]:
-        """Expose the chosen LoRAs to sd-cli under fixed names inside the job's work folder."""
-        if not self._lora_paths:
+    def _lora_directory(self, work: Path, pose_adapter: Path | None = None) -> tuple[Path | None, str]:
+        """Expose the chosen LoRAs to sd-cli under fixed names inside the job's work folder.
+
+        The pose adapter also carries a rank-16 LoRA half, applied as ``pose``."""
+        if not self._lora_paths and pose_adapter is None:
             return None, ""
         directory = work / "loras"
         directory.mkdir(mode=0o700, parents=True, exist_ok=True)
         tags = []
+        if pose_adapter is not None:
+            link = directory / "pose.safetensors"
+            if link.is_symlink() or link.exists():
+                link.unlink()
+            link.symlink_to(pose_adapter.resolve(strict=True))
+            tags.append("<lora:pose:1>")
         for index, (path, weight) in enumerate(self._lora_paths):
             link = directory / f"lora{index}.safetensors"
             if link.is_symlink() or link.exists():
@@ -107,10 +120,8 @@ class NativeAnimaAdapter:
         return directory, " " + " ".join(tags)
 
     def generate(self, request: ImageGenerationRequest) -> ImageGenerationResult:
-        if request.reference_paths:
-            # Pose control needs a patched sd-cli (docs/design-sprite-forge-diffusion.md);
-            # until that build is pinned, refuse instead of silently ignoring the pose.
-            raise ValueError("native Anima reference or pose control has not been accepted")
+        if len(request.reference_paths) > 1:
+            raise ValueError("native Anima accepts one pose skeleton image")
         if (not 512 <= request.width <= 1536 or not 512 <= request.height <= 1536
                 or request.width % 16 or request.height % 16):
             raise ValueError("native Anima dimensions must be multiples of 16 within 512..1536")
@@ -119,6 +130,9 @@ class NativeAnimaAdapter:
             raise ValueError("native Anima generation requires an admitted VRAM budget")
         turbo = self.variant_for(request.steps) == "turbo"
         executable, environment = self._runtime()
+        pose_adapter: Path | None = None
+        if request.reference_paths:
+            pose_adapter = self._pose_control(request, environment)
         command = [
             str(executable), "-M", "img_gen",
             "--diffusion-model", str(self._model_file(self.TURBO if turbo else self.BASE)),
@@ -126,7 +140,7 @@ class NativeAnimaAdapter:
             "--vae", str(self._model_file(self.VAE)),
         ]
         request.output_path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-        lora_dir, lora_tags = self._lora_directory(request.output_path.parent)
+        lora_dir, lora_tags = self._lora_directory(request.output_path.parent, pose_adapter)
         command.extend((
             "--backend", "Vulkan0", "--max-vram", str((budget - 512 * 1024**2) / 1024**3),
             "--diffusion-fa", "--cfg-scale", str(self.TURBO_CFG if turbo else self.guidance_scale),
@@ -136,6 +150,8 @@ class NativeAnimaAdapter:
         ))
         if lora_dir is not None:
             command.extend(("--lora-model-dir", str(lora_dir)))
+        if pose_adapter is not None:
+            command.extend(("--control-image", str(request.reference_paths[0]), "--control-strength", "1.0"))
         if self.negative_prompt and not turbo:
             # CFG 1 ignores the negative prompt; passing it only costs a second pass.
             command.extend(("--negative-prompt", self.negative_prompt))
@@ -151,6 +167,23 @@ class NativeAnimaAdapter:
             if opened.format != "PNG" or opened.mode not in {"RGB", "RGBA"} or opened.size != (request.width, request.height):
                 raise ValueError("native Anima returned an invalid image")
         return ImageGenerationResult(request.output_path, request.seed)
+
+    def _pose_control(self, request: ImageGenerationRequest, environment: dict[str, str]) -> Path:
+        """Admit a pose skeleton only on the patched runtime; never ignore it silently."""
+        profile = runtime_profile()
+        if (profile.get("patch") != self.POSE_PATCH
+                or profile.get("patch_sha256") != self.POSE_PATCH_SHA256):
+            raise ValueError("native Anima pose control needs the patched Anima runtime")
+        try:
+            adapter = self._model_file(self.POSE_ADAPTER)
+        except FileNotFoundError as exc:
+            raise ValueError("native Anima pose control needs the pose adapter file in the model folder") from exc
+        skeleton = request.reference_paths[0]
+        with Image.open(skeleton) as opened:
+            if opened.size != (request.width, request.height):
+                raise ValueError("the pose skeleton image must match the output size")
+        environment["SD_ANIMA_CONTROL_EMBEDDER"] = str(adapter)
+        return adapter
 
     def _runtime(self) -> tuple[Path, dict[str, str]]:
         return verified_runtime(self.RUNTIME_COMMIT)

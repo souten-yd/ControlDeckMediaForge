@@ -56,6 +56,12 @@ def verified_runtime(expected_commit: str) -> tuple[Path, dict[str, str]]:
     return executable, environment
 
 
+def runtime_profile() -> dict:
+    """The configured runtime's ``runtime.json``; call only after ``verified_runtime``."""
+    root = Path(os.environ["MEDIA_FORGE_NATIVE_VULKAN_RUNTIME_ROOT"]).resolve(strict=True)
+    return json.loads((root / "runtime.json").read_text())
+
+
 def contained_file(model_path: Path, relative: str, *, label: str) -> Path:
     """Resolve a declared weight, refusing anything outside the model repository."""
     resolved = (Path(model_path) / relative).resolve(strict=True)
