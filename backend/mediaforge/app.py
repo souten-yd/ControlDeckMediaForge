@@ -137,6 +137,11 @@ from .asset_pipeline import (
 )
 from .asset_pipeline_runner import PipelineCoordinator, PipelineDeps, PipelineStalled
 from .scene_rig import SceneRigRequest
+from .pixelart import PixelArtError
+from .sprite_outputs import postprocess_assets, render_vfx_assets
+from .sprite_requests import SpriteAnimateRequest, SpriteGenerateRequest, SpritePostprocessRequest, SpriteVfxRequest
+from .sprite_recipes import SpriteRecipeError, run_animate, run_generate
+from . import vfx as sprite_vfx
 from .scene_recipes import (
     SceneCreateRequest,
     SceneEditRequest,
@@ -3038,6 +3043,136 @@ def create_app(
                 "output_sha256": provenance.output_sha256,
             },
         }
+
+    async def run_sprite_postprocess(payload: object) -> dict[str, Any]:
+        """決定論の後処理（CPU・GPU 不要）。画面と agent で同じ処理を 1 つだけ持つ。"""
+        value = payload.get("input", payload) if isinstance(payload, dict) else None
+        if isinstance(payload, dict):
+            reject_host_paths(payload)
+        try:
+            request_value = SpritePostprocessRequest.model_validate(value)
+        except ValidationError as exc:
+            raise HTTPException(status_code=422, detail={"code": "invalid_sprite_request"}) from exc
+        try:
+            return await asyncio.to_thread(
+                postprocess_assets, store, request_value.asset_ids, name=request_value.name,
+                sprite=request_value.sprite, animation=request_value.animation,
+                outputs=request_value.effective_outputs(),
+            )
+        except PixelArtError as exc:
+            status = 404 if exc.code == "asset_not_found" else 422
+            raise HTTPException(status_code=status, detail={"code": exc.code}) from exc
+        except ValueError as exc:
+            # 画像が読めない・検査に落ちたなど。握り潰さず理由を返す。
+            raise HTTPException(status_code=422, detail={"code": "invalid_sprite_request", "message": str(exc)[:200]}) from exc
+
+    async def run_sprite_vfx(payload: object) -> dict[str, Any]:
+        """手続き型 VFX。GPU も Broker lease も使わない（CPU の subprocess 1 つ）。"""
+        value = payload.get("input", payload) if isinstance(payload, dict) else None
+        if isinstance(payload, dict):
+            reject_host_paths(payload)
+        try:
+            request_value = SpriteVfxRequest.model_validate(value)
+        except ValidationError as exc:
+            raise HTTPException(status_code=422, detail={"code": "invalid_sprite_request"}) from exc
+        try:
+            return await asyncio.to_thread(render_vfx_assets, store, request_value)
+        except sprite_vfx.VfxUnavailable as exc:
+            raise HTTPException(status_code=503, detail={"code": exc.code, "hint": "run ./mf.sh node build"}) from exc
+        except sprite_vfx.VfxError as exc:
+            raise HTTPException(status_code=422, detail={"code": exc.code, "message": str(exc)[:300]}) from exc
+        except PixelArtError as exc:
+            raise HTTPException(status_code=422, detail={"code": exc.code}) from exc
+
+    @app.post("/addon/v1/agent/sprite/vfx")
+    async def agent_sprite_vfx(request: Request) -> dict[str, Any]:
+        await authorize_host(request)
+        return await run_sprite_vfx(await request.json())
+
+    @app.post("/api/v1/sprite/vfx")
+    async def api_sprite_vfx(request: Request) -> dict[str, Any]:
+        return await run_sprite_vfx(await request.json())
+
+    async def sprite_enhance(prompt: str, identity: HostIdentity | None) -> tuple[str | None, list[str]]:
+        """プロンプトの補強。LLM は ControlDeck の共有ルート（HostAIGateway）だけ。使えなければ警告を残して元の文で進む。"""
+        if identity is None:
+            return None, ["prompt_enhancement_needs_host"]
+        try:
+            result = await ai_gateway.complete(identity, "text.generate", [
+                {"role": "system", "content": "Rewrite the user's idea as one concise English prompt for a single pixel-art "
+                 "game character sprite: subject, colors, outfit, pose. No style words about resolution. One paragraph, no quotes."},
+                {"role": "user", "content": prompt}], max_tokens=300, timeout_seconds=60)
+        except Exception:  # noqa: BLE001 - 補強は任意。失敗は警告として返し、握り潰さない
+            return None, ["prompt_enhancement_unavailable"]
+        text = result.content.strip()
+        return (text[:1500] or None), ([] if text else ["prompt_enhancement_unavailable"])
+
+    def sprite_runner(identity: HostIdentity | None) -> Callable[[JobRequest], Awaitable[dict[str, Any]]]:
+        """image job を投入して終わりまで待つ。agent は Host の lease 付き、画面は通常の投入。"""
+        async def run(job_request: JobRequest) -> dict[str, Any]:
+            if identity is not None:
+                job = await submit_hosted(job_request, identity, workload_class="agent-interactive")
+            else:
+                try:
+                    job = manager.submit(apply_asset_brief(job_request)).model_dump(mode="json")
+                except (AssetBriefError, ProfileResolutionError) as exc:
+                    raise HTTPException(status_code=422, detail={"code": getattr(exc, "code", "invalid_job_request")}) from exc
+            terminal = await wait_for_terminal(job["id"], timeout=resolved.worker_timeout_sec + 60.0)
+            await manager.wait_cleanup(job["id"])
+            return terminal
+        return run
+
+    async def run_sprite_recipe(payload: object, model: type[BaseModel], identity: HostIdentity | None) -> dict[str, Any]:
+        value = payload.get("input", payload) if isinstance(payload, dict) else None
+        if isinstance(payload, dict):
+            reject_host_paths(payload)
+        try:
+            request_value = model.model_validate(value)
+        except ValidationError as exc:
+            raise HTTPException(status_code=422, detail={"code": "invalid_sprite_request"}) from exc
+        runner = sprite_runner(identity)
+        try:
+            # 順に投入する間、画像 model を降ろさない（media.generate.batch と同じ）
+            async with manager.keep_worker_warm():
+                if isinstance(request_value, SpriteGenerateRequest):
+                    enhanced, warnings = (await sprite_enhance(request_value.prompt, identity)
+                                          if request_value.enhance_prompt else (None, []))
+                    return await run_generate(store, runner, request_value, enhanced=enhanced, warnings=warnings)
+                return await run_animate(store, runner, request_value)
+        except SpriteRecipeError as exc:
+            raise HTTPException(status_code=422, detail={"code": exc.code, "message": str(exc)[:300]}) from exc
+        except PixelArtError as exc:
+            status = 404 if exc.code == "asset_not_found" else 422
+            raise HTTPException(status_code=status, detail={"code": exc.code}) from exc
+        except KeyError as exc:
+            raise HTTPException(status_code=404, detail={"code": "asset_not_found"}) from exc
+
+    @app.post("/addon/v1/agent/sprite/generate")
+    async def agent_sprite_generate(request: Request) -> dict[str, Any]:
+        identity = await authorize_host(request)
+        return await run_sprite_recipe(await request.json(), SpriteGenerateRequest, identity)
+
+    @app.post("/addon/v1/agent/sprite/animate")
+    async def agent_sprite_animate(request: Request) -> dict[str, Any]:
+        identity = await authorize_host(request)
+        return await run_sprite_recipe(await request.json(), SpriteAnimateRequest, identity)
+
+    @app.post("/api/v1/sprite/generate")
+    async def api_sprite_generate(request: Request) -> dict[str, Any]:
+        return await run_sprite_recipe(await request.json(), SpriteGenerateRequest, None)
+
+    @app.post("/api/v1/sprite/animate")
+    async def api_sprite_animate(request: Request) -> dict[str, Any]:
+        return await run_sprite_recipe(await request.json(), SpriteAnimateRequest, None)
+
+    @app.post("/addon/v1/agent/sprite/postprocess")
+    async def agent_sprite_postprocess(request: Request) -> dict[str, Any]:
+        await authorize_host(request)
+        return await run_sprite_postprocess(await request.json())
+
+    @app.post("/api/v1/sprite/postprocess")
+    async def api_sprite_postprocess(request: Request) -> dict[str, Any]:
+        return await run_sprite_postprocess(await request.json())
 
     @app.post("/addon/v1/agent/pack")
     async def agent_pack(request: Request) -> dict[str, Any]:

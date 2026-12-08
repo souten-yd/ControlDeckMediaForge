@@ -3,6 +3,12 @@ runtimes/*/.venv/
 runtimes/*/.req-stamp
 runtimes/*/.gpu-check.json
 runtimes/*/.build.lock
+runtimes/node-*/downloads/
+runtimes/node-*/install/
+runtimes/node-*/.runtime.json
+runtimes/node-*/.runtime.json.tmp
+runtimes/node-*/.extract-*/
+runtimes/node-*/.previous-*/
 runtimes/blender-*/downloads/
 runtimes/blender-*/install/
 runtimes/blender-*/.runtime.json

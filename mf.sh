@@ -558,6 +558,13 @@ blender_runtime() {
     --runtime-root "$RUNTIME_ROOT/blender-4.5.9"
 }
 
+node_runtime() {
+  local action="$1"
+  "$PYTHON_BIN" "$REPO_ROOT/scripts/node_runtime.py" "$action" \
+    --manifest "$REPO_ROOT/config/node-runtime.json" \
+    --runtime-root "$RUNTIME_ROOT/node-22.23.3"
+}
+
 blender_runtime_state() {
   blender_runtime status >/dev/null 2>&1 && printf 'ready' || printf 'missing'
 }
@@ -587,6 +594,8 @@ Usage:
   ./mf.sh env build <name>
   ./mf.sh env list
   ./mf.sh env prune
+  ./mf.sh node build        # 手続き型 VFX（Pixelbolt）用の Node.js を固定の版で用意
+  ./mf.sh node status
   ./mf.sh blender build
   ./mf.sh blender status
   ./mf.sh blender managed-status
@@ -603,6 +612,7 @@ Usage:
   ./mf.sh model remove flux2-klein-4b
   ./mf.sh ui-build [--check]
   ./mf.sh bundle build <version> <output-dir>
+  ./mf.sh sprite postprocess|grid|palettes ...   (pixel-art post-processing, no GPU; --help)
   ./mf.sh test
   ./mf.sh tests run|report|failures|catalog ...   (test harness: ledger, cordon; see testharness.toml)
 EOF
@@ -623,6 +633,12 @@ main() {
       [ -x "$VENV/bin/python" ] || die "先に ./mf.sh test などで .venv を作ってください"
       cd "$REPO_ROOT"
       exec "$VENV/bin/python" "$tool" --config "$REPO_ROOT/testharness.toml" "$@"
+      ;;
+    # ドット絵の後処理（サーバー・GPU・モデル不要）。生成は MCP の media.sprite.generate / animate から。
+    sprite)
+      shift
+      [ -x "$VENV/bin/python" ] || die "先に ./mf.sh test などで .venv を作ってください"
+      PYTHONPATH="$REPO_ROOT/backend${PYTHONPATH:+:$PYTHONPATH}" exec "$VENV/bin/python" -m mediaforge.sprite_cli "$@"
       ;;
     test) [ "$#" -eq 1 ] || die "test takes no arguments"; export_cache_paths yes; ensure_env "$VENV" "$REPO_ROOT/requirements.txt" "core"; "$VENV/bin/python" -m pytest ;;
     env)
@@ -649,6 +665,12 @@ main() {
             blender_manager remove "$3"
           fi
           ;;
+        *) usage; exit 2 ;;
+      esac
+      ;;
+    node)
+      case "${2:-}" in
+        build|status) [ "$#" -eq 2 ] || die "node ${2:-action} takes no arguments"; node_runtime "$2" ;;
         *) usage; exit 2 ;;
       esac
       ;;

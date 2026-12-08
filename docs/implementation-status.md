@@ -20378,3 +20378,10 @@ systemd再照会でもMediaForge active/PID1897795。診断を再実行して操
 今回の受入追記は文書のみ。NOT TESTED: installed全6操作positive/遅延注入、
 setup Host credential維持、全実行中I/O、ゲームエンジン導入、全GOAL/A〜F/GA完了。
 次はsetupのHost所有Job/credential lifecycle。全体PARTIALを維持する。
+
+## 2D スプライト・アニメ（2026-12-08・feat/game2d-core 系列）
+
+実装済み（CPU・GPU 不使用・合成画像と fake worker の試験）: 後処理の核 `pixelart.py` `spritesheet.py`、出力の出口 `sprite_outputs.py`、
+MCP `media.sprite.postprocess|vfx|generate|animate`、画面用 `/api/v1/sprite/*`、CLI `./mf.sh sprite`。後処理 4 方式の比較は設計 §8.6。
+NOT TESTED（GPU の合図の後）: klein 実出力での格子復元・生成の一貫性・シートの見た目・LoRA（2A/2B）・Wan（3B）。
+実機の証跡はここへ追記する。

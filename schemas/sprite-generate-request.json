@@ -1,0 +1,184 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://media-forge.local/schemas/sprite-generate-request.json",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "prompt"
+  ],
+  "properties": {
+    "prompt": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 2000,
+      "description": "What the character or object is: subject, colours, outfit, pose. Plain words in any language; do not add resolution or style words, they are added for you."
+    },
+    "kind": {
+      "enum": [
+        "sprite",
+        "turnaround"
+      ],
+      "default": "sprite",
+      "description": "sprite draws one image. turnaround draws the same character facing 4 or 8 directions as one sheet with a tag per direction."
+    },
+    "directions": {
+      "enum": [
+        4,
+        8
+      ],
+      "default": 4,
+      "description": "For turnaround: 4 (front, right, back, left) or 8."
+    },
+    "mirror_left": {
+      "type": "boolean",
+      "default": true,
+      "description": "For turnaround: make the left-facing images by mirroring the right-facing ones (fewer drawings, same look). Set false for characters that are not left-right symmetric."
+    },
+    "seed": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 2147483647,
+      "default": 42
+    },
+    "base_asset_id": {
+      "type": "string",
+      "pattern": "^asset_[0-9a-f]{32}$",
+      "description": "For turnaround: an existing large sprite image (the source_asset_id of an earlier result) to turn around instead of drawing a new one."
+    },
+    "enhance_prompt": {
+      "type": "boolean",
+      "default": false,
+      "description": "Ask ControlDeck's shared language model to rewrite the prompt for sprite drawing. Falls back to your prompt with a warning when it is not available."
+    },
+    "generation_size": {
+      "type": "integer",
+      "minimum": 256,
+      "maximum": 1024,
+      "default": 1024,
+      "description": "Side of the drawn image before it is reduced to the sprite size.",
+      "multipleOf": 16
+    },
+    "name": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 60,
+      "pattern": "^[A-Za-z0-9 _.-]+$",
+      "default": "sprite"
+    },
+    "sprite": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Pixel-art settings. Defaults make a 32x32 sprite with an automatic 16-colour palette and the feet on the bottom edge.",
+      "properties": {
+        "size": {
+          "type": "integer",
+          "minimum": 8,
+          "maximum": 256,
+          "default": 32,
+          "description": "Canvas width in dots (16, 24, 32, 48, 64, 96 and 128 are the usual sizes)."
+        },
+        "canvas_height": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 8,
+          "maximum": 256,
+          "description": "Canvas height; omit for a square."
+        },
+        "margin": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 16,
+          "default": 1
+        },
+        "grid_pitch": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "minimum": 0,
+          "maximum": 48,
+          "description": "Dot width in the source image. Omit to detect it, 0 to skip grid snapping, or a number (1.5 to 48) to fix it."
+        },
+        "palette": {
+          "description": "A bundled palette name (pico8, gameboy) or a list of #rrggbb colours (2 to 256). Omit to pick colours automatically.",
+          "oneOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "pattern": "^#[0-9a-fA-F]{6}$"
+              },
+              "minItems": 2,
+              "maxItems": 256
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "colors": {
+          "type": "integer",
+          "minimum": 2,
+          "maximum": 255,
+          "default": 16,
+          "description": "Colour count when no palette is given."
+        },
+        "dither": {
+          "enum": [
+            "none",
+            "floyd",
+            "bayer"
+          ],
+          "default": "none"
+        },
+        "outline": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "auto (the darkest palette colour) or #rrggbb adds a one-dot outline; omit for none."
+        },
+        "anchor": {
+          "enum": [
+            "foot",
+            "center"
+          ],
+          "default": "foot"
+        },
+        "resample": {
+          "enum": [
+            "box",
+            "nearest"
+          ],
+          "default": "box"
+        },
+        "remove_background": {
+          "type": "boolean",
+          "default": true,
+          "description": "Remove a flat background when the image has no transparency."
+        }
+      }
+    },
+    "outputs": {
+      "type": "array",
+      "maxItems": 5,
+      "uniqueItems": true,
+      "items": {
+        "enum": [
+          "png",
+          "sheet",
+          "gif",
+          "apng",
+          "rgb565"
+        ]
+      },
+      "description": "What to produce. Default: png for one image, sheet and gif for several. The main result is always a PNG (the sprite, or the sprite sheet); sheet (Aseprite-compatible JSON), gif, apng and rgb565 (little-endian raw bytes for M5Stack plus a size JSON) are bundled in one zip Asset."
+    }
+  },
+  "description": "Draw a game sprite from text with the local image model, then turn it into true pixel art (grid snapped, size and palette fixed, transparent, feet on a common point). kind=turnaround makes the same character facing 4 or 8 directions in one sheet. It returns the finished sprite plus source_asset_id, the large drawn image to give to media.sprite.animate. It uses the image model (GPU) and can take minutes. To fix images you already have use media.sprite.postprocess; for an effect such as an explosion use media.sprite.vfx."
+}

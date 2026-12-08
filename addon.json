@@ -129,6 +129,34 @@
         "permission": "workflows.run"
       },
       {
+        "id": "media.sprite.postprocess",
+        "label": "Turn images into game-ready pixel-art sprites or animations",
+        "endpoint": "/addon/v1/agent/sprite/postprocess",
+        "schema_path": "/schemas/sprite-postprocess-request.json",
+        "permission": "workflows.run"
+      },
+      {
+        "id": "media.sprite.generate",
+        "label": "Draw a pixel-art sprite or turnaround from text",
+        "endpoint": "/addon/v1/agent/sprite/generate",
+        "schema_path": "/schemas/sprite-generate-request.json",
+        "permission": "workflows.run"
+      },
+      {
+        "id": "media.sprite.animate",
+        "label": "Animate a pixel-art character: idle, walk, attack and more",
+        "endpoint": "/addon/v1/agent/sprite/animate",
+        "schema_path": "/schemas/sprite-animate-request.json",
+        "permission": "workflows.run"
+      },
+      {
+        "id": "media.sprite.vfx",
+        "label": "Draw a pixel-art game effect such as an explosion or fire",
+        "endpoint": "/addon/v1/agent/sprite/vfx",
+        "schema_path": "/schemas/sprite-vfx-request.json",
+        "permission": "workflows.run"
+      },
+      {
         "id": "media.scene.from_image",
         "label": "Generate an experimental 3D scene from an image Asset",
         "endpoint": "/addon/v1/agent/scene/from-image",
