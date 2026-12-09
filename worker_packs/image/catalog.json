@@ -673,7 +673,7 @@
       "media_types": [
         "image"
       ],
-      "description": "アニメ・イラスト向けの 2B 画像生成。歩数 12 以下は Turbo（CFG1）、それ以外は Base（CFG4）。Vulkan の sd.cpp で動かす。R9700 での時間・VRAM は未測定。",
+      "description": "アニメ・イラスト向けの 2B 画像生成。歩数 12 以下は Turbo（CFG1）、それ以外は Base（CFG4）。Vulkan の sd.cpp で動かす。R9700 実測: Turbo 8 歩 1024² が約 16 秒・VRAM 約 15.7 GiB（Base 28 歩は約 96 秒）。",
       "approx_download_bytes": 9810390326,
       "source": {
         "kind": "huggingface",

@@ -1855,8 +1855,8 @@
       "hardware_backends": [
         "vulkan"
       ],
-      "state": "experimental",
-      "measurement_confidence": "low",
+      "state": "available",
+      "measurement_confidence": "measured",
       "policy_rank": {
         "auto": 1000,
         "fast": 1000,
@@ -1903,7 +1903,14 @@
         "negative_prompt": "worst quality, low quality, score_1, score_2, score_3, artist name, blurry, jpeg artifacts, chromatic aberration",
         "base_model": "Anima"
       },
-      "manual_only": true
+      "manual_only": true,
+      "measurements": {
+        "resident_vram_bytes": 0,
+        "execution_peak_vram_bytes": 16808463564,
+        "cold_load_peak_vram_bytes": 16808463564,
+        "headroom_vram_bytes": 1073741824,
+        "measured_runtime_sec": 16.0
+      }
     },
     {
       "model_id": "jdopensource/JoyAI-Image-Edit-Plus-Diffusers",
