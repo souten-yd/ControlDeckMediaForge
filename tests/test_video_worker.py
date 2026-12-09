@@ -222,3 +222,139 @@ def test_a_weight_reached_through_the_hub_layout_is_still_bounded(tmp_path: Path
     assert module.VideoWorker._native_model_file(snapshot, "weight.gguf") == (blobs / "sha").resolve()
     with pytest.raises(ValueError, match="outside the model repository"):
         module.VideoWorker._native_model_file(snapshot, "escape.gguf")
+
+
+# ── image-to-video ─────────────────────────────────────────────────────────
+
+
+class _Stop(Exception):
+    """probe を起動する手前で止める。GPU も ffmpeg も使わない。"""
+
+
+def _wan22_payload(tmp_path: Path, image: Path | None, *, model_id: str = "Wan-AI/Wan2.2-TI2V-5B") -> dict:
+    payload = request_for(tmp_path, width=384, height=256, frames=33, steps=30)
+    payload["model"].update({"id": model_id, "runtime_adapter": "native.wan2.2"})
+    payload["request"]["negative_prompt"] = None
+    payload["request"]["constraints"]["negative_prompt"] = "blurry"
+    payload["request"]["seed"] = 4242
+    payload["request"]["constraints"]["seed"] = 4242
+    if image is not None:
+        payload["worker_inputs"] = {"source_path": str(image), "loras": []}
+    return payload
+
+
+def _record_probe_command(monkeypatch) -> list:
+    from worker_packs.video import worker as module
+
+    seen: list = []
+
+    def fake_run(command, **_kwargs):
+        seen.append(command)
+        raise _Stop
+
+    monkeypatch.setattr(module.subprocess, "run", fake_run)
+    return seen
+
+
+def test_the_probe_receives_the_image_and_the_users_prompt(tmp_path: Path, monkeypatch):
+    """画像は --image で probe の generate 段へ渡る。intent も固定文に置き換わらない。"""
+    subject = worker(tmp_path, monkeypatch)
+    subject.wan22_source_root = tmp_path / "wan-source"
+    image = tmp_path / "work" / "job" / "inputs" / "source.png"
+    image.parent.mkdir(parents=True)
+    image.write_bytes(b"png")
+    seen = _record_probe_command(monkeypatch)
+
+    with pytest.raises(_Stop):
+        subject.handle(_wan22_payload(tmp_path, image))
+
+    command = seen[0]
+    assert command[command.index("--image") + 1] == str(image.resolve())
+    assert "--prompt=a small robot waves" in command
+    assert "--negative-prompt=blurry" in command
+    assert command[command.index("--width") + 1] == "384"
+    assert command[command.index("--height") + 1] == "256"
+    # job の seed が probe へ届く（以前は 260826 の固定で、seed を変えても同じ動画だった）。
+    assert "--seed=4242" in command
+
+
+def test_without_an_image_the_probe_is_called_for_text_to_video(tmp_path: Path, monkeypatch):
+    subject = worker(tmp_path, monkeypatch)
+    subject.wan22_source_root = tmp_path / "wan-source"
+    seen = _record_probe_command(monkeypatch)
+
+    with pytest.raises(_Stop):
+        subject.handle(_wan22_payload(tmp_path, None))
+
+    assert "--image" not in seen[0]
+
+
+def test_an_adapter_without_image_input_refuses_instead_of_ignoring(tmp_path: Path, monkeypatch):
+    """画像付きで来たのに text-to-video の動画を返すと、頼んだ絵と無関係なものが成功として残る。"""
+    subject = worker(tmp_path, monkeypatch)
+    image = tmp_path / "work" / "job" / "source.png"
+    image.write_bytes(b"png")
+    payload = request_for(tmp_path)  # diffusers.wan2.1-t2v
+    payload["worker_inputs"] = {"source_path": str(image)}
+
+    with pytest.raises(ValueError, match="cannot take an input image"):
+        subject.handle(payload)
+
+
+def test_a_wan22_weight_the_probe_cannot_run_refuses_the_image(tmp_path: Path, monkeypatch):
+    subject = worker(tmp_path, monkeypatch)
+    subject.wan22_source_root = tmp_path / "wan-source"
+    image = tmp_path / "work" / "job" / "source.png"
+    image.write_bytes(b"png")
+    with pytest.raises(ValueError, match="cannot take an input image"):
+        subject.handle(_wan22_payload(tmp_path, image, model_id="Wan-AI/Wan2.2-T2V-A14B"))
+
+
+def test_an_image_outside_the_worker_boundary_is_refused(tmp_path: Path, monkeypatch):
+    subject = worker(tmp_path, monkeypatch)
+    subject.wan22_source_root = tmp_path / "wan-source"
+    outside = tmp_path / "outside.png"
+    outside.write_bytes(b"png")
+    with pytest.raises(ValueError, match="input image"):
+        subject.handle(_wan22_payload(tmp_path, outside))
+
+
+@pytest.mark.parametrize(
+    ("size", "expected"),
+    [((600, 400), (600, 400)), ((400, 400), (384, 256)), ((300, 600), (300, 200))],
+)
+def test_the_image_is_cropped_to_the_requested_aspect(tmp_path: Path, size, expected):
+    """公式 i2v は画像の比で寸法を決めるので、頼まれた比へ中央で切り出して渡す。"""
+    from PIL import Image
+
+    from worker_packs.video.wan_ti2v_probe import _fit_image
+
+    source = tmp_path / "in.png"
+    Image.new("RGB", size, (10, 20, 30)).save(source)
+    fitted = _fit_image(source, 384, 256)
+    assert abs(fitted.width / fitted.height - 384 / 256) < 0.01
+    assert fitted.width <= size[0] and fitted.height <= size[1]
+    if size == (600, 400):
+        assert fitted.size == expected  # 比が合っていれば触らない
+
+
+def test_core_names_the_capability_by_the_number_of_images(tmp_path: Path):
+    from mediaforge.domain import JobRequest
+    from mediaforge.jobs import JobManager
+    from mediaforge.store import Store
+
+    store = Store(tmp_path / "data")
+    store.initialize()
+    manager = JobManager(store)
+
+    def capability(count: int) -> str:
+        request = JobRequest(
+            operation="video.generate", intent="x", constraints={},
+            inputs=[{"asset_id": f"asset_{index:032x}"} for index in range(count)],
+            output={"format": "mp4", "count": 1},
+        )
+        return manager._model_capability(store.get_job(store.create_job(request).id))
+
+    assert capability(0) == "video.text_to_video"
+    assert capability(1) == "video.image_to_video"
+    assert capability(2) == "video.multi_keyframe"

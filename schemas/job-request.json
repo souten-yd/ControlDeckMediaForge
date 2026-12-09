@@ -19,7 +19,7 @@
         "media.inspect",
         "asset.pack"
       ],
-      "description": "image.generate creates a new image. image.edit changes an existing image. video.generate creates video from text or bounded key images. video.edit changes existing video. asset.pack bundles existing assets."
+      "description": "image.generate creates a new image. image.edit changes an existing image. video.generate creates video from text (no inputs) or from one still image (exactly one entry in inputs: image-to-video, PNG/JPEG/WebP; the model animates that picture, and the clip keeps the picture's aspect ratio cropped to the requested constraints.width/height). Two or more inputs (multi-keyframe) have no runtime yet and fail with capability_unavailable. video.edit changes existing video. asset.pack bundles existing assets."
     },
     "intent": {
       "type": "string",

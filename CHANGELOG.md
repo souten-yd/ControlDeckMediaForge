@@ -2,6 +2,14 @@
 
 MediaForge の変更の記録（新しい順）。0.33.24 までの各版は `docs/release-v*.md` にある。0.35.0 以降は版ごとの記録を `docs/release-v*.md` にも置く。
 
+## 未リリース — Wan2.2-TI2V-5B の画像から動画（image-to-video）
+
+- `video.generate` に入力画像が 1 枚あれば capability を `video.image_to_video` にし、TI2V-5B（`native.wan2.2`）へ routing する（以前は常に `video.text_to_video` で、画像付きでも画像を使わない動画が返り得た）。2 枚以上は `video.multi_keyframe` を名乗り、持つ runtime が無いので `capability_unavailable`。capabilities の `video.image_to_video` も実態から出す（固定の `video_runtime_not_adopted` をやめた）。
+- probe（`wan_ti2v_probe.py`）に `--image` を足し、generate 段で公式の `WanTI2V.i2v` へ渡す。公式の出力寸法は画像の縦横比と `max_area` だけで決まるため、画像を頼まれた縦横比へ中央切り出しし `width*height` を `max_area` に渡す（返る寸法は 32 の倍数へ切り下がり、最後の normalize が頼まれた寸法へ揃える）。encode と generate を別 process に分ける作りは変えていない。
+- probe に `--prompt` / `--negative-prompt` も足し、worker が job の intent と negative_prompt を渡す（以前は評価用の固定文が encode にも generate にも使われ、intent が反映されていなかった）。
+- 画像を受けない adapter（diffusers.wan2.1-t2v・MiniMax H3）や TI2V-5B 以外の重みへ画像付きで来たら、黙って無視せず worker が断る。
+- schemas/job-request.json・docs/api.md・g7-video-runtime.md に「inputs に画像 1 枚で i2v」を追記。
+
 ## 未リリース — スプライトの前置きが物・効果まで人物にする不具合（AI-017）
 
 - `STYLE` に「one character centered, full body」が入っていて、generate・edit・variant のすべてに付くため、星灯標・ホログラム標識・泡の輪のような物・効果を頼んでも人物が描かれた（実機で 11 枚中 6 枚）。

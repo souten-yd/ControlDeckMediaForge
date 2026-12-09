@@ -784,11 +784,21 @@ class JobManager:
     def _is_video_model(cls, selected: ModelDescriptor | None) -> bool:
         return selected is not None and selected.runtime_adapter in VIDEO_ADAPTERS
 
+    # video.generate の入力として受ける画像。worker へは source<拡張子> で渡す。
+    VIDEO_INPUT_IMAGE_SUFFIXES = {
+        "image/png": ".png", "image/jpeg": ".jpg", "image/webp": ".webp",
+    }
+
     def _model_capability(self, job: Job) -> str:
         if job.request.operation == "video.generate":
-            # 入力画像から動かす経路はまだ無い。持っていない capability を
-            # 名乗ると、routing が通してから worker が断ることになる。
-            return "video.text_to_video"
+            # 入力の数がそのまま経路を決める（docs/implementation/g7-video-runtime.md）。
+            # 画像 1 枚は image-to-video（native.wan2.2 の TI2V-5B が持つ）。
+            # 2 枚以上の multi-keyframe は持つ runtime がまだ無いので、名乗って
+            # routing に capability_unavailable で断らせる。
+            count = len(job.request.inputs)
+            if count == 0:
+                return "video.text_to_video"
+            return "video.image_to_video" if count == 1 else "video.multi_keyframe"
         if self.store.job_profile_snapshot(job.id).get("reference_asset_ids"):
             return "image.multi_reference_edit"
         if job.request.operation == "image.generate":
@@ -1019,6 +1029,18 @@ class JobManager:
                 raise WorkerFailure(
                     "invalid_dimensions", "M5 companion image jobs require exact 1280x960 PNG output"
                 )
+        if job.request.operation == "video.generate":
+            for item in job.request.inputs:
+                try:
+                    asset = self.store.get_asset(item.resolved_asset_id)
+                except KeyError as exc:
+                    raise WorkerFailure("asset_not_found", "video input asset was not found") from exc
+                if asset.mime_type not in self.VIDEO_INPUT_IMAGE_SUFFIXES:
+                    raise WorkerFailure(
+                        "unsupported_reference",
+                        "video.generate takes PNG, JPEG or WebP images as inputs",
+                    )
+            return
         if job.request.operation != "image.edit":
             return
         edit_mode = job.request.constraints.get("edit_mode", "reference")
@@ -2740,6 +2762,18 @@ class JobManager:
     def _materialize_worker_inputs(self, job: Job, job_root: Path) -> dict[str, Any]:
         snapshot = self.store.job_profile_snapshot(job.id)
         profile_asset_ids = snapshot.get("reference_asset_ids", [])
+        if job.request.operation == "video.generate":
+            # 画像 1 枚だけを source として渡す。worker は拒否できる adapter では
+            # これを見て断る（黙って text-to-video にしない）。
+            if len(job.request.inputs) != 1:
+                return {}
+            inputs_dir = contained(job_root, job_root / "inputs")
+            inputs_dir.mkdir(mode=0o700)
+            asset_id = job.request.inputs[0].resolved_asset_id
+            suffix = self.VIDEO_INPUT_IMAGE_SUFFIXES[self.store.get_asset(asset_id).mime_type]
+            destination = contained(inputs_dir, inputs_dir / f"source{suffix}")
+            shutil.copyfile(self.store.asset_path(asset_id), destination)
+            return {"source_path": str(destination)}
         if job.request.operation != "image.edit" and not profile_asset_ids:
             return {}
         inputs_dir = contained(job_root, job_root / "inputs")

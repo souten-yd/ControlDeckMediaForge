@@ -336,11 +336,22 @@ leaves no subject is refused and `alpha_missing` names the reason.
 G7 adds `video.generate` and `video.edit` without making a model name part of
 the contract. `video.generate` accepts zero to eight input assets: zero routes
 to text-to-video, one to image-to-video, and multiple inputs require a
-multi-keyframe-capable runtime. Video output must be `mp4` or `webm`; image and
-pack operations cannot request those formats. Until a local runtime passes the
-R9700 adoption gate, video requests fail with `capability_unavailable` and the
-capability document reports both `video.text_to_video` and
-`video.image_to_video` as unavailable with reason `video_runtime_not_adopted`.
+multi-keyframe-capable runtime (none yet: `capability_unavailable`). Video output
+must be `mp4` or `webm`; image and pack operations cannot request those formats.
+Text-to-video and image-to-video each report their own capability; both are
+`available` only when the video runtime and a measured model that declares that
+capability are installed (`native.wan2.2` Wan2.2-TI2V-5B declares both).
+
+Image-to-video: put exactly one PNG, JPEG or WebP asset in `inputs`, with the
+motion described in `intent` (and optionally `constraints.negative_prompt`). The
+model animates that picture. Output size follows the upstream Wan rule, which
+derives it from the picture's aspect ratio and a pixel-area cap, not from a
+width/height pair: Media Forge center-crops the picture to the aspect ratio of
+`constraints.width`/`height` and passes `width*height` as the cap, so the clip
+keeps the requested aspect and, rounded down to a multiple of 32, is at most that
+area; the final normalization scales it into exactly the requested size. A
+request for an input image that the routed model cannot animate is refused
+rather than answered with a text-to-video clip.
 The workspace may expose the video form while those capabilities are unavailable,
 but it must keep submission disabled and show the reason; visibility is not
 runtime availability. Video assets add `video/mp4` and
