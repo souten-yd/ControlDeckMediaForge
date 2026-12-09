@@ -22,6 +22,15 @@
       "default": "sprite",
       "description": "sprite draws one image. turnaround draws the same character facing 4 or 8 directions as one sheet with a tag per direction. variant redraws only the part named by region_prompt of base_asset_id as the prompt says (damage, other outfit...); everything outside that part stays pixel-identical."
     },
+    "subject": {
+      "enum": [
+        "character",
+        "object",
+        "effect"
+      ],
+      "default": "character",
+      "description": "What the image shows. character (default): one character, full body. object: one object or prop (a sign, a lamp, an item...). effect: one visual effect (a glow, a ring of bubbles...), drawn with no people. Always set object or effect for things that are not a character; otherwise the image model may draw a person. kind=turnaround is always character."
+    },
     "directions": {
       "enum": [
         4,

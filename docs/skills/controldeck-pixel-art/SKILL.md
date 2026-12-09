@@ -19,7 +19,7 @@ metadata:
 | やりたいこと | 道具 | GPU |
 |---|---|---|
 | 爆発・火・煙・水・魔法・雷・氷・回復・粒子などの**エフェクト** | `media.sprite.vfx` | 不要 |
-| キャラ・アイテム・敵を**文から作る**（1 体、または 4/8 方向） | `media.sprite.generate` | 要 |
+| キャラ・アイテム・敵を**文から作る**（1 体、または 4/8 方向）。物・効果（標識・灯り・泡の輪など人物でないもの）は **`subject: "object"` / `"effect"` を必ず付ける**（既定の `character` は人物を描く） | `media.sprite.generate` | 要 |
 | できた 1 体を**動かす**（歩く・攻撃・やられ…） | `media.sprite.animate` | 要 |
 | 手元の画像（生成物・外から来た絵）を**ドット絵に整える** | `media.sprite.postprocess` | 不要 |
 

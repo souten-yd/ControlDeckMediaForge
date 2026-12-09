@@ -7,7 +7,7 @@ MediaForge で、ゲーム用のドット絵（スプライト）とアニメー
 
 | やりたいこと | 道具 | GPU |
 |---|---|---|
-| 文から 1 枚絵・有機的な絵（生き物・背景つきなど）を作る | `media.sprite.generate`（`kind=sprite`） | 使う（klein） |
+| 文から 1 枚絵・有機的な絵（生き物・背景つきなど）を作る。**人物でない物・効果なら `subject: "object"` / `"effect"` を付ける**（既定は人物で、付けないと人物が描かれる） | `media.sprite.generate`（`kind=sprite`・`subject`） | 使う（klein） |
 | 同じキャラの 4/8 方向 | `media.sprite.generate`（`kind=turnaround`） | 使う |
 | 待機・上下に揺れる・点滅などの短いループ | `media.sprite.animate`（`action=idle|bob|bounce|breathe|shake|flash`） | 使わない |
 | 歩く・走る・攻撃・被弾・倒れる・爆発 | `media.sprite.animate`（編集で 1 コマずつ）。決まった動き以外は `action=custom` と `poses`（コマごとの姿勢の文 2〜16 個） | 使う |

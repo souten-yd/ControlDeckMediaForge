@@ -2,6 +2,12 @@
 
 MediaForge の変更の記録（新しい順）。0.33.24 までの各版は `docs/release-v*.md` にある。0.35.0 以降は版ごとの記録を `docs/release-v*.md` にも置く。
 
+## 未リリース — スプライトの前置きが物・効果まで人物にする不具合（AI-017）
+
+- `STYLE` に「one character centered, full body」が入っていて、generate・edit・variant のすべてに付くため、星灯標・ホログラム標識・泡の輪のような物・効果を頼んでも人物が描かれた（実機で 11 枚中 6 枚）。
+- `STYLE` から人物の語を外し「one subject centered, whole subject visible」にした。`media.sprite.generate` に任意の `subject: "character" | "object" | "effect"`（既定 `character`・今までの文面と同一）を足し、object は「one object centered, whole object visible」、effect は「…, no people, no character」を前置きする。`media.sprite.animate` にも同名の `subject` を足した（基準と同じ値を渡す）。`kind=turnaround` は character 固定で、他の値は 422。
+- 物・効果には `subject` を付ける旨を schemas・docs（design-game-asset-authoring・game2d-howto・controldeck-pixel-art）へ追記。
+
 ## 未リリース — `media.sprite.animate` の custom が 1 コマしか作らない不具合（AI-013）
 
 - `action: "custom"` に `frames: 6` を渡しても 1 コマだけ作り、エラーも warning も出なかった。`poses`（各 1〜500 文字、2〜16 個）を足し、コマごとにその姿勢で同じ基準・同じ seed から描く。`description` は全コマへの共通の追記になる。
