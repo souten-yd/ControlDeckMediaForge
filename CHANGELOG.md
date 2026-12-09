@@ -2,7 +2,11 @@
 
 MediaForge の変更の記録（新しい順）。0.33.24 までの各版は `docs/release-v*.md` にある。0.35.0 以降は版ごとの記録を `docs/release-v*.md` にも置く。
 
-## 未リリース — Wan2.2-TI2V-5B の画像から動画（image-to-video）
+## 0.35.1（2026-12-09）
+
+ChaosDiving の素材づくりで見つかった不具合の直しと、画像から動画（Wan2.2-TI2V-5B）。版ごとの説明は `docs/release-v0.35.1.md`。
+
+### Wan2.2-TI2V-5B の画像から動画（image-to-video）
 
 - `video.generate` に入力画像が 1 枚あれば capability を `video.image_to_video` にし、TI2V-5B（`native.wan2.2`）へ routing する（以前は常に `video.text_to_video` で、画像付きでも画像を使わない動画が返り得た）。2 枚以上は `video.multi_keyframe` を名乗り、持つ runtime が無いので `capability_unavailable`。capabilities の `video.image_to_video` も実態から出す（固定の `video_runtime_not_adopted` をやめた）。
 - probe（`wan_ti2v_probe.py`）に `--image` を足し、generate 段で公式の `WanTI2V.i2v` へ渡す。公式の出力寸法は画像の縦横比と `max_area` だけで決まるため、画像を頼まれた縦横比へ中央切り出しし `width*height` を `max_area` に渡す（返る寸法は 32 の倍数へ切り下がり、最後の normalize が頼まれた寸法へ揃える）。encode と generate を別 process に分ける作りは変えていない。
@@ -10,18 +14,18 @@ MediaForge の変更の記録（新しい順）。0.33.24 までの各版は `do
 - 画像を受けない adapter（diffusers.wan2.1-t2v・MiniMax H3）や TI2V-5B 以外の重みへ画像付きで来たら、黙って無視せず worker が断る。
 - schemas/job-request.json・docs/api.md・g7-video-runtime.md に「inputs に画像 1 枚で i2v」を追記。
 
-## 未リリース — スプライトの前置きが物・効果まで人物にする不具合（AI-017）
+### スプライトの前置きが物・効果まで人物にする不具合（AI-017）
 
 - `STYLE` に「one character centered, full body」が入っていて、generate・edit・variant のすべてに付くため、星灯標・ホログラム標識・泡の輪のような物・効果を頼んでも人物が描かれた（実機で 11 枚中 6 枚）。
 - `STYLE` から人物の語を外し「one subject centered, whole subject visible」にした。`media.sprite.generate` に任意の `subject: "character" | "object" | "effect"`（既定 `character`・今までの文面と同一）を足し、object は「one object centered, whole object visible」、effect は「…, no people, no character」を前置きする。`media.sprite.animate` にも同名の `subject` を足した（基準と同じ値を渡す）。`kind=turnaround` は character 固定で、他の値は 422。
 - 物・効果には `subject` を付ける旨を schemas・docs（design-game-asset-authoring・game2d-howto・controldeck-pixel-art）へ追記。
 
-## 未リリース — `media.sprite.animate` の custom が 1 コマしか作らない不具合（AI-013）
+### `media.sprite.animate` の custom が 1 コマしか作らない不具合（AI-013）
 
 - `action: "custom"` に `frames: 6` を渡しても 1 コマだけ作り、エラーも warning も出なかった。`poses`（各 1〜500 文字、2〜16 個）を足し、コマごとにその姿勢で同じ基準・同じ seed から描く。`description` は全コマへの共通の追記になる。
 - custom で `poses` が無く `frames` がある要求は、黙って 1 コマにせず 422 で断る（「custom はコマごとの姿勢を poses で渡す」）。custom 以外の action に `poses` を渡しても断る。`poses` も `frames` も無い custom は従来どおり 1 コマ。
 
-## 未リリース — スプライト後処理の不具合 3 件（ChaosDiving の素材づくりで見つかった AI-002・006・011）
+### スプライト後処理の不具合 3 件（ChaosDiving の素材づくりで見つかった AI-002・006・011）
 
 - **横長の絵が右へはみ出して黙って切れる**（`pixelart.place_on_canvas`）: `anchor="center"` は横も外接矩形の中心で置く（足元＝最下段 2 行の中心では、横に泳ぐ絵の体が片側へはみ出していた）。
   どの anchor でも canvas から切れた画素は数え、`report.clipped_pixels`・`report.warnings` の `sprite_clipped:N`・`checks` の `sprite.clipped` に出す。
