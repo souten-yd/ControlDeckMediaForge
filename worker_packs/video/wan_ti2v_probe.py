@@ -51,7 +51,32 @@ def _contained(root: Path, candidate: Path, *, must_exist: bool = False) -> Path
     return resolved
 
 
-def _encode(snapshot: Path, output: Path) -> dict[str, Any]:
+def _fit_image(source: Path, width: int, height: int) -> Any:
+    """入力画像を、頼まれた寸法の縦横比へ中央で切り出す。
+
+    公式の i2v は出力寸法を「入力画像の縦横比と max_area」だけで決め、size を
+    見ない。頼まれた比と画像の比が違うと、返る動画の比が頼んだものから外れる。
+    そこで画像側を頼まれた比へ中央切り出ししてから渡す（公式が内部で行う
+    中央切り出しと同じ向き）。比が合っていれば画像には触れない。
+    """
+    from PIL import Image
+
+    with Image.open(source) as opened:
+        image = opened.convert("RGB")
+    target = width / height
+    current = image.width / image.height
+    if abs(current - target) < 1e-6:
+        return image
+    if current > target:
+        new_width = max(1, round(image.height * target))
+        left = (image.width - new_width) // 2
+        return image.crop((left, 0, left + new_width, image.height))
+    new_height = max(1, round(image.width / target))
+    top = (image.height - new_height) // 2
+    return image.crop((0, top, image.width, top + new_height))
+
+
+def _encode(snapshot: Path, output: Path, prompt: str, negative: str) -> dict[str, Any]:
     import torch
     from safetensors.torch import save_file
     from wan.configs import WAN_CONFIGS
@@ -88,15 +113,15 @@ def _encode(snapshot: Path, output: Path) -> dict[str, Any]:
             context = model(ids, mask)
         return context[0][:lengths[0]].contiguous()
 
-    positive = encode(PROMPT)
-    negative = encode(NEGATIVE_PROMPT)
-    save_file({"positive": positive, "negative": negative}, str(output))
+    positive_context = encode(prompt)
+    negative_context = encode(negative)
+    save_file({"positive": positive_context, "negative": negative_context}, str(output))
     return {
         "phase": "encode",
         "elapsed_sec": round(time.monotonic() - started, 3),
-        "positive_shape": list(positive.shape),
-        "negative_shape": list(negative.shape),
-        "dtype": str(positive.dtype),
+        "positive_shape": list(positive_context.shape),
+        "negative_shape": list(negative_context.shape),
+        "dtype": str(positive_context.dtype),
         "bytes": output.stat().st_size,
     }
 
@@ -118,6 +143,9 @@ def _generate(
     embeddings: Path,
     output: Path,
     preset: ProbePreset,
+    prompt: str,
+    negative: str,
+    image: Path | None = None,
 ) -> dict[str, Any]:
     import torch
     from safetensors.torch import load_file
@@ -149,7 +177,7 @@ def _generate(
     pipeline.vae_stride = config.vae_stride
     pipeline.patch_size = config.patch_size
     pipeline.sp_size = 1
-    pipeline.sample_neg_prompt = NEGATIVE_PROMPT
+    pipeline.sample_neg_prompt = negative
     pipeline.text_encoder = _PrecomputedEncoder(values["positive"], values["negative"])
     vae_started = time.monotonic()
     pipeline.vae = Wan2_2_VAE(
@@ -195,21 +223,45 @@ def _generate(
     pipeline.vae.decode = measured_decode
 
     sample_started = time.monotonic()
-    frames = pipeline.t2v(
-        input_prompt=PROMPT,
-        size=(preset.width, preset.height),
-        frame_num=preset.frames,
-        sampling_steps=preset.steps,
-        guide_scale=5.0,
-        n_prompt=NEGATIVE_PROMPT,
-        seed=260826,
-        offload_model=True,
-    )
+    if image is None:
+        frames = pipeline.t2v(
+            input_prompt=prompt,
+            size=(preset.width, preset.height),
+            frame_num=preset.frames,
+            sampling_steps=preset.steps,
+            guide_scale=5.0,
+            n_prompt=negative,
+            seed=260826,
+            offload_model=True,
+        )
+    else:
+        # 公式の i2v。寸法は画像の比と max_area から決まる（32 の倍数へ切り下げ）。
+        # 頼まれた面積を上限に渡し、比は _fit_image で頼まれた比へ揃えてある。
+        frames = pipeline.i2v(
+            input_prompt=prompt,
+            img=_fit_image(image, preset.width, preset.height),
+            max_area=preset.width * preset.height,
+            frame_num=preset.frames,
+            sampling_steps=preset.steps,
+            guide_scale=5.0,
+            n_prompt=negative,
+            seed=260826,
+            offload_model=True,
+        )
     sample_sec = time.monotonic() - sample_started
-    if frames is None or tuple(frames.shape) != (
-        3, preset.frames, preset.height, preset.width
-    ):
-        raise RuntimeError(f"Wan returned an unexpected tensor shape: {getattr(frames, 'shape', None)}")
+    if frames is None:
+        raise RuntimeError("Wan returned no frames")
+    channels, count, out_height, out_width = frames.shape
+    if image is None:
+        expected_ok = (channels, count, out_height, out_width) == (
+            3, preset.frames, preset.height, preset.width)
+    else:
+        expected_ok = (
+            channels == 3 and count == preset.frames
+            and out_width * out_height <= preset.width * preset.height
+        )
+    if not expected_ok:
+        raise RuntimeError(f"Wan returned an unexpected tensor shape: {tuple(frames.shape)}")
     frame_dir = output.parent / "frames"
     frame_dir.mkdir(mode=0o700)
     for index in range(preset.frames):
@@ -236,6 +288,7 @@ def _generate(
         "sample_sec": round(sample_sec, 3),
         "decode_sec": round(decode_sec, 3),
         "shape": list(frames.shape),
+        "mode": "i2v" if image is not None else "t2v",
         "preset": {
             "width": preset.width,
             "height": preset.height,
@@ -250,6 +303,8 @@ def _generate(
 def _run(
     snapshot: Path, work_root: Path, output: Path, preset_name: str,
     overrides: dict[str, int] | None = None,
+    prompt: str = PROMPT, negative: str = NEGATIVE_PROMPT,
+    image: Path | None = None,
 ) -> None:
     work_root.mkdir(mode=0o700, parents=True, exist_ok=True)
     work = _contained(work_root, output.parent)
@@ -257,14 +312,17 @@ def _run(
     report = _contained(work, work / "probe.json")
     command = [sys.executable, str(Path(__file__).resolve())]
     common = ["--snapshot", str(snapshot), "--work-root", str(work_root)]
+    # `=` 形で渡す。先頭が `-` の文章を option と取り違えさせない。
+    text = [f"--prompt={prompt}", f"--negative-prompt={negative}"]
     observations: list[dict[str, Any]] = []
     for phase, extra, timeout in (
-        ("encode", ["--output", str(embeddings)], 600),
+        ("encode", ["--output", str(embeddings), *text], 600),
         (
             "generate",
             [
                 "--embeddings", str(embeddings), "--output", str(output),
-                "--preset", preset_name,
+                "--preset", preset_name, *text,
+                *(["--image", str(image)] if image is not None else []),
                 # 上書きは生成の段だけに効く。符号化は文章だけを見るので関係ない。
                 *[arg for key, value in (overrides or {}).items()
                   for arg in (f"--{key}", str(value))],
@@ -305,6 +363,11 @@ def _arguments() -> argparse.Namespace:
     parser.add_argument("--height", type=int, default=0)
     parser.add_argument("--frames", type=int, default=0)
     parser.add_argument("--steps", type=int, default=0)
+    # 評価の既定は固定の文章。本番は利用者の intent を渡す。
+    parser.add_argument("--prompt", default=PROMPT)
+    parser.add_argument("--negative-prompt", default=NEGATIVE_PROMPT)
+    # 画像を渡すと image-to-video になる。generate 段だけが使う。
+    parser.add_argument("--image", type=Path)
     return parser.parse_args()
 
 
@@ -322,15 +385,18 @@ def main() -> None:
     }
     if overrides:
         preset = replace(preset, **overrides)
+    prompt = args.prompt.strip() or PROMPT
+    negative = args.negative_prompt.strip() or NEGATIVE_PROMPT
+    image = args.image.resolve(strict=True) if args.image is not None else None
     if args.mode == "run":
-        _run(snapshot, work_root, output, args.preset, overrides)
+        _run(snapshot, work_root, output, args.preset, overrides, prompt, negative, image)
     elif args.mode == "encode":
-        print(json.dumps(_encode(snapshot, output), sort_keys=True))
+        print(json.dumps(_encode(snapshot, output, prompt, negative), sort_keys=True))
     else:
         if args.embeddings is None:
             raise ValueError("generate requires --embeddings")
         embeddings = _contained(work_root, args.embeddings, must_exist=True)
-        print(json.dumps(_generate(snapshot, embeddings, output, preset), sort_keys=True))
+        print(json.dumps(_generate(snapshot, embeddings, output, preset, prompt, negative, image), sort_keys=True))
 
 
 if __name__ == "__main__":

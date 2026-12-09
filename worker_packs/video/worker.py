@@ -34,6 +34,11 @@ DIFFUSERS_ADAPTER = "diffusers.wan2.1-t2v"
 NATIVE_H3_ADAPTER = "native.stable-diffusion-cpp-minimax-h3"
 NATIVE_WAN22_ADAPTER = "native.wan2.2"
 ADAPTERS = {DIFFUSERS_ADAPTER, NATIVE_H3_ADAPTER, NATIVE_WAN22_ADAPTER}
+# 入力画像から動かせる adapter。ここに無いものへ画像が来たら断る。無視して
+# text-to-video を返すと、頼んだ絵と無関係な動画が「成功」として残る。
+IMAGE_INPUT_ADAPTERS = frozenset({NATIVE_WAN22_ADAPTER})
+# native.wan2.2 のうち、probe（WAN_CONFIGS["ti2v-5B"]）が動かせる重み。
+WAN22_IMAGE_MODEL_ID = "Wan-AI/Wan2.2-TI2V-5B"
 MAX_FRAMES = 161
 MAX_STEPS = 50
 DEFAULT_FPS = 16
@@ -217,12 +222,55 @@ class VideoWorker:
             detail = completed.stderr.decode("utf-8", "replace")[-300:]
             raise VideoToolError(f"the native video runtime failed: {detail}")
 
+    @staticmethod
+    def _wan22_command(
+        probe_script: Path, model_path: Path, work: Path, raw: Path, *,
+        prompt: str, negative: str, width: int, height: int,
+        frames: int, steps: int, source_image: Path | None,
+    ) -> list[str]:
+        command = [
+            sys.executable, str(probe_script), "run",
+            "--snapshot", str(model_path),
+            "--work-root", str(work),
+            "--output", str(raw),
+            # 頼まれた寸法と長さで作る。preset へ丸めると、選んだ長さと
+            # 返ってくる長さが食い違う。preset は下敷きとしてだけ使う。
+            "--preset", "candidate-clip",
+            "--width", str(width), "--height", str(height),
+            "--frames", str(frames), "--steps", str(steps),
+            # `=` 形。先頭が `-` の文章を option と取り違えさせない。
+            f"--prompt={prompt}",
+        ]
+        if negative:
+            command.append(f"--negative-prompt={negative}")
+        if source_image is not None:
+            command += ["--image", str(source_image)]
+        return command
+
+    def _source_image(self, payload: dict[str, Any], adapter: str, model_id: str) -> Path | None:
+        """画像入力を取り出す。受けられない adapter へ来たら黙って捨てず断る。"""
+        inputs = payload.get("worker_inputs")
+        raw = inputs.get("source_path") if isinstance(inputs, dict) else None
+        if raw is None:
+            return None
+        if adapter not in IMAGE_INPUT_ADAPTERS:
+            raise ValueError(f"the {adapter} adapter cannot take an input image")
+        if model_id != WAN22_IMAGE_MODEL_ID:
+            raise ValueError(f"{model_id} cannot take an input image")
+        return _contained(self.work_root, raw, "input image")
+
     def _generate_wan22(
         self, model: dict[str, Any], model_path: Path, output_dir: Path, output: Path,
         *, prompt: str, negative: str, width: int, height: int,
         frames: int, steps: int, fps: int, seed: int,
+        source_image: Path | None = None,
     ) -> dict[str, Any]:
         """上流の wan package に作らせる。符号化と生成は別 process のまま。
+
+        source_image があれば image-to-video。出力寸法は上流が「画像の比と
+        max_area」で決めるので、probe が画像を頼まれた比へ中央切り出しし、
+        width*height を max_area に渡す。返る動画は 32 の倍数へ切り下がり得る
+        が、下の normalize が頼まれた寸法へ揃える（比は同じなので歪まない）。
 
         text encoder を CPU、生成を GPU に置くために process を分けてある。
         1 つに畳むと両方が同じ device を掴み、5B が載らなくなる。評価が使って
@@ -243,17 +291,11 @@ class VideoWorker:
             libs = environment.get("LD_LIBRARY_PATH")
             environment["LD_LIBRARY_PATH"] = f"{rocm_libs}:{libs}" if libs else rocm_libs
             completed = subprocess.run(
-                [
-                    sys.executable, str(probe_script), "run",
-                    "--snapshot", str(model_path),
-                    "--work-root", str(work),
-                    "--output", str(raw),
-                    # 頼まれた寸法と長さで作る。preset へ丸めると、選んだ長さと
-                    # 返ってくる長さが食い違う。preset は下敷きとしてだけ使う。
-                    "--preset", "candidate-clip",
-                    "--width", str(width), "--height", str(height),
-                    "--frames", str(frames), "--steps", str(steps),
-                ],
+                self._wan22_command(
+                    probe_script, model_path, work, raw,
+                    prompt=prompt, negative=negative, width=width, height=height,
+                    frames=frames, steps=steps, source_image=source_image,
+                ),
                 check=False, capture_output=True, timeout=3600, env=environment,
             )
             if completed.returncode != 0 or not raw.is_file() or raw.stat().st_size <= 0:
@@ -400,12 +442,14 @@ class VideoWorker:
         negative = str(constraints.get("negative_prompt") or "").strip()
 
         adapter = str(model.get("runtime_adapter"))
+        source_image = self._source_image(payload, adapter, model_id)
         output = output_dir / "output-0.mp4"
         if adapter == NATIVE_WAN22_ADAPTER:
             return self._generate_wan22(
                 model, model_path, output_dir, output,
                 prompt=prompt, negative=negative, width=width, height=height,
                 frames=frames, steps=steps, fps=fps, seed=seed,
+                source_image=source_image,
             )
         if adapter == NATIVE_H3_ADAPTER:
             return self._generate_native(

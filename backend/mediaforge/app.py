@@ -1486,11 +1486,9 @@ def create_app(
                 ),
                 # 実測済みの動画モデルと動画 runtime の両方が揃ったときだけ出す。
                 "video.text_to_video": video_capability("video.text_to_video"),
-                # 入力画像から動かす経路は worker にまだ無い。
-                "video.image_to_video": {
-                    "state": "unavailable",
-                    "reason": "video_runtime_not_adopted",
-                },
+                # 画像 1 枚から動かす。持つのは native.wan2.2 の TI2V-5B だけで、
+                # 入っていなければ model_not_installed / capability_not_installed になる。
+                "video.image_to_video": video_capability("video.image_to_video"),
                 "3d.image_to_3d": {
                     **(three_d_generator.status() if blender_runtimes.resolve_g8() is not None
                        else {"state": "unavailable", "reason": "runtime_not_installed"}),

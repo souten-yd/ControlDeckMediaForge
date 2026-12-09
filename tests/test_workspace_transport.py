@@ -73,9 +73,11 @@ def test_capabilities_get_matches_the_public_document_and_bounds_presets(tmp_pat
     assert text_to_video["reason"] in {
         "video_runtime_not_installed", "capability_not_installed", "model_not_installed",
     }
-    # 入力画像から動かす経路は worker にまだ無い。
-    assert result["capabilities"]["video.image_to_video"] == {
-        "state": "unavailable", "reason": "video_runtime_not_adopted",
+    # 画像から動かす経路も同じく実態から出す（TI2V-5B が持つ）。
+    image_to_video = result["capabilities"]["video.image_to_video"]
+    assert image_to_video["state"] == "unavailable"
+    assert image_to_video["reason"] in {
+        "video_runtime_not_installed", "capability_not_installed", "model_not_installed",
     }
 
     envelope = result["envelope"]

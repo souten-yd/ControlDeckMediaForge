@@ -36,7 +36,7 @@ video.edit     + inputs 1..8   video edit / extend（V2 で constraints を型�
 も image/zip 形式を受理しない。Asset の既存必須 field は変えず、MIME に
 `video/mp4` / `video/webm`、任意 metadata に `duration_sec` / `frame_rate` を加える。
 
-V0 では capability document の `video.image_to_video=unavailable/planned_for_g7` を維持する。
+V0 では capability document の `video.image_to_video=unavailable/planned_for_g7` を維持した。現在は実態から出す（`native.wan2.2` の TI2V-5B が画像 1 枚の経路を持つ。入力画像は worker の `worker_inputs.source_path` で渡り、画像を受けない adapter は断る）。
 API ingress は将来の要求を保存できるが、実行は `capability_unavailable` で fail-closed にする。
 モデル未実測の状態で fake 動画や画像 sequence を成功として返さない。
 
