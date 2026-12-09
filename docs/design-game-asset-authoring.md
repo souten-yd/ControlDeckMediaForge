@@ -299,10 +299,10 @@ Web: 選択sceneから同じ版を開いて詳細編集、保存/復旧/停止�
 （M5Stack 向けのリトルエンディアン生バイト＋寸法の JSON。透明は 0xF81F）。
 
 - `media.sprite.postprocess` 入力: `{"asset_ids": ["asset_..."], "name": "hero", "sprite": {}, "animation": {}, "outputs": []}`
-- `media.sprite.generate` 入力: `{"prompt": "...", "kind": "sprite|turnaround", "directions": 4|8, "seed": 1, "model_id": null, "enhance_prompt": false, "name": "...", "sprite": {}, "outputs": []}`
+- `media.sprite.generate` 入力: `{"prompt": "...", "kind": "sprite|turnaround", "subject": "character|object|effect", "directions": 4|8, "seed": 1, "model_id": null, "enhance_prompt": false, "name": "...", "sprite": {}, "outputs": []}`
 - `media.sprite.animate` 入力: `{"base_asset_id": "asset_...", "action": "idle|walk|run|attack|hit|die|explode|custom", "description": "", "frames": 6, "poses": ["..."], "seed": 1, "name": "...", "sprite": {}, "animation": {}, "outputs": []}`（`poses` は `action=custom` 専用: コマごとの姿勢を 1 文ずつ 2〜16 個。個数がコマ数。`description` は全コマへの追記。custom で `frames` だけ渡すと 422、custom 以外へ `poses` を渡しても 422。`poses` も `frames` も無い custom は従来どおり 1 コマ）
 
-`generate` の追加: 返事に `source_asset_id`（元の大きな画像。`animate` の `base_asset_id` に渡す）、`kind=turnaround` は `directions`（フレームの並び＝タグ名）。`mirror_left`（既定 true）は左向きを右向きの鏡像で作る（GPU のコマ数を減らす）。`enhance_prompt` は ControlDeck の共有 LLM（`HostAIGateway`）で文を補強し、使えなければ `warnings` に `prompt_enhancement_unavailable` を足して元の文で進む。
+`generate` の追加: `subject`（既定 `character`）は何を描くかの指定。`STYLE` は人物の語を持たず（「one subject centered, whole subject visible」）、`character` は「one character centered, full body」、`object` は「one object centered, whole object visible」、`effect` は「…, no people, no character」を足す。**人物でない物・効果（星灯標・標識・泡の輪など）には必ず `object` / `effect` を付ける**（付けないと画像モデルが人物を描く・AI-017）。`kind=turnaround` は `character` 固定（他は 422）。`animate` にも同名の `subject` があり、基準と同じ値を渡す。返事に `source_asset_id`（元の大きな画像。`animate` の `base_asset_id` に渡す）、`kind=turnaround` は `directions`（フレームの並び＝タグ名）。`mirror_left`（既定 true）は左向きを右向きの鏡像で作る（GPU のコマ数を減らす）。`enhance_prompt` は ControlDeck の共有 LLM（`HostAIGateway`）で文を補強し、使えなければ `warnings` に `prompt_enhancement_unavailable` を足して元の文で進む。
 `animate` の追加: `idle` `bob` `bounce` `breathe` `shake` `flash` は整えた 1 枚を整数ドットでずらす手続き型（モデル・GPU なし・色が増えない・返事の `method=procedural`）。`walk` `run` `attack` `hit` `die` `explode` `custom` は基準画像から 1 コマずつ `image.edit`（`edit_mode=reference`・同じ seed）で描く（`method=keyframes`・`frame_asset_ids`）。基準が 256px 未満なら 422 `base_too_small`。
 
 出力（共通）: `{"job_id", "status", "asset_ids": [主の PNG, 束の zip?], "files": [{"name","kind","asset_id?"}], "report": {grid, canvas, scale, palette, anchors, warnings}, "checks": [{"validator","status"}]}`。
@@ -397,7 +397,7 @@ core に numpy を入れずに済み、版の固定や LICENSE の持ち込み�
 | 閉じた背景の漏れ | 採用（強化） | `cutout` は閉じた穴の 1 画素外側の混ざり色の輪も半透明に。透過を持つ入力（matting 済み）は `pixelart.clear_key_leaks` が鍵色の不透明画素を消し、`sprite.enclosed_background` が検査（8 画素以上か不透明の 0.5% 以上で不合格・1〜7 画素は警告）。上流の「黒の漏れ」は黒を鍵にしないので不要（鍵は FLAT_BACKGROUND_RGB） |
 | 差分の版の位置合わせ | 採用 | `spritesheet.inspect_variants`（canvas 一致・外接矩形の中心差 1.0px 以内。`sprite.variant_canvas` / `sprite.variant_alignment`）と `align_variant`（整数画素の合わせ直し・拡縮なし・キャンバス辺の 1/8 超は別物として動かさない）。`media.sprite.animate` の `align_to_base: true` で有効（被弾・ダメージ版向け） |
 | 透過の角 | 統合 | 既存の `binary_alpha` の隣に `sprite.transparent_corners`（四隅が不透明なら警告）。静止画にも検査を走らせるようにした |
-| 様式の固定 | 既にある | `STYLE` を generate/edit の先頭へ必ず付ける。足したのは様式を崩す語（anime・gradient 等）の検出と警告（`style_conflict:`）のみ。黙って消さない |
+| 様式の固定 | 既にある | `STYLE`（題材の語は `subject` で `style_for` が差し込む）を generate/edit の先頭へ必ず付ける。足したのは様式を崩す語（anime・gradient 等）の検出と警告（`style_conflict:`）のみ。黙って消さない |
 | 採用の記録 | 採用（加法） | keyframes の provenance `parameters.adoption`（候補 asset・seed・pose・関門の結果・基準合わせの有無） |
 | キャラクターの記録（bible） | 後回し（設計メモ） | 上流 bible.py は ink マスクから頭・胴の比率と主要色を測り、モデルシートへ貼る。MediaForge では `base_asset_id` と provenance の系譜で足りる間は作らない。作るなら provenance に `character_ref`（基準 asset・パレット・比率）を足し、新しい台帳は作らない |
 

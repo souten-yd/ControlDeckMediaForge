@@ -214,9 +214,9 @@ def test_custom_animate_draws_one_frame_per_pose_and_refuses_ambiguous_requests(
     seen: list[str] = []
     original = sprite_recipes.edit_request
 
-    def spy(base, pose, seed, side, extra=""):
+    def spy(base, pose, seed, side, extra="", subject="character"):
         seen.append(f"{pose}|{extra}")
-        return original(base, pose, seed, side, extra)
+        return original(base, pose, seed, side, extra, subject)
 
     monkeypatch.setattr(sprite_recipes, "edit_request", spy)
     client, headers, _ = recipe_client(tmp_path, monkeypatch)

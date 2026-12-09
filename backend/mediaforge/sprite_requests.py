@@ -139,6 +139,8 @@ class SpriteGenerateRequest(BaseModel):
 
     prompt: str = Field(min_length=1, max_length=2000)
     kind: Literal["sprite", "turnaround", "variant"] = "sprite"
+    # 何を描くか。既定 character は従来の「人物 1 体・全身」。物・効果は object / effect（AI-017）。
+    subject: Literal["character", "object", "effect"] = "character"
     # kind=variant（差分の版）: base_asset_id の「region_prompt で指した部分だけ」を prompt の指示で描き直す。
     # 部分は SAM 3（文で検出・CPU）でマスクにし、描き直しがマスクの外へ漏れても元の画素へ戻す。
     region_prompt: str | None = Field(default=None, min_length=1, max_length=200)
@@ -160,6 +162,8 @@ class SpriteGenerateRequest(BaseModel):
             raise ValueError("kind=variant needs base_asset_id and region_prompt")
         if self.kind != "variant" and self.region_prompt is not None:
             raise ValueError("region_prompt is only for kind=variant")
+        if self.kind == "turnaround" and self.subject != "character":
+            raise ValueError("kind=turnaround draws a character; subject must be character")
         return self
 
 
@@ -169,6 +173,8 @@ class SpriteAnimateRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     base_asset_id: str = Field(pattern=r"^asset_[0-9a-f]{32}$")
+    # 基準の絵が何か（media.sprite.generate の subject と同じ）。物・効果なら合わせる。
+    subject: Literal["character", "object", "effect"] = "character"
     action: Literal["idle", "walk", "run", "attack", "hit", "die", "explode", "custom",
                     "bob", "bounce", "breathe", "shake", "flash"] = "idle"
     description: str = Field(default="", max_length=500)

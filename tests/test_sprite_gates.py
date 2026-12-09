@@ -4,11 +4,12 @@
 （MIT・fdb346d）の README が挙げる失敗（閉じた背景の漏れ・差分の版のずれ・透過の角・様式落ち）。
 考え方だけを取り込み、コードは写していない。既存の検査（foot_drift 等）は重複させない。
 """
+import pytest
 from PIL import Image, ImageDraw
 
 from mediaforge import cutout, pixelart as pa
 from mediaforge import spritesheet as ss
-from mediaforge.sprite_recipes import STYLE, edit_request, generate_request, style_conflicts
+from mediaforge.sprite_recipes import STYLE, edit_request, generate_request, style_conflicts, style_for, variant_request
 
 MAGENTA = (255, 0, 255, 255)
 
@@ -108,7 +109,38 @@ def test_align_variant_moves_by_whole_pixels_and_refuses_far_shift():
 
 
 def test_style_phrase_is_always_prepended_and_conflicts_reported():
-    assert generate_request("a knight", 1, 512).intent.startswith(STYLE)
-    assert STYLE in edit_request("asset_" + "0" * 32, "walking", 1, 512).intent
+    assert generate_request("a knight", 1, 512).intent.startswith(style_for("character"))
+    assert style_for("character") in edit_request("asset_" + "0" * 32, "walking", 1, 512).intent
     assert style_conflicts("anime knight, smooth shading") == ["anime", "smooth shading"]
     assert style_conflicts("a knight with a red cape") == []
+
+
+def test_subject_phrase_selects_what_is_drawn_and_default_is_unchanged():
+    """AI-017: STYLE に人物の語を入れると物・効果まで人物になった。題材は subject で選ぶ（GPU 不要・文面だけ）。"""
+    old = ("Pixel art game sprite, flat colors, a limited palette, hard pixel edges, no anti-aliasing, "
+           "no gradients, no outline glow, one character centered, full body, plain background")
+    assert style_for("character") == old                     # 既定は今までと同じ文面
+    assert generate_request("a knight", 1, 512).intent == f"{old}. a knight"
+    assert "one object centered, whole object visible" in generate_request("a lamp", 1, 512, "object").intent
+    effect = generate_request("a ring of bubbles", 1, 512, "effect").intent
+    assert "one effect centered, whole effect visible, no people, no character" in effect
+    for word in ("character", "full body"):                   # 人物の語は STYLE 本体にも object に入らない
+        assert word not in STYLE
+        assert word not in generate_request("a lamp", 1, 512, "object").intent
+    base = "asset_" + "0" * 32
+    assert "character" not in edit_request(base, "glowing", 1, 512, "", "object").intent
+    assert "same object" in edit_request(base, "glowing", 1, 512, "", "object").intent
+    assert "no people" in variant_request(base, base, "red", "lamp", 1, "effect").intent
+    assert "same character" in edit_request(base, "walking", 1, 512).intent
+
+
+def test_subject_request_validation():
+    from pydantic import ValidationError
+    from mediaforge.sprite_requests import SpriteAnimateRequest, SpriteGenerateRequest
+    assert SpriteGenerateRequest(prompt="x").subject == "character"
+    assert SpriteGenerateRequest(prompt="x", subject="effect").subject == "effect"
+    assert SpriteAnimateRequest(base_asset_id="asset_" + "0" * 32).subject == "character"
+    with pytest.raises(ValidationError):
+        SpriteGenerateRequest(prompt="x", subject="person")
+    with pytest.raises(ValidationError):
+        SpriteGenerateRequest(prompt="x", kind="turnaround", subject="object")

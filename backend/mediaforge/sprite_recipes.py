@@ -32,7 +32,27 @@ from .sprite_requests import AnimationSettings, SpriteAnimateRequest, SpriteGene
 SPRITE_BRIEF_ROLE = "sprite"
 
 STYLE = ("Pixel art game sprite, flat colors, a limited palette, hard pixel edges, no anti-aliasing, "
-         "no gradients, no outline glow, one character centered, full body, plain background")
+         "no gradients, no outline glow, one subject centered, whole subject visible, plain background")
+NEUTRAL_SUBJECT = "one subject centered, whole subject visible"
+# 題材ごとの「何を 1 つ描くか」。STYLE に人物の語を入れると、物・効果まで人物になる（AI-017）。
+# character は従来の文面そのまま（既定の結果を変えない）。
+SUBJECT_PHRASE = {
+    "character": "one character centered, full body",
+    "object": "one object centered, whole object visible",
+    "effect": "one effect centered, whole effect visible, no people, no character",
+}
+SUBJECT_NOUN = {"character": "character", "object": "object", "effect": "effect"}
+
+
+def style_for(subject: str = "character") -> str:
+    """様式の前置き。人物は従来と同じ文面、物・効果は人物の語を含まない文面。"""
+    if subject not in SUBJECT_PHRASE:
+        raise SpriteRecipeError("invalid_sprite_request", f"subject は {sorted(SUBJECT_PHRASE)} のどれか: {subject}")
+    return STYLE.replace(NEUTRAL_SUBJECT, SUBJECT_PHRASE[subject])
+
+
+
+
 # 様式を崩す語。レトロなドット絵の指定に反するので、見つけたら警告する（黙って消さない）。
 # 出どころ: kitepon/sprite-forge-mcp（MIT・fdb346d）の「様式句が抜けるとアニメ調へ流れる」。
 # MediaForge は STYLE を必ず先頭へ付ける（上の generate_request / edit_request）。
@@ -47,6 +67,12 @@ def style_conflicts(prompt: str) -> list[str]:
 
 KEEP = ("Keep exactly the same character as the reference image: the same design, colors, outfit, "
         "proportions, pixel size and art style.")
+KEEP_NON_CHARACTER = ("Keep exactly the same {noun} as the reference image: the same design, colors, "
+                      "proportions, pixel size and art style.")
+
+
+def keep_for(subject: str = "character") -> str:
+    return KEEP if subject == "character" else KEEP_NON_CHARACTER.format(noun=SUBJECT_NOUN[subject])
 
 DIRECTION_TEXT = {
     "front": "facing the viewer (front view)", "right": "facing right (side view, profile)",
@@ -92,14 +118,15 @@ def _brief(subject: str) -> dict[str, Any]:
     return {"role": SPRITE_BRIEF_ROLE, "subject": subject[:500], "aspect_intent": "square"}
 
 
-def generate_request(prompt: str, seed: int, side: int) -> JobRequest:
-    text = f"{STYLE}. {prompt}"
+def generate_request(prompt: str, seed: int, side: int, subject: str = "character") -> JobRequest:
+    text = f"{style_for(subject)}. {prompt}"
     return JobRequest(operation="image.generate", intent=text[:8000], constraints={
         "width": side, "height": side, "seed": seed, "asset_brief": _brief(prompt)})
 
 
-def edit_request(base_asset_id: str, pose: str, seed: int, side: int, extra: str = "") -> JobRequest:
-    text = f"{STYLE}. {KEEP} Pose: {pose}. {extra}".strip()
+def edit_request(base_asset_id: str, pose: str, seed: int, side: int, extra: str = "",
+                 subject: str = "character") -> JobRequest:
+    text = f"{style_for(subject)}. {keep_for(subject)} Pose: {pose}. {extra}".strip()
     return JobRequest(operation="image.edit", intent=text[:8000], inputs=[AssetInput(asset_id=base_asset_id)],
                       constraints={"edit_mode": "reference", "seed": seed, "width": side, "height": side,
                                    "asset_brief": _brief(pose)})
@@ -172,8 +199,9 @@ def _register_png(store: Any, image: Image.Image, *, filename: str, parents: lis
 Segment = Callable[[str, str, float], list[dict[str, Any]]]
 
 
-def variant_request(base_asset_id: str, mask_asset_id: str, instruction: str, region: str, seed: int) -> JobRequest:
-    text = (f"{STYLE}. {KEEP} Redraw only the masked region ({region}) as follows: {instruction}. "
+def variant_request(base_asset_id: str, mask_asset_id: str, instruction: str, region: str, seed: int,
+                    subject: str = "character") -> JobRequest:
+    text = (f"{style_for(subject)}. {keep_for(subject)} Redraw only the masked region ({region}) as follows: {instruction}. "
             "Leave everything outside the mask exactly as in the reference.")
     return JobRequest(operation="image.edit", intent=text[:8000], inputs=[AssetInput(asset_id=base_asset_id)],
                       constraints={"edit_mode": "masked_edit", "editable_mask_asset_id": mask_asset_id, "seed": seed,
@@ -193,7 +221,8 @@ async def run_variant(store: Any, run: Run, value: SpriteGenerateRequest, segmen
     mask_id = _register_png(store, mask, filename=f"{value.name}-mask.png", parents=[base_id],
                             operation="sprite.variant_mask", intent=f"Variant mask: {value.region_prompt}",
                             parameters=params, postprocessing=["sam3.text_detect", "mask.union", "mask.grow"], seed=value.seed)
-    edited_id = await _asset_of(run, variant_request(base_id, mask_id, value.prompt, value.region_prompt or "", value.seed))
+    edited_id = await _asset_of(run, variant_request(base_id, mask_id, value.prompt, value.region_prompt or "", value.seed,
+                                                      value.subject))
     restored = restore_outside(base, _open(store, edited_id), mask)
     restored_id = _register_png(store, restored, filename=f"{value.name}-variant.png", parents=[base_id, mask_id, edited_id],
                                 operation="sprite.variant", intent=f"Sprite variant: {value.prompt[:200]}",
@@ -216,7 +245,7 @@ async def run_generate(store: Any, run: Run, value: SpriteGenerateRequest, *, en
         if value.kind == "sprite":
             raise SpriteRecipeError("invalid_sprite_request", "kind=sprite に base_asset_id は不要")
     else:
-        base = await _asset_of(run, generate_request(prompt, value.seed, value.generation_size))
+        base = await _asset_of(run, generate_request(prompt, value.seed, value.generation_size, value.subject))
         clash = style_conflicts(prompt)
         if clash:
             warnings = [*(warnings or []), "style_conflict:" + ",".join(clash)]
@@ -290,7 +319,7 @@ async def run_animate(store: Any, run: Run, value: SpriteAnimateRequest, *, tag:
         # description は、custom が 1 コマの姿勢そのものとして使うとき以外は全コマへの追記。
         extra = value.description if (value.action != "custom" or value.poses) else ""
         frames_assets.append(await _asset_of(run, edit_request(
-            value.base_asset_id, pose, value.seed, value.generation_size, extra)))
+            value.base_asset_id, pose, value.seed, value.generation_size, extra, value.subject)))
     parents += frames_assets
     images = [_open(store, a) for a in frames_assets]
     built = build_outputs(images, name=value.name, sprite=value.sprite, animation=animation,

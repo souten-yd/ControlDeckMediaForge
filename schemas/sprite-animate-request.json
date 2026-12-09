@@ -12,6 +12,15 @@
       "pattern": "^asset_[0-9a-f]{32}$",
       "description": "The large drawn character image: the source_asset_id returned by media.sprite.generate (an already reduced small sprite is refused). Not needed to be large for the procedural motions bob, bounce, breathe, shake and flash."
     },
+    "subject": {
+      "enum": [
+        "character",
+        "object",
+        "effect"
+      ],
+      "default": "character",
+      "description": "What the base image shows, the same value you gave media.sprite.generate. Set object or effect for things that are not a character, so the frames are not drawn as a person."
+    },
     "action": {
       "enum": [
         "idle",
@@ -47,7 +56,11 @@
       "type": "array",
       "minItems": 2,
       "maxItems": 16,
-      "items": {"type": "string", "minLength": 1, "maxLength": 500},
+      "items": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 500
+      },
       "description": "Only for action=custom: the pose of each frame, one sentence per frame, in order. One frame is drawn per entry from the same base sprite and seed. frames, if given, must equal the count. Other actions refuse poses."
     },
     "seed": {
