@@ -146,6 +146,7 @@ def _generate(
     prompt: str,
     negative: str,
     image: Path | None = None,
+    seed: int = 260826,
 ) -> dict[str, Any]:
     import torch
     from safetensors.torch import load_file
@@ -231,7 +232,7 @@ def _generate(
             sampling_steps=preset.steps,
             guide_scale=5.0,
             n_prompt=negative,
-            seed=260826,
+            seed=seed,
             offload_model=True,
         )
     else:
@@ -245,7 +246,7 @@ def _generate(
             sampling_steps=preset.steps,
             guide_scale=5.0,
             n_prompt=negative,
-            seed=260826,
+            seed=seed,
             offload_model=True,
         )
     sample_sec = time.monotonic() - sample_started
@@ -305,6 +306,7 @@ def _run(
     overrides: dict[str, int] | None = None,
     prompt: str = PROMPT, negative: str = NEGATIVE_PROMPT,
     image: Path | None = None,
+    seed: int = 260826,
 ) -> None:
     work_root.mkdir(mode=0o700, parents=True, exist_ok=True)
     work = _contained(work_root, output.parent)
@@ -323,6 +325,7 @@ def _run(
                 "--embeddings", str(embeddings), "--output", str(output),
                 "--preset", preset_name, *text,
                 *(["--image", str(image)] if image is not None else []),
+                f"--seed={seed}",
                 # 上書きは生成の段だけに効く。符号化は文章だけを見るので関係ない。
                 *[arg for key, value in (overrides or {}).items()
                   for arg in (f"--{key}", str(value))],
@@ -368,6 +371,8 @@ def _arguments() -> argparse.Namespace:
     parser.add_argument("--negative-prompt", default=NEGATIVE_PROMPT)
     # 画像を渡すと image-to-video になる。generate 段だけが使う。
     parser.add_argument("--image", type=Path)
+    # job の seed。評価の既定は従来の固定値。
+    parser.add_argument("--seed", type=int, default=260826)
     return parser.parse_args()
 
 
@@ -389,14 +394,14 @@ def main() -> None:
     negative = args.negative_prompt.strip() or NEGATIVE_PROMPT
     image = args.image.resolve(strict=True) if args.image is not None else None
     if args.mode == "run":
-        _run(snapshot, work_root, output, args.preset, overrides, prompt, negative, image)
+        _run(snapshot, work_root, output, args.preset, overrides, prompt, negative, image, args.seed)
     elif args.mode == "encode":
         print(json.dumps(_encode(snapshot, output, prompt, negative), sort_keys=True))
     else:
         if args.embeddings is None:
             raise ValueError("generate requires --embeddings")
         embeddings = _contained(work_root, args.embeddings, must_exist=True)
-        print(json.dumps(_generate(snapshot, embeddings, output, preset, prompt, negative, image), sort_keys=True))
+        print(json.dumps(_generate(snapshot, embeddings, output, preset, prompt, negative, image, args.seed), sort_keys=True))
 
 
 if __name__ == "__main__":

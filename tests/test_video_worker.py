@@ -236,6 +236,8 @@ def _wan22_payload(tmp_path: Path, image: Path | None, *, model_id: str = "Wan-A
     payload["model"].update({"id": model_id, "runtime_adapter": "native.wan2.2"})
     payload["request"]["negative_prompt"] = None
     payload["request"]["constraints"]["negative_prompt"] = "blurry"
+    payload["request"]["seed"] = 4242
+    payload["request"]["constraints"]["seed"] = 4242
     if image is not None:
         payload["worker_inputs"] = {"source_path": str(image), "loras": []}
     return payload
@@ -272,6 +274,8 @@ def test_the_probe_receives_the_image_and_the_users_prompt(tmp_path: Path, monke
     assert "--negative-prompt=blurry" in command
     assert command[command.index("--width") + 1] == "384"
     assert command[command.index("--height") + 1] == "256"
+    # job の seed が probe へ届く（以前は 260826 の固定で、seed を変えても同じ動画だった）。
+    assert "--seed=4242" in command
 
 
 def test_without_an_image_the_probe_is_called_for_text_to_video(tmp_path: Path, monkeypatch):

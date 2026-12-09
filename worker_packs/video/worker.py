@@ -226,7 +226,7 @@ class VideoWorker:
     def _wan22_command(
         probe_script: Path, model_path: Path, work: Path, raw: Path, *,
         prompt: str, negative: str, width: int, height: int,
-        frames: int, steps: int, source_image: Path | None,
+        frames: int, steps: int, source_image: Path | None, seed: int = 260826,
     ) -> list[str]:
         command = [
             sys.executable, str(probe_script), "run",
@@ -240,6 +240,7 @@ class VideoWorker:
             "--frames", str(frames), "--steps", str(steps),
             # `=` 形。先頭が `-` の文章を option と取り違えさせない。
             f"--prompt={prompt}",
+            f"--seed={seed}",
         ]
         if negative:
             command.append(f"--negative-prompt={negative}")
@@ -294,7 +295,7 @@ class VideoWorker:
                 self._wan22_command(
                     probe_script, model_path, work, raw,
                     prompt=prompt, negative=negative, width=width, height=height,
-                    frames=frames, steps=steps, source_image=source_image,
+                    frames=frames, steps=steps, source_image=source_image, seed=seed,
                 ),
                 check=False, capture_output=True, timeout=3600, env=environment,
             )
