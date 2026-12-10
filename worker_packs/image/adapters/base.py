@@ -20,6 +20,9 @@ class ImageGenerationRequest:
 class ImageGenerationResult:
     output_path: Path
     seed: int
+    # 出力の大きさを要求から変えた adapter（JoyAI の bucket 寄せ）が、実際の大きさを返す。
+    width: int | None = None
+    height: int | None = None
 
 
 @dataclass(frozen=True)

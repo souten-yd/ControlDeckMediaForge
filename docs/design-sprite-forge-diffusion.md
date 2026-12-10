@@ -107,9 +107,22 @@
   `tests/test_joyimage_adapter.py`（拒否の範囲・台帳）。
 
 まだ無いもの:
-- Anima の重みの取得（ライセンス判断待ち）、制御のパッチ、JoyAI の ROCm 実行（GPU の合図待ち。ROCm の torch/diffusers の
-  venv もまだ作っていない）。
+- Anima の重みの取得（ライセンス判断待ち）、制御のパッチ。
+- （JoyAI は 2026-12-10 に実機で動かし、専用 runtime に分けて組み込んだ。§3.1 に書く。）
 - sprite 側の `model_id` 指定（`SpriteGenerateRequest` に任意の生成器を選ぶ項目）。実測で採否が決まってから足す。
+
+### 3.1 JoyAI の組み込み（2026-12-10・R9700 で実測）
+
+- **専用 runtime `joyai-diffusers`**（`runtimes/joyai-diffusers/requirements.txt`・全行 sha256）。rocm-torch は `diffusers==0.40.0`・
+  `huggingface-hub==1.28.0` 固定で、0.43 とは両立しない。他のモデルを 0.43 で確かめるまで本流の固定は上げない。導入は
+  `sprite_runtime.py` の 1 つの関数（画面・HTTP・`./mf.sh env build joyai-diffusers` が同じ結果）。未導入は 503 `runtime_not_installed` に `install`。
+- **cuDNN/MIOpen は VAE の encode/decode の間だけ切る**（コンテキストで包み、例外でも戻す）。Wan VAE の conv3d が MIOpen で 1 枚目に 7〜9 分固まるため。
+  全体で切ると transformer が 10 倍以上遅くなる。
+- **出力の大きさは正方形の 512・640・704・1024 に寄せ、外は断る**。736 は半分壊れ、768 は雑音（例外なし）。さらに最後の歩の潜在の標準偏差が
+  0.83 以上なら失敗にする（正常は 4 歩で 0.73〜0.76、壊れる 768 は 0.844。実地で確かめた）。
+- **既定は bf16 + sequential offload**（VRAM 9.4 GiB・RAM 約 49 GB）。int8 + model offload は VRAM 28.8 GiB・RAM 64 GB で、速さも絵も同じ。
+- 実測（1024²・4 歩・adapter 経由）: 初回 84 秒（重みがページキャッシュに無い）、2 枚目 45 秒。
+- まだ見ていない: 参照 2 枚以上、縦横が違う出力の大きさ、4 歩と 20 歩の客観比較、klein との同題材の比較。
 
 ## 4. GPU の合図の後にやること
 

@@ -1927,8 +1927,8 @@
       "hardware_backends": [
         "rocm"
       ],
-      "state": "experimental",
-      "measurement_confidence": "low",
+      "state": "available",
+      "measurement_confidence": "measured",
       "policy_rank": {
         "auto": 1000,
         "fast": 1000,
@@ -2022,14 +2022,23 @@
         "max_pixels": 1048576
       },
       "runtime_options": {
-        "default_steps": 30,
+        "device_mode": "cpu_offload",
+        "default_steps": 4,
         "guidance_scale": 4.0,
+        "negative_prompt": "low quality, blurry, deformed",
         "native_width": 1024,
         "native_height": 1024,
-        "text_encoder_quantization": "int8",
-        "transformer_quantization": "int8"
+        "text_encoder_quantization": "none",
+        "transformer_quantization": "none"
       },
-      "manual_only": true
+      "manual_only": true,
+      "measurements": {
+        "resident_vram_bytes": 0,
+        "execution_peak_vram_bytes": 10200547328,
+        "cold_load_peak_vram_bytes": 10200547328,
+        "headroom_vram_bytes": 2684354560,
+        "measured_runtime_sec": 84.0
+      }
     }
   ]
 }

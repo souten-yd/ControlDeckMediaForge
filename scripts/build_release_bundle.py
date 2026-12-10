@@ -148,6 +148,8 @@ def main() -> int:
                 "--add-data", f"{resources / 'vendor'}:vendor",
                 "--add-data", f"{ROOT / 'config' / 'node-runtime.json'}:config",
                 "--add-data", f"{ROOT / 'runtimes' / 'spritekiln' / 'requirements.txt'}:runtimes/spritekiln",
+                # JoyAI-Image-Edit-Plus の専用 venv も同じ（定義だけ同梱。画面・HTTP・mf.sh のどれからでも入る）。
+                "--add-data", f"{ROOT / 'runtimes' / 'joyai-diffusers' / 'requirements.txt'}:runtimes/joyai-diffusers",
                 "--add-data", f"{ROOT / 'backend' / 'mediaforge' / 'sprite_model_scan.py'}:backend/mediaforge",
                 "--add-data", f"{ROOT / 'scripts' / 'node_runtime.py'}:scripts",
                 "--add-data", f"{ROOT / 'scripts' / 'blender_runtime.py'}:scripts",

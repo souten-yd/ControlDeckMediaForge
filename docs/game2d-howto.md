@@ -60,6 +60,26 @@ SpriteKiln（MIT）を専用の環境で呼ぶ（先に入れる: 画面の「�
 OpenCode・MCP で作った素材（`sprite.*` の asset）も同じ一覧に並び、ライブラリのカードから開ける。向きを 4・8 にすると向きの見本（turnaround）を作る
 （動きは正面だけ）。コマの外す・並べ替えは新しい版の asset として残り、もとのシートは消えない。
 
+## JoyAI-Image-Edit-Plus で編集する（参照 1〜6 枚・手動選択）
+
+キャラの顔・髪・装備を保ったまま、衣装・表情・背景だけを変える編集に使う（実機で 4 例とも成功。klein の編集と同じ仕事の 2 本目ではなく、
+参照が多い・同一性が要るときの追加の選択肢）。自動では選ばれない（`manual_only`）。
+
+1. 道具を入れる: 画面の「道具を入れる」（エキスパート）の「JoyAI の画像編集に使う環境」、または `POST /api/v1/sprite/runtime/joyai-diffusers`、
+   または `./mf.sh env build joyai-diffusers`。約 4.5 GB（PyPI と repo.radeon.com の固定の版・全行 sha256）。Python 3.12 が要る。
+   入っていないときに JoyAI を指名すると job を作る前に 503 `runtime_not_installed` と `install`（入れ方）が返る。
+2. 重みを入れる: `jdopensource/JoyAI-Image-Edit-Plus-Diffusers`（約 50 GB。管理下の取得上限を超えるので外部として HF cache に置く）。
+3. 頼む: `POST /api/v1/jobs` に `operation=image.edit`・`model_policy=manual`・`model_id=jdopensource/JoyAI-Image-Edit-Plus-Diffusers`・
+   `inputs` に参照（1〜6 枚）・`constraints.edit_mode=reference`・`constraints.width/height`。歩数の既定は 4（20 歩とほぼ同じ絵）。
+
+守ること（実測で黙って壊れたので、adapter が止める）:
+- **出力は正方形の 512・640・704・1024 のどれか。** 32 px 以内なら寄せる（736 → 704）。768 などは job が失敗する（理由に使える大きさを書く）。縦横が違う大きさも未確認なので断る。
+  736 は絵が半分壊れ、768 は雑音になる（例外も NaN も出ない）。
+- それでも歩ごとの潜在の標準偏差が下がらなければ（最後の歩で 0.83 以上。4 歩以上のとき）、保存せず失敗にする。
+- 載せ方は bf16 の sequential offload（VRAM 9.4 GiB・RAM 約 49 GB・1024²・4 歩で 1 枚 約 45 秒〜初回 84 秒）。LLM（27GB）とは同居できないが、小さい LLM や他の Add-on とは同居できる。
+  int8 + model offload（VRAM 28.8 GiB・RAM 64 GB）はカタログの `transformer_quantization` を `int8` にすると選べる（速さも絵も同じ）。
+- job の待ち時間は 10 分以上（初回は重みの読み込みで長い）。
+
 ## できないこと（いまの段）
 
 - 動画モデル（Wan 系）による動き、Pixel Art LoRA、タイル（継ぎ目なしの地面）、自動の見た目評価・再生成は未対応。
@@ -72,5 +92,5 @@ OpenCode・MCP で作った素材（`sprite.*` の asset）も同じ一覧に並
 bundle には Pixelbolt 本体・SpriteKiln の例・Node と SpriteKiln の定義（固定の版・SHA-256・requirements）だけが入る。
 Node.js 22（約 31 MB）と SpriteKiln の venv（約 150 MB・PyPI）は、利用者が画面（作る → ゲーム素材（2D）。
 エフェクトを選んだとき、またはエキスパート）の「道具を入れる」で、feature data の `runtimes/` へ入れる
-（`sprite_runtime.py`。`GET /api/v1/sprite/runtime` で状態、`POST /api/v1/sprite/runtime/{node|spritekiln}` で開始）。
+（`sprite_runtime.py`。`GET /api/v1/sprite/runtime` で状態、`POST /api/v1/sprite/runtime/{node|spritekiln|sam3|joyai-diffusers}` で開始）。
 入っていないときの `media.sprite.vfx` / `media.sprite.model` は 503 と、`install`（何を入れれば使えるか）を返す。

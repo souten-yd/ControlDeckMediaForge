@@ -454,8 +454,8 @@ class ImageWorker:
             outputs.append({
                 "path": str(result.output_path),
                 "mime_type": "image/png",
-                "width": source_size[0] if strict_edit and edit_mode != "outpaint" and source_size is not None else width,
-                "height": source_size[1] if strict_edit and edit_mode != "outpaint" and source_size is not None else height,
+                "width": source_size[0] if strict_edit and edit_mode != "outpaint" and source_size is not None else (result.width or width),
+                "height": source_size[1] if strict_edit and edit_mode != "outpaint" and source_size is not None else (result.height or height),
                 **({"scale": adapter.scale} if upscaling else {}),
                 "seed": result.seed,
             })
