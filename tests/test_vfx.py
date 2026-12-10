@@ -101,3 +101,83 @@ def test_load_frames_gives_rgba_frames_and_durations(tmp_path: Path) -> None:
     assert 0 < len(some) <= len(frames) and len(some) == len(some_d)
     with pytest.raises(vfx.VfxError):
         vfx.load_frames(r, "no-such-animation")
+
+
+# ---- 0.35.2 ゲーム素材の足りなかった機能（autotile の配布物・ramp・MediaForge 側の preset）
+
+def _frame(colors: list[tuple[int, int, int, int]]) -> Image.Image:
+    image = Image.new("RGBA", (len(colors), 1))
+    image.putdata(colors)
+    return image
+
+
+def test_ramp_assigns_steps_by_luminance_and_keeps_shape_and_alpha() -> None:
+    """目的: 輝度の最小〜最大を等分して ramp の段へ割り当て、透明と元のα値は変えない（効果を世界のパレットへ 1 回で揃える根拠）。"""
+    frame = _frame([(0, 0, 0, 255), (90, 90, 90, 255), (150, 150, 150, 128), (255, 255, 255, 255), (9, 9, 9, 0)])
+    (out,) = vfx.apply_ramp([frame], ["#000010", "#003366", "#66ccff"])
+    px = vfx._pixels(out)
+    assert [p[:3] for p in px[:4]] == [(0, 0, 16), (0, 0x33, 0x66), (0x00, 0x33, 0x66), (0x66, 0xCC, 0xFF)]
+    assert [p[3] for p in px] == [255, 255, 128, 255, 0]
+    assert px[4] == (9, 9, 9, 0)  # 透明の画素は触らない
+    assert vfx._pixels(out) == list(vfx._pixels(vfx.apply_ramp([frame], ["#000010", "#003366", "#66ccff"])[0]))
+
+
+def test_ramp_uses_the_whole_effect_range_and_refuses_bad_colors() -> None:
+    """目的: 段の割り当ては全コマで 1 つの範囲（コマごとに正規化するとちらつく）。不正な色・段の数は実行前に断る。"""
+    dim, bright = _frame([(10, 10, 10, 255)]), _frame([(200, 200, 200, 255)])
+    a, b = vfx.apply_ramp([dim, bright], ["#111111", "#eeeeee"])
+    assert a.getpixel((0, 0))[:3] == (0x11,) * 3 and b.getpixel((0, 0))[:3] == (0xEE,) * 3
+    single = vfx.apply_ramp([dim], ["#111111", "#abc", "#eeeeee"])[0]  # 1 色だけなら中央の段
+    assert single.getpixel((0, 0))[:3] == (0xAA, 0xBB, 0xCC)
+    for bad in (["#fff"], ["red", "#fff"], ["#ggg", "#fff"], ["#12345", "#fff"], ["#fff"] * 17):
+        with pytest.raises(vfx.VfxError):
+            vfx.apply_ramp([dim], bad)
+
+
+def test_local_presets_are_listed_and_described_and_files_are_valid_json() -> None:
+    """目的: MediaForge 側の preset（水しぶき・泡の弾け・光の筋）が一覧に出て、実ファイルと台帳が食い違わない。Node 不要。"""
+    local = vfx.local_presets()
+    assert {"water-splash", "bubble-pop", "light-shaft"} <= set(local)
+    for name in local:
+        document = json.loads((vfx.LOCAL_PRESET_DIR / f"{name}.fx.json").read_text(encoding="utf-8"))
+        assert document["format"] == "pixelforge-fx" and document["name"] == name
+    on_disk = {p.name[: -len(".fx.json")] for p in vfx.LOCAL_PRESET_DIR.glob("*.fx.json")}
+    assert on_disk == set(local)  # 台帳に無い preset を置かない
+
+
+def test_local_preset_names_do_not_shadow_vendored_presets() -> None:
+    """目的: vendor（固定の版）の preset と同じ名前を MediaForge 側に置いても、vendor が先で上書きしない。"""
+    assert not set(vfx.local_presets()) & vfx._vendor_preset_names()
+
+
+@needs_node
+def test_local_presets_render_deterministically_with_the_declared_shape(tmp_path: Path) -> None:
+    shapes = {"water-splash": ((64, 56), 14), "bubble-pop": ((40, 40), 10), "light-shaft": ((48, 96), 16)}
+    listed = vfx.list_presets("splash")
+    assert "water-splash" in listed and "crate-splash" in listed  # vendor と合流して絞り込める
+    for name, (size, count) in shapes.items():
+        a = vfx.render_vfx(out_dir=tmp_path / f"{name}-a", preset=name, gif=False)
+        b = vfx.render_vfx(out_dir=tmp_path / f"{name}-b", preset=name, gif=False)
+        assert ((a.width, a.height), a.frames) == (size, count)
+        assert hashlib.sha256(a.sheet.read_bytes()).digest() == hashlib.sha256(b.sheet.read_bytes()).digest()
+        frames, _ = vfx.load_frames(a)
+        assert any(px[3] for f in frames for px in vfx._pixels(f))  # 何かが描かれる
+        assert {px[3] for f in frames for px in vfx._pixels(f)} <= {0, 255}
+
+
+GROUND = vfx.PIXELBOLT_CLI.parents[1] / "examples" / "ground.autotile.json"
+
+
+@needs_node
+def test_autotile_source_returns_testmap_masks_tsx_and_tres(tmp_path: Path) -> None:
+    """目的: autotile を渡すと frames だけでなく、試験マップ・マスク表・Tiled .tsx・Godot .tres・タイルのシートも出る。"""
+    result = vfx.render_vfx(out_dir=tmp_path / "t", source=json.loads(GROUND.read_text()), gif=False)
+    assert set(result.autotile_files) == {
+        "autotile/testmap.png", "autotile/masks.json", "autotile/ground.png", "autotile/ground.atlas.json",
+        "autotile/ground.tsx", "autotile/ground.tileset.tres"}
+    assert Image.open(result.autotile_files["autotile/testmap.png"]).size[0] > 16
+    assert "<tileset" in result.autotile_files["autotile/ground.tsx"].read_text()
+    assert result.autotile_files["autotile/ground.tileset.tres"].read_text().startswith("[gd_resource")
+    assert json.loads(result.autotile_files["autotile/masks.json"].read_text())
+    with pytest.raises(vfx.VfxError, match="autotile"):
+        vfx.render_vfx(out_dir=tmp_path / "u", source=json.loads(GROUND.read_text()), size=(8, 8))

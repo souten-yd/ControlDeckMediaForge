@@ -37,6 +37,14 @@ SpriteKiln（MIT）を専用の環境で呼ぶ（先に入れる: 画面の「�
 出力: 主は atlas PNG（動作×方向で 1 行）。zip に Aseprite 互換 JSON（`frames` 配列・`frameTags`=`<動作>_<方向>`・足元 `meta.slices[anchor].pivot`・`spritekiln` ブロックにイベント／ソケット（銃口など）／時間）・法線・発光・QA・GIF。
 権利留保の見本（templar・huntress・mine）は同梱しない。CC0 の例（knight・gargula）とテンプレート・キットは `op=examples`。 名前だけ（`example:"knight"`）でも通る。複数に当たるときは候補つきのエラー。
 
+## 0.35.x の追加（汎用）
+
+- **autotile**: `media.sprite.vfx` の `source` に `format: "pixelforge-autotile"` を渡すと、シート＋Aseprite JSON のほか、zip の `autotile/` に試験マップ（testmap.png）・マスク表（masks.json）・タイルのシート・Tiled `.tsx`・Godot `.tileset.tres` が入る（`ramp`・`size`・`frames` は不可）。
+- **ramp**: `media.sprite.vfx` の `ramp: ["#暗", ..., "#明"]`（2〜16 色）で、出力の色を輝度の段に割り当てて塗り替える。呼び出し側のパレットへ 1 回で揃える。
+- **preset**: `water-splash`（放物線のしぶき）・`bubble-pop`・`light-shaft`（上からの光条）。中立の灰色で、`ramp` で色を付ける前提（`creative/vfx-presets/`）。
+- **側面の泳ぐ生き物**: `media.sprite.model` の `op=examples` に `mediaforge:side-fish`（背骨の進行波・二股の尾びれ）。
+- **compare**: `media.sprite.model` の `op=compare`（`reference_asset_id`・`direction`・`pitch_correction`）。参照画像とモデルの描画を並べ、IoU と所見を返す。傾きのあるカメラの spec に真横の参照を当てるときは `pitch_correction=false`。
+
 ## CLI（サーバー・GPU 不要）
 
 ```bash

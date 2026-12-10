@@ -22,6 +22,7 @@ from .sprite_runtime import KILN_ROOT as RUNTIME_ROOT
 PYTHON = RUNTIME_ROOT / ".venv" / "bin" / "python"
 SCAN_SCRIPT = REPOSITORY_ROOT / "backend" / "mediaforge" / "sprite_model_scan.py"  # bundle は同じ相対位置へ同梱
 EXAMPLES_DIR = REPOSITORY_ROOT / "vendor" / "spritekiln-examples"
+TEMPLATES_DIR = REPOSITORY_ROOT / "creative" / "spritekiln"  # MediaForge 自作の見本（vendor は固定の版なので別に置く）
 EXPECTED_VERSION = "0.4.0"
 
 MAX_YAML_BYTES = 128 * 1024
@@ -194,6 +195,43 @@ def render(
     return {"name": name, "directory": out_dir, "qa": qa, "warnings": warnings, "log": timing, "draft": draft}
 
 
+def compare(yaml_text: str, reference_png: bytes, *, direction: str = "e", animation: str | None = None,
+            frame: int | None = None, pitch_correction: bool = True, timeout: float = 300.0) -> dict[str, Any]:
+    """モデルの描画を参照画像と並べて比べる（`spritekiln ref compare`）。返事: 比較シート PNG・IoU・数値の所見。
+
+    pitch_correction=False は、参照を人型の正面図のカメラ傾き（cos(pitch)）で縮めずにそのまま比べる。
+    傾きのあるカメラの spec に真横の参照を当てるときに切る。view: side の spec は傾きが 0 で、元から縮めない。"""
+    if direction not in DIRECTIONS:
+        raise ModelInvalid(f"direction must be among {', '.join(DIRECTIONS)}")
+    if animation is not None and not NAME.fullmatch(animation):
+        raise ModelInvalid("animation name must be a plain name")
+    if frame is not None and not 0 <= frame <= 999:
+        raise ModelInvalid("frame must be within 0..999")
+    with tempfile.TemporaryDirectory(prefix="mf-kiln-") as work_name:
+        work = Path(work_name)
+        path, _ = _prepare(yaml_text, work)
+        reference = work / "reference.png"
+        reference.write_bytes(reference_png)
+        args = ["-m", "spritekiln", "ref", "compare", str(path), str(reference), "--dir", direction,
+                "-o", str(work / "cmp")]
+        if animation:
+            args += ["--anim", animation]
+        if frame is not None:
+            args += ["--frame", str(frame)]
+        if not pitch_correction:
+            args.append("--no-pitch-correction")
+        code, out, err = _run(args, cwd=work, timeout=timeout)
+        if code != 0:
+            raise ModelInvalid(_scrub((err or out).strip(), work)[-600:] or "compare failed")
+        sheet = work / "cmp" / f"compare_{direction}.png"
+        data = work / "cmp" / f"compare_{direction}.json"
+        if not sheet.is_file():
+            raise ModelError("compare produced no image")
+        report = json.loads(data.read_text(encoding="utf-8")) if data.is_file() else {}
+        return {"png": sheet.read_bytes(), "iou": report.get("iou"), "report": report,
+                "text": _scrub(out, work).strip()[-3000:]}
+
+
 def review(yaml_text: str, *, directions: list[str] | None = None, animations: list[str] | None = None,
            timeout: float = 600.0) -> dict[str, Any]:
     """SpriteKiln の数値の講評（値・コントラスト・材質ごとの画素・keep の特徴）。画像を見られない側向け。"""
@@ -247,11 +285,14 @@ def examples(name: str | None = None) -> dict[str, Any]:
     sources: dict[str, Path] = {}
     for path in sorted(EXAMPLES_DIR.glob("*.yaml")):
         sources[f"example:{path.stem}"] = path
+    for path in sorted(TEMPLATES_DIR.glob("*.yaml")):
+        sources[f"mediaforge:{path.stem}"] = path
     for kind in ("templates", "kits"):
         for path in sorted((data / kind).glob("*.yaml")):
             sources[f"{kind[:-1]}:{path.stem}"] = path
     if name is None:
-        return {"examples": {k: ("CC0 character: " if k.startswith("example:") else "") + _kind_summary(v)
+        return {"examples": {k: ("CC0 character: " if k.startswith("example:") else "")
+                             + ("MediaForge template: " if k.startswith("mediaforge:") else "") + _kind_summary(v)
                              for k, v in sources.items()},
                 "hint": "Start from a template (`extends: humanoid`) or an example, and add `use:` kits."}
     if name not in sources and ":" not in name:

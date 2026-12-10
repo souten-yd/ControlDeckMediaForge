@@ -1,0 +1,5 @@
+{
+  "water-splash": "fx 64x56, 14 frames, once. Water splash: a crown of drops thrown up on parabolic arcs, a rising column and ripple rings on the surface. Neutral grey palette: recolor it with ramp.",
+  "bubble-pop": "fx 40x40, 10 frames, once. A bubble swells, bursts into a ring, a glint and flying shards. Neutral grey palette: recolor it with ramp.",
+  "light-shaft": "fx 48x96, 16 frames, loop. Shafts of light falling from the top edge (underwater light rays) with drifting motes. Neutral grey palette: recolor it with ramp."
+}

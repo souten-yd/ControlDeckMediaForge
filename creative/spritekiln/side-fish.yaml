@@ -1,0 +1,132 @@
+# side-fish: MediaForge 同梱の側面図の「泳ぐ生き物」テンプレート（魚・イルカ・潜水する獣など。色は中立の灰色・自分の ramps で置き換える）（SpriteKiln 0.4.0・単独で動く。extends/use は不要）。
+# 背骨は 4 骨（body -> s1 -> s2 -> tl）。clip の a1/a2/a3 に位相をずらした sin を入れると進行波になり、
+# 尾びれ（tailfin_up/dn は tl に付く二股）が最後に大きく振れる。pitch は体の傾き、bob は上下。
+# 使い方: ramps（色）・brief・parts の ellipsoid の r（体の太さ）を直し、clip の係数で泳ぎを変える。
+# 側面図（view: side・e 向き）専用。目は両側に置いてある（向きに依らず見える）。
+spritekiln: 1
+name: side-fish
+kind: character
+view: side
+mirror: false
+size: 64
+palette: gothic
+camera: {scale: 0.04, center: [0, 0, -0.1]}
+light: {dir: [-0.5, 0.9, 0.6], ambient: 0.3}
+brief:
+  summary: generic side-view swimming creature (fish-like) facing right, neutral grey ramps, travelling spine wave and forked tail
+  head: pointed snout, round eye
+  must_keep: [forked tail, pale belly, dark back, round eye]
+  simplify: [scales]
+ramps:
+  back:  ["#202020", "#404040", "#606060", "#8a8a8a", "#b4b4b4"]
+  belly: ["#505050", "#808080", "#b0b0b0", "#d8d8d8", "#ffffff"]
+  fin:   ["#303030", "#6a6a6a", "#989898", "#c0c0c0", "#e4e4e4"]
+  eye:   ["#050505", "#101010", "#101010", "#202020", "#404040"]
+  sclera: ["#909090", "#c0c0c0", "#e8e8e8", "#ffffff", "#ffffff"]
+materials:
+  back:  {ramp: back, finish: soft}
+  belly: {ramp: belly, finish: soft}
+  fin:   {ramp: fin, finish: matte}
+  eye:   {ramp: eye, finish: glossy}
+  sclera: {ramp: sclera, finish: glossy}
+channels:
+  root: [0, 0, 0]
+  bob: 0
+  pitch: 0
+  a1: 0
+  a2: 0
+  a3: 0
+  fin: 0
+bones:
+  body: {parent: root, pos: "[0, bob, 0]", rot: "[pitch, 0, 0]"}
+  s1:   {parent: body, pos: [0, 0, -0.32], rot: "[a1, 0, 0]"}
+  s2:   {parent: s1, pos: [0, 0, -0.2], rot: "[a2, 0, 0]"}
+  tl:   {parent: s2, pos: [0, 0, -0.16], rot: "[a3, 0, 0]"}
+parts:
+  torso:
+    material: back
+    space: body
+    blend: 0.05
+    prims:
+      - ellipsoid: {c: [0, 0.02, 0.02], r: [0.12, 0.23, 0.44]}
+      - ellipsoid: {c: [0, 0.0, 0.3], r: [0.1, 0.18, 0.28]}
+  belly:
+    material: belly
+    space: body
+    prims:
+      - ellipsoid: {c: [0, -0.13, 0.06], r: [0.13, 0.11, 0.38]}
+  peduncle:
+    material: back
+    blend: 0.04
+    prims:
+      - cone: {a: "@s1", b: "@s2", r: [0.15, 0.09]}
+      - cone: {a: "@s2", b: "@tl", r: [0.09, 0.06]}
+  tailfin_up:
+    material: fin
+    space: tl
+    blend: 0.03
+    prims:
+      - ellipsoid: {c: [0, 0.13, -0.1], r: [0.02, 0.17, 0.07], rot: [0.8, 0, 0]}
+  tailfin_dn:
+    material: fin
+    space: tl
+    blend: 0.03
+    prims:
+      - ellipsoid: {c: [0, -0.13, -0.1], r: [0.02, 0.17, 0.07], rot: [-0.8, 0, 0]}
+  dorsal:
+    material: back
+    space: body
+    prims:
+      - ellipsoid: {c: [0, 0.2, 0.0], r: [0.012, 0.07, 0.13], rot: [-0.5, 0, 0]}
+  pect:
+    material: fin
+    space: body
+    prims:
+      - ellipsoid: {c: [0.1, -0.08, 0.22], r: [0.012, 0.06, 0.09], rot: [0.4, 0, 0]}
+  sclera:
+    material: sclera
+    space: body
+    prims:
+      - sphere: {c: [0.1, 0.07, 0.3], r: 0.075}
+      - sphere: {c: [-0.1, 0.07, 0.3], r: 0.075}
+  eye:
+    material: eye
+    space: body
+    prims:
+      - sphere: {c: [0.16, 0.07, 0.32], r: 0.04}
+      - sphere: {c: [-0.16, 0.07, 0.32], r: 0.04}
+animations:
+  swim_school:
+    frames: 8
+    ms: 100
+    channels:
+      a1: "0.12*sin(p)"
+      a2: "0.22*sin(p - 0.9)"
+      a3: "0.34*sin(p - 1.8)"
+      bob: "0.01*sin(p)"
+  flee:
+    frames: 8
+    ms: 60
+    channels:
+      pitch: "0.18"
+      a1: "0.3*sin(2*p)"
+      a2: "0.5*sin(2*p - 0.9)"
+      a3: "0.7*sin(2*p - 1.8)"
+      bob: "0.0"
+  hide:
+    frames: 8
+    ms: 140
+    channels:
+      pitch: "-0.35"
+      bob: "-0.1"
+      a1: "0.03*sin(p)"
+      a2: "0.06*sin(p - 0.9)"
+      a3: "0.1*sin(p - 1.8)"
+  bigtail:
+    frames: 8
+    ms: 150
+    channels:
+      a1: "0.1*sin(p)"
+      a2: "0.3*sin(p - 1.3)"
+      a3: "0.5*sin(p - 2.5)"
+      bob: "0.015*sin(p - 1)"
