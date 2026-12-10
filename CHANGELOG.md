@@ -2,13 +2,19 @@
 
 MediaForge の変更の記録（新しい順）。0.33.24 までの各版は `docs/release-v*.md` にある。0.35.0 以降は版ごとの記録を `docs/release-v*.md` にも置く。
 
-## 未リリース
+## 0.36.0（2026-12-10）
+
+Anima 2B を手動で選んで使えるように（#691）し、JoyAI-Image-Edit-Plus 16B の画像編集を組み込んだ（#693）。版ごとの説明は `docs/release-v0.36.0.md`。
+
+### Anima 2B を available へ（#691）
+
+- R9700 の実測（Turbo 8 歩 1024² 約 16 秒・VRAM 約 15.7 GiB）を台帳へ入れ、state を available（manual_only は維持）にした。以前は experimental のため、manual で指名しても routing が model_unavailable で断っていた。
 
 ### JoyAI-Image-Edit-Plus 16B の組み込み
 
 - 専用 runtime `joyai-diffusers`（Diffusers 0.43.0・全行 sha256・Python 3.12）。導入は画面・`POST /api/v1/sprite/runtime/joyai-diffusers`・`./mf.sh env build joyai-diffusers` で同じ結果。未導入なら 503 `runtime_not_installed` に `install`。rocm-torch の固定（diffusers 0.40.0）は上げていない。
 - adapter: VAE の encode/decode だけ cuDNN を切る（1 枚目 7〜9 分の固まりを避ける）・出力は正方形 512/640/704/1024 へ寄せて外は断る・潜在 std の停滞（最後の歩で 0.83 以上）を失敗にする・既定は bf16 sequential offload（VRAM 9.4 GiB）。
-- 台帳: available・measured・manual_only。job の timeout は 10 分以上。詳細は `docs/release-v0.36.0.md`（下書き）。
+- 台帳: available・measured・manual_only。job の timeout は 10 分以上。詳細は `docs/release-v0.36.0.md`。
 
 ## 0.35.1（2026-12-09）
 

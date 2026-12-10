@@ -1,8 +1,9 @@
-# MediaForge 0.36.0（下書き）
+# MediaForge 0.36.0
 
-JoyAI-Image-Edit-Plus 16B で画像を編集できるようになりました（手動で選んだときだけ使います）。
+アニメ調の画像生成 Anima 2B と、画像編集 JoyAI-Image-Edit-Plus 16B を、手動で選んで使えるようになりました。
 
 ## できるようになったこと
+- Anima 2B（アニメ・イラスト向けの 2B）を、モデルを指名して使えます（R9700 で 1024²・Turbo 8 歩・約 16 秒・VRAM 約 15.7 GiB）。重みは非商用ライセンスのため同梱せず、ライセンスの同意の後に取得します。
 - 参照の絵（1〜6 枚）の顔・髪・装備を保ったまま、衣装・表情・背景だけを変えます（R9700 で 1024²・4 歩・約 45 秒）。
 - 専用の環境（JoyAI 用の Diffusers 0.43）を、画面の「道具を入れる」・`POST /api/v1/sprite/runtime/joyai-diffusers`・`./mf.sh env build joyai-diffusers` のどれからでも入れられます。既存の画像環境は変わりません。
 - 入れていないのに JoyAI を指名すると、job を作らずに 503 と入れ方を返します。
