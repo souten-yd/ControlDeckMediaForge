@@ -11,14 +11,27 @@ Scope: multi-reference editing only (one to six reference images). Mask-protecte
 outpainting and erasing already have FLUX.2 Klein paths; this adapter refuses them instead
 of approximating, so there is no second route for the same job.
 
-The transformer is 32.5 GB in bf16 and the Qwen3-VL-8B encoder 17.5 GB. On a 32 GB card the
-default is `cpu_offload` (whole components move to VRAM one at a time), optionally with
-int8 weights through optimum-quanto, the same switch the Klein adapter exposes.
+The transformer is 32.5 GB in bf16 and the Qwen3-VL-8B encoder 17.5 GB. `cpu_offload` has two
+shapes (measured on the R9700, 1024x1024, 2026-12-10, `docs/implementation-status.md`):
+
+- default, bf16 + sequential offload (layers stream to VRAM): VRAM 9.4 GiB, RAM 49 GB, 4 steps 53 s.
+- int8 weights (optimum-quanto) + model offload (whole components move): VRAM 28.8 GiB, RAM 64 GB,
+  the same speed and the same pictures. Chosen by `transformer_quantization="int8"`.
+
+Two failures were measured and are guarded here, both silent without the guard:
+
+1. The Wan VAE conv3d hangs 7-9 minutes in MIOpen on the first picture. cuDNN/MIOpen is switched off
+   only around VAE encode/decode and restored afterwards (switching it off everywhere makes the
+   transformer step more than 10x slower).
+2. Some output sizes give noise with no exception and no NaN (736 half broken, 768 pure noise;
+   512/640/704/1024 are fine). Output sizes are snapped to a verified bucket, anything else is refused,
+   and a denoising run whose latent std does not fall is failed instead of saved.
 """
 
 from __future__ import annotations
 
 import time
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
 
@@ -27,6 +40,76 @@ from PIL import Image
 from .base import ImageEditRequest, ImageGenerationRequest, ImageGenerationResult
 
 MAX_REFERENCES = 6
+
+# Output sides that were run end to end and gave a picture (square only; other aspect ratios are not
+# measured). 736 is half broken and 768 is noise, so they are not in the set. A side within
+# SNAP_TOLERANCE of a verified size is moved to it; anything else is refused.
+VERIFIED_SIZES = (512, 640, 704, 1024)
+SNAP_TOLERANCE = 32
+
+# Per-step latent std: a healthy run falls from about 0.85 to 0.64-0.77; a broken size stays at
+# 0.83-0.86. At the last step a std at or above this value means the denoising did not progress.
+# Fewer steps than MIN_STEPS_FOR_STAGNATION do not move far enough to tell the two apart.
+STAGNATION_STD = 0.83
+MIN_STEPS_FOR_STAGNATION = 4
+
+
+class JoyAIOutputSizeError(ValueError):
+    """The requested output size is not one of the verified buckets."""
+
+
+class JoyAIStagnationError(RuntimeError):
+    """The denoising latents did not settle: the picture would be noise."""
+
+
+def snap_output_size(width: int, height: int) -> tuple[int, int]:
+    """Move a requested size to a verified bucket, or refuse it."""
+
+    def snap(value: int) -> int | None:
+        nearest = min(VERIFIED_SIZES, key=lambda size: abs(size - value))
+        return nearest if abs(nearest - value) <= SNAP_TOLERANCE else None
+
+    snapped = (snap(width), snap(height))
+    if None in snapped or snapped[0] != snapped[1]:
+        raise JoyAIOutputSizeError(
+            f"JoyAI output {width}x{height} is not a verified size; use a square of "
+            + ", ".join(str(size) for size in VERIFIED_SIZES)
+        )
+    return snapped[0], snapped[1]  # type: ignore[return-value]
+
+
+def check_denoising(stds: list[float], steps: int) -> None:
+    """Fail a run whose per-step latent std never came down (see STAGNATION_STD)."""
+    if steps < MIN_STEPS_FOR_STAGNATION or not stds:
+        return
+    if stds[-1] >= STAGNATION_STD:
+        raise JoyAIStagnationError(
+            f"JoyAI latents did not settle (std {stds[-1]:.3f} >= {STAGNATION_STD} at the last step); "
+            "the output would be noise, so it was discarded"
+        )
+
+
+@contextmanager
+def cudnn_disabled(cudnn: Any):
+    """Switch cuDNN/MIOpen off for the block and restore the previous value, also on an exception."""
+    previous = cudnn.enabled
+    cudnn.enabled = False
+    try:
+        yield
+    finally:
+        cudnn.enabled = previous
+
+
+def guard_vae(vae: Any, cudnn: Any) -> None:
+    """Wrap VAE encode/decode in `cudnn_disabled` (Wan VAE conv3d hangs in MIOpen for 7-9 minutes)."""
+    for name in ("encode", "decode"):
+        original = getattr(vae, name)
+
+        def guarded(*args: Any, __original: Any = original, **kwargs: Any) -> Any:
+            with cudnn_disabled(cudnn):
+                return __original(*args, **kwargs)
+
+        setattr(vae, name, guarded)
 
 
 class DiffusersJoyImageEditPlusAdapter:
@@ -53,9 +136,13 @@ class DiffusersJoyImageEditPlusAdapter:
         self.transformer_quantization = transformer_quantization
         self.guidance_scale = guidance_scale
         self.negative_prompt = negative_prompt
+        # bf16 streams layers (9.4 GiB VRAM); int8 weights cannot, so they move whole components.
+        quantized = "int8" in (text_encoder_quantization, transformer_quantization)
+        self.offload_shape = "model" if quantized else "sequential"
         self.pipeline: Any | None = None
         self.load_sec: float | None = None
         self.last_generation_sec: float | None = None
+        self.last_latent_std: float | None = None
         self.placement: dict[str, Any] = {}
 
     @property
@@ -84,8 +171,12 @@ class DiffusersJoyImageEditPlusAdapter:
             self._quantize(pipeline.transformer)
         if self.text_encoder_quantization == "int8":
             self._quantize(pipeline.text_encoder)
+        guard_vae(pipeline.vae, torch.backends.cudnn)
         if self.device_mode == "cpu_offload":
-            pipeline.enable_model_cpu_offload()
+            if self.offload_shape == "sequential":
+                pipeline.enable_sequential_cpu_offload()
+            else:
+                pipeline.enable_model_cpu_offload()
         else:
             pipeline.to("cuda")
         pipeline.set_progress_bar_config(disable=True)
@@ -94,6 +185,7 @@ class DiffusersJoyImageEditPlusAdapter:
             "component_devices": {"text_encoder": "cpu_offload" if self.device_mode == "cpu_offload" else "cuda",
                                   "transformer": "cpu_offload" if self.device_mode == "cpu_offload" else "cuda",
                                   "vae": "cpu_offload" if self.device_mode == "cpu_offload" else "cuda"},
+            "offload_shape": self.offload_shape if self.device_mode == "cpu_offload" else "none",
             "device_maps": {}, "offload_hooks": [], "non_gpu_devices": {}, "non_gpu_map_targets": [],
         }
         self.pipeline = pipeline
@@ -120,24 +212,34 @@ class DiffusersJoyImageEditPlusAdapter:
             raise ValueError("JoyAI requires one to six reference images")
         if request.width % 16 or request.height % 16:
             raise ValueError("JoyAI output dimensions must be multiples of 16")
+        width, height = snap_output_size(request.width, request.height)
         import torch
 
         self.load()
         assert self.pipeline is not None
         images = [self._open(path, "reference") for path in paths]
         generator = torch.Generator(device="cpu").manual_seed(request.seed)
+        stds: list[float] = []
+
+        def observe(_pipeline: Any, _step: int, _timestep: Any, kwargs: dict[str, Any]) -> dict[str, Any]:
+            stds.append(float(kwargs["latents"].float().std()))
+            return kwargs
+
         started = time.perf_counter()
         try:
             result = self.pipeline(
                 images=images, prompt=request.prompt, negative_prompt=self.negative_prompt or None,
-                height=request.height, width=request.width, num_inference_steps=request.steps,
+                height=height, width=width, num_inference_steps=request.steps,
                 guidance_scale=self.guidance_scale, generator=generator,
+                callback_on_step_end=observe, callback_on_step_end_tensor_inputs=["latents"],
             )
+            check_denoising(stds, request.steps)
             image = result.images[0].convert("RGBA")
         finally:
             torch.cuda.synchronize()
             torch.cuda.empty_cache()
         self.last_generation_sec = time.perf_counter() - started
+        self.last_latent_std = stds[-1] if stds else None
         request.output_path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
         image.save(request.output_path, format="PNG")
-        return ImageGenerationResult(output_path=request.output_path, seed=request.seed)
+        return ImageGenerationResult(output_path=request.output_path, seed=request.seed, width=width, height=height)

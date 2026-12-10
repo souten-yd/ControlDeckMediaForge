@@ -700,7 +700,7 @@
       "media_types": [
         "image"
       ],
-      "description": "最大 6 枚の参照画像から編集する 16B（Apache-2.0）。キャラの差分・変種向け。bf16 で約 50GB のため外部（HF cache）として扱い、ROCm の cpu_offload＋int8 で動かす計画。R9700 での時間・VRAM は未測定。",
+      "description": "最大 6 枚の参照画像から編集する 16B（Apache-2.0）。キャラの差分・変種向け。bf16 で約 50GB のため外部（HF cache）として扱う。専用 runtime（joyai-diffusers・Diffusers 0.43）で、既定は bf16 の sequential offload。R9700 の実測（1024²・4 歩）は VRAM 9.4 GiB・RAM 49GB・1 枚 約 45〜84 秒。出力は 512・640・704・1024 の正方形だけ（他は断る）。",
       "approx_download_bytes": 50315602038,
       "source": {
         "kind": "huggingface",
@@ -723,7 +723,7 @@
       "supports_reference_strength": false,
       "recommended_profiles": [],
       "gated": false,
-      "license_notice": "Apache-2.0（公式カードに記載）。ROCm/gfx1201 での動作は未検証。"
+      "license_notice": "Apache-2.0（公式カードに記載）。ROCm/gfx1201（R9700）で動作を実測済み（2026-12-10）。"
     }
   ]
 }

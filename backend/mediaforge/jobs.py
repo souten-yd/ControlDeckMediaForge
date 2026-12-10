@@ -45,7 +45,7 @@ from .m5_companion import (
 from .models import ModelDescriptor, ModelRegistry, ModelRegistryError
 from .models.generation_defaults import normalize_base_model, snap_to_native
 from .outpaint import outpaint_plan, validate_outpaint
-from .models.adapters import NATIVE_VULKAN_ADAPTERS, VIDEO_ADAPTERS, runtime_installed, with_runtime_availability
+from .models.adapters import JOYAI_ADAPTER, JOYAI_MIN_TIMEOUT_SEC, NATIVE_VULKAN_ADAPTERS, VIDEO_ADAPTERS, runtime_installed, with_runtime_availability
 from .paths import contained
 from .profiles import profile_prompt
 from .reference_set import (
@@ -217,6 +217,7 @@ class JobManager:
         model_store_root: Path | None = None,
         hf_home: Path | None = None,
         image_runtime_python: Path | None = None,
+        joyai_runtime_python: Path | None = None,
         video_runtime_python: Path | None = None,
         native_media_runtime_root: Path | None = None,
         native_vulkan_runtime_root: Path | None = None,
@@ -238,6 +239,8 @@ class JobManager:
         self.model_store_root = model_store_root
         self.hf_home = hf_home
         self.image_runtime_python = image_runtime_python
+        # JoyAI は Diffusers 0.43 が要る。rocm-torch（0.40 固定）とは別の venv で走らせる。
+        self.joyai_runtime_python = joyai_runtime_python
         self.video_runtime_python = video_runtime_python
         self.native_media_runtime_root = native_media_runtime_root
         self.native_vulkan_runtime_root = native_vulkan_runtime_root
@@ -2434,6 +2437,10 @@ class JobManager:
                 if self.image_runtime_python is None or not self.image_runtime_python.is_file():
                     raise WorkerFailure("worker_not_installed", "image runtime is not installed")
                 executable = self.image_runtime_python
+                if selected.runtime_adapter == JOYAI_ADAPTER:
+                    if self.joyai_runtime_python is None or not self.joyai_runtime_python.is_file():
+                        raise WorkerFailure("worker_not_installed", "JoyAI runtime is not installed (./mf.sh env build joyai-diffusers)")
+                    executable = self.joyai_runtime_python
                 module = "worker_packs.image.worker"
                 if selected.runtime_adapter in NATIVE_VULKAN_ADAPTERS:
                     if not runtime_installed(selected.runtime_adapter, vulkan_root=self.native_vulkan_runtime_root):
@@ -2479,6 +2486,9 @@ class JobManager:
                 self.worker_timeout_sec,
                 self._expected_runtime_sec(job, selected) * 3 + 30,
             )
+            if selected.runtime_adapter == JOYAI_ADAPTER:
+                # 初回は 50GB の重みの読み込みに数分、1 歩が約 9 秒（実測）。短い設定でも 10 分は待つ。
+                timeout_sec = max(timeout_sec, JOYAI_MIN_TIMEOUT_SEC)
         # 同じ worker を続けて使うときだけ使い回す。環境変数は model や配置の指定を
         # 含むので、署名に入れて違えば作り直す。
         # 置き場所も署名に入れる。VRAM に載せたままのプロセスを host 配置の

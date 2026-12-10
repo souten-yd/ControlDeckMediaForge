@@ -59,6 +59,10 @@ VIDEO_ADAPTERS = frozenset({
     "native.wan2.2",
 })
 
+# Diffusers 0.43 の専用 runtime（runtimes/joyai-diffusers）で走る adapter。他の diffusers 系は rocm-torch。
+JOYAI_ADAPTER = "diffusers.joyimage-edit-plus"
+JOYAI_MIN_TIMEOUT_SEC = 600.0
+
 RUNNABLE_ADAPTERS = IMAGE_ADAPTERS | VIDEO_ADAPTERS | MATTING_ADAPTERS
 
 

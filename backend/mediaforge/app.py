@@ -358,6 +358,7 @@ def create_app(
         model_store_root=resolved.model_store_root,
         hf_home=resolved.hf_home,
         image_runtime_python=resolved.image_runtime_python,
+        joyai_runtime_python=sprite_runtime.joyai_python(),
         video_runtime_python=resolved.video_runtime_python,
         native_media_runtime_root=resolved.native_media_runtime_root,
         native_vulkan_runtime_root=resolved.native_vulkan_runtime_root,
@@ -915,6 +916,15 @@ def create_app(
             return {"state": "available", "implementation": "fake", "confidence": "low", "local_only": True}
         return {"state": "unavailable", "reason": "capability_not_installed", "local_only": True}
 
+    def require_model_runtime(value: JobRequest) -> None:
+        """別の runtime が要るモデルを名指しした要求は、未導入なら 503 と入れ方で断る（job を作ってから落とさない）。"""
+        tool = sprite_runtime.runtime_for_model(value.model_id)
+        if tool is not None and sprite_runtime.status_of(tool) != "ready":
+            raise HTTPException(status_code=503, detail={
+                "code": "runtime_not_installed", "install": sprite_runtime.install_hint(tool),
+                "hint": "install it from the 2D game assets screen (道具を入れる), POST /api/v1/sprite/runtime/" + tool
+                        + " or run ./mf.sh env build " + tool})
+
     async def submit_hosted(
         value: JobRequest,
         identity: HostIdentity,
@@ -926,6 +936,7 @@ def create_app(
         missing = {"jobs.write", "resources.acquire"} - identity.granted_capabilities
         if missing:
             raise HTTPException(status_code=403, detail={"code": "host_capability_not_granted"})
+        require_model_runtime(value)
         try:
             value = apply_asset_brief(value)
         except AssetBriefError as exc:
@@ -1986,6 +1997,7 @@ def create_app(
 
     @app.post("/api/v1/jobs", status_code=202)
     async def create_job(job_request: JobRequest, response: Response) -> dict[str, Any]:
+        require_model_runtime(job_request)
         try:
             job_request = apply_asset_brief(job_request)
         except AssetBriefError as exc:

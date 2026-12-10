@@ -12,8 +12,9 @@ def test_status_lists_both_tools_with_what_they_unlock(monkeypatch, tmp_path: Pa
     monkeypatch.setattr(sprite_runtime, "NODE_ROOT", tmp_path / "node")
     monkeypatch.setattr(sprite_runtime, "KILN_ROOT", tmp_path / "kiln")
     monkeypatch.setattr(sprite_runtime, "SAM3_ROOT", tmp_path / "sam3")
+    monkeypatch.setattr(sprite_runtime, "JOYAI_ROOT", tmp_path / "joyai")
     found = {item["id"]: item for item in sprite_runtime.status()}
-    assert set(found) == {"node", "spritekiln", "sam3"}
+    assert set(found) == {"node", "spritekiln", "sam3", "joyai-diffusers"}
     assert found["sam3"]["state"] == "missing" and found["sam3"]["cli"] == "./mf.sh sam3 build"
     assert found["node"]["state"] == "missing" and found["node"]["tools"] == ["media.sprite.vfx"]
     assert found["spritekiln"]["tools"] == ["media.sprite.model"]
@@ -54,7 +55,7 @@ def test_install_routes_validate_the_tool_and_report_state(monkeypatch, tmp_path
         reply = client.post("/workspace-api/sprites/runtime_install", json={"tool": "spritekiln"})
         assert reply.status_code == 200 and started == ["node", "spritekiln"]
         assert client.post("/workspace-api/sprites/runtime_install", json={"tool": "x"}).status_code == 422
-        assert {t["id"] for t in client.post("/workspace-api/sprites/options", json={}).json()["tools"]} == {"node", "spritekiln", "sam3"}
+        assert {t["id"] for t in client.post("/workspace-api/sprites/options", json={}).json()["tools"]} == {"node", "spritekiln", "sam3", "joyai-diffusers"}
 
 
 def test_spritekiln_requirements_are_hash_pinned_and_installed_with_require_hashes() -> None:
@@ -69,4 +70,4 @@ def test_spritekiln_requirements_are_hash_pinned_and_installed_with_require_hash
     for line in logical:
         assert re.match(r"^[A-Za-z0-9_.-]+==[0-9][^ ]* ", line), line
         assert re.search(r"--hash=sha256:[0-9a-f]{64}", line), line
-    assert "--require-hashes" in inspect.getsource(sprite_runtime._install_spritekiln)
+    assert "--require-hashes" in inspect.getsource(sprite_runtime._install_venv)

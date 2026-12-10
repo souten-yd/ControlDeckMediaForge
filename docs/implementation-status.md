@@ -1,5 +1,27 @@
 # Media Forge implementation status
 
+## 2026-12-10 JoyAI-Image-Edit-Plus 16B の組み込み（PR・branch feat/joyai-integrate）
+
+実機評価（`~/ControlDeck-評価/2026-12-10-JoyAI/`）の結果を MediaForge に入れた。設計は `docs/design-sprite-forge-diffusion.md` §3.1、使い方は `docs/game2d-howto.md`。
+- 専用 runtime `joyai-diffusers`（Python 3.12・torch 2.10.0+rocm7.2.1・diffusers 0.43.0・transformers 5.15.1・optimum-quanto 0.2.7。全行 sha256）。
+  `sprite_runtime.py` の `_install_venv` 1 つで、画面（道具を入れる）・`POST /api/v1/sprite/runtime/joyai-diffusers`・`./mf.sh env build joyai-diffusers` が同じ結果になる。
+  JoyAI の worker は jobs.py がこの venv の python で起動する（rocm-torch は触らない）。未導入で JoyAI を名指しすると 503 `runtime_not_installed` + `install`。
+- adapter（`diffusers_joyimage.py`）: VAE encode/decode だけ cuDNN を切る・出力を 512/640/704/1024 の正方形へ寄せて外は断る・最後の歩の潜在 std が 0.83 以上なら失敗・
+  既定は bf16 sequential offload（int8 は model offload）。worker は adapter が返した実寸（`result.width/height`）を出力に書く。job の timeout は 10 分以上。
+- 台帳: state=available・measurement_confidence=measured・manual_only のまま。measurements は下の実測。
+
+実機（R9700・本番 feature-data の runtimes に導入した venv・adapter 経由・参照は 1024² の人物 1 枚・seed 42・Qwen 系の大きな LLM は載っていない）:
+- 導入: 本番の `runtimes/joyai-diffusers`（4.5 GB）を `sprite_runtime.install("joyai-diffusers")` で作成。`--require-hashes` で 36 秒（pip cache 有）。import 確認（ROCm の torch・diffusers 0.43.0・`JoyImageEditPlusPipeline`）合格。
+- 1024²・4 歩: 初回 83.7 秒（重みの読み込みを含む）、2 枚目 45.3 秒。VRAM 確保のピーク 9.42 GiB（割り当て 8.55 GiB）、RSS ピーク 48.9 GiB。最後の歩の潜在 std 0.761。出力は参照の顔・髪・ヘッドセットを保ち、衣装だけ白衣と赤いセーターに変わった。
+- 検知の実地: 大きさの寄せを外して 768 を通すと std 0.844 で `JoyAIStagnationError`（保存されない）。768 を通常経路で頼むと 4 つの大きさを示して拒否。736 は 704 へ寄り、std 0.734 で正常。
+- cuDNN は 1 枚の後も `enabled=True` に戻っている。
+- 補足: MIOpen のユーザー DB の置き場（`MIOPEN_USER_DB_PATH`）の**ディレクトリが無い**と、transformer の patch embedding の conv3d が `invalid configuration argument` で落ちた。ディレクトリを作れば空の DB でも通る（初回 173 秒・探索込み）。本番は launcher が `mkdir -p` するので問題にならない。
+
+NOT TESTED:
+- 参照 2 枚以上、縦横が違う出力の大きさ（断るだけ）、4 歩と 20 歩の客観比較、int8 経路の adapter 経由（評価では動作確認済み）。
+- 本番の MediaForge を再起動しての画面・HTTP 経由の 1 枚（再起動は司令塔の判断。この PR の版が入ってから）。
+- 他のモデル（klein 等）を Diffusers 0.43 で動かす確認（本流の固定は上げていない）。
+
 ## 2026-12-08 0.35.0 ゲーム素材（2D）の道具一式（Release 済み・#669〜#681）
 
 PR #669〜#681 で入った物。GPU を使うのは生成（klein の `image.generate`・`image.edit`）だけで、後処理・VFX・SpriteKiln・関門・SAM は CPU。

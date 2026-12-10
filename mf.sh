@@ -463,12 +463,25 @@ build_spritekiln_runtime() {
   info "$version ($(directory_bytes "$root/.venv") bytes)"
 }
 
+build_joyai_runtime() {
+  # JoyAI-Image-Edit-Plus 用（Diffusers 0.43・ROCm PyTorch）。pip の固定は runtimes/joyai-diffusers/requirements.txt。
+  # 画面・HTTP の導入（sprite_runtime.py）と同じ requirements・同じ確認で、同じ venv ができる。
+  local root="$RUNTIME_ROOT/joyai-diffusers"
+  "$PYTHON_BIN" -c 'import sys; raise SystemExit(0 if sys.version_info[:2] == (3, 12) else 1)' \
+    || die "joyai-diffusers needs Python 3.12 (the pinned wheels are cp312)"
+  ensure_env "$root/.venv" "$root/requirements.txt" "joyai-diffusers runtime" verbose || die "failed to build joyai-diffusers runtime"
+  "$root/.venv/bin/python" -I -c "import torch, diffusers, optimum.quanto; assert torch.version.hip, 'torch is not a ROCm build'; assert diffusers.__version__ == '0.43.0'; diffusers.JoyImageEditPlusPipeline" \
+    || die "the installed joyai-diffusers environment failed its import check"
+  info "joyai-diffusers ready ($(directory_bytes "$root/.venv") bytes)"
+}
+
 build_runtime() {
   local name="$1" root requirements description estimate required available before_cache after_cache started elapsed size
   root="$RUNTIME_ROOT/$name"
   requirements="$root/requirements.txt"
   [ -d "$root" ] || die "unknown runtime: $name"
   if [ "$name" = spritekiln ]; then build_spritekiln_runtime; return; fi
+  if [ "$name" = joyai-diffusers ]; then build_joyai_runtime; return; fi
   [ -f "$root/runtime.conf" ] || die "runtime metadata is missing: $name"
   # shellcheck disable=SC1090
   source "$root/runtime.conf"
