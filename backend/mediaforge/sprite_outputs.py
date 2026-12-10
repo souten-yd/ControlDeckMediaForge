@@ -261,17 +261,25 @@ def render_vfx_assets(store: Any, request: Any) -> dict[str, Any]:
             out_dir=Path(tmp) / "out", preset=request.preset, source=request.source,
             size=tuple(request.size) if request.size else None, frames=request.frames, gif=False)
         images, durations = vfx.load_frames(result)
+        atlas_names = list(json.loads(result.atlas.read_text(encoding="utf-8"))["frames"]) if request.is_autotile else None
+        # 配る物は一時フォルダが消える前に読む（試験マップ・マスク表・.tsx・.tres・タイルのシート）
+        tile_files = {member: path.read_bytes() for member, path in result.autotile_files.items()}
+    if request.ramp:
+        images = vfx.apply_ramp(images, request.ramp)
     sprite = request.sprite or SpriteSettings()
     outputs = request.effective_outputs(len(images))
     if request.sprite is None:
         # 指定が無ければ Pixelbolt の絵をそのまま渡す（縮めない・色を変えない）。
         built = build_outputs(images, name=request.name, sprite=sprite, animation=request.animation,
-                              outputs=outputs, already_processed=True, durations_ms=durations)
+                              outputs=outputs, already_processed=True, durations_ms=durations, names=atlas_names)
     else:
         # 指定があれば共通の整形（パレット固定・大きさ）を通す。VFX の絵は格子の検出を要さない。
         shaped = sprite.model_copy(update={"grid_pitch": 0.0 if sprite.grid_pitch is None else sprite.grid_pitch})
         built = build_outputs(images, name=request.name, sprite=shaped, animation=request.animation,
                               outputs=outputs, durations_ms=durations)
+    built.extras.update(tile_files)  # autotile のとき: zip の autotile/ に入る
+    if tile_files:
+        built.report["autotile"] = {"files": sorted(tile_files)}
     built.report["vfx"] = {"preset": request.preset, "name": result.name, "size": [result.width, result.height],
                            "frames": result.frames, "pixelbolt_warnings": result.warnings,
                            "pixelbolt_check": result.check}
@@ -284,8 +292,9 @@ def render_vfx_assets(store: Any, request: Any) -> dict[str, Any]:
         store, built, request=job_request, parent_asset_ids=[], operation="sprite.vfx",
         intent=job_request.intent, model_id="media-forge/pixelbolt",
         parameters={"preset": request.preset, "source": request.source, "size": request.size,
-                    "frames": request.frames, "outputs": outputs},
-        extra_postprocessing=["vfx.pixelbolt"],
+                    "frames": request.frames, "outputs": outputs, "ramp": request.ramp},
+        extra_postprocessing=["vfx.pixelbolt", *(["vfx.ramp"] if request.ramp else []),
+                              *(["vfx.autotile"] if tile_files else [])],
     )
 
 
@@ -392,6 +401,49 @@ def build_model_outputs(request: Any) -> tuple[BuiltOutputs, list[str], str]:
     if not checks:
         checks = [{"validator": "spritekiln.qa", "status": "passed"}]
     return BuiltOutputs(primary, primary_name, extras, report, checks, aseprite), outputs, name
+
+
+def compare_model_assets(store: Any, request: Any) -> dict[str, Any]:
+    """モデルの描画を参照画像と並べた比較シート（PNG）を asset にする。IoU と所見は返事と provenance に残す。"""
+    from . import sprite_model
+
+    try:
+        asset = store.get_asset(request.reference_asset_id)
+        path = store.asset_path(request.reference_asset_id)
+    except KeyError as exc:
+        raise pa.PixelArtError("asset_not_found", request.reference_asset_id) from exc
+    if not asset.mime_type.startswith("image/"):
+        raise pa.PixelArtError("invalid_sprite_request", f"{request.reference_asset_id} は画像ではない")
+    with Image.open(path) as opened:
+        opened.load()
+        if max(opened.size) > 4096:
+            raise pa.PixelArtError("invalid_sprite_request", "参照画像が大きすぎる（4096px まで）")
+        buffer = io.BytesIO()
+        opened.convert("RGBA").save(buffer, format="PNG")
+    result = sprite_model.compare(
+        request.yaml, buffer.getvalue(), direction=request.direction,
+        animation=request.animations[0] if request.animations else None, frame=request.frame,
+        pitch_correction=request.pitch_correction)
+    name = request.name or "model"
+    report = {"iou": result["iou"], "direction": request.direction, "pitch_correction": request.pitch_correction,
+              "compare": result["report"], "notes": result["text"], "warnings": []}
+    built = BuiltOutputs(result["png"], f"{name}_compare_{request.direction}.png", {}, report, [], None)
+    job_request = JobRequest(
+        operation="image.generate", intent=f"Sprite model compare: {name}", inputs=[],
+        constraints={"sprite_model_compare": {"direction": request.direction,
+                                              "pitch_correction": request.pitch_correction}},
+    )
+    reply = publish(
+        store, built, request=job_request, parent_asset_ids=[request.reference_asset_id],
+        operation="sprite.model.compare", intent=job_request.intent, model_id="media-forge/spritekiln",
+        parameters={"yaml": request.yaml, "direction": request.direction, "frame": request.frame,
+                    "animations": request.animations, "pitch_correction": request.pitch_correction,
+                    "spritekiln_version": sprite_model.EXPECTED_VERSION},
+        extra_postprocessing=["model.spritekiln.compare"],
+    )
+    reply["iou"] = result["iou"]
+    reply["notes"] = result["text"]
+    return reply
 
 
 def render_model_assets(store: Any, request: Any) -> dict[str, Any]:

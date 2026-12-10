@@ -1,0 +1,296 @@
+{
+  "format": "pixelforge-fx",
+  "version": 1,
+  "name": "bubble-pop",
+  "width": 40,
+  "height": 40,
+  "anchor": [
+    20,
+    20
+  ],
+  "palette": {
+    "B": "#5a5a5a",
+    "C": "#929292",
+    "E": "#cfcfcf",
+    "W": "#ffffff"
+  },
+  "symbols": {
+    "shard": [
+      "EW",
+      "CE"
+    ],
+    "shard-c": [
+      "CE"
+    ],
+    "bit": [
+      "W"
+    ],
+    "bit-e": [
+      "E"
+    ],
+    "glint": [
+      ".W",
+      "WW",
+      "W."
+    ]
+  },
+  "effects": {
+    "bubble-pop": {
+      "frames": 10,
+      "duration": [
+        70,
+        70,
+        60,
+        45,
+        45,
+        55,
+        65,
+        75,
+        85,
+        95
+      ],
+      "seed": 5,
+      "looks": {
+        "rim": {
+          "colors": [
+            "C",
+            "E",
+            "W"
+          ],
+          "thresholds": [
+            0.2,
+            0.5,
+            0.85
+          ]
+        },
+        "film": {
+          "colors": [
+            "B",
+            "C"
+          ],
+          "thresholds": [
+            0.15,
+            0.6
+          ],
+          "dither": 0.7
+        },
+        "flash": {
+          "colors": [
+            "E",
+            "W"
+          ],
+          "thresholds": [
+            0.3,
+            0.7
+          ]
+        }
+      },
+      "layers": [
+        {
+          "kind": "burst",
+          "look": "film",
+          "at": [
+            20,
+            20
+          ],
+          "frames": [
+            0,
+            3
+          ],
+          "radius": [
+            9,
+            11,
+            12
+          ],
+          "hole": 0.55,
+          "noise": 0.1,
+          "power": [
+            0.8,
+            0.9,
+            0.6
+          ]
+        },
+        {
+          "kind": "ring",
+          "look": "rim",
+          "at": [
+            20,
+            20
+          ],
+          "frames": [
+            0,
+            3
+          ],
+          "radius": [
+            10,
+            11,
+            12
+          ],
+          "width": [
+            2,
+            1.6,
+            1.2
+          ],
+          "power": [
+            1.4,
+            1.4,
+            1.2
+          ],
+          "noise": 0.05
+        },
+        {
+          "kind": "ring",
+          "look": "rim",
+          "at": [
+            20,
+            20
+          ],
+          "frames": [
+            3,
+            6
+          ],
+          "radius": [
+            12,
+            15,
+            17
+          ],
+          "width": [
+            2,
+            1.4,
+            1
+          ],
+          "noise": [
+            0.3,
+            0.6,
+            0.85
+          ],
+          "scale": 3,
+          "power": [
+            1.4,
+            1,
+            0.55
+          ]
+        },
+        {
+          "kind": "star",
+          "look": "flash",
+          "at": [
+            20,
+            20
+          ],
+          "frames": [
+            3,
+            6
+          ],
+          "radius": [
+            6,
+            10,
+            5
+          ],
+          "points": 8,
+          "ratio": 0.4,
+          "width": [
+            2,
+            1.2
+          ],
+          "core": [
+            2,
+            0
+          ],
+          "power": [
+            1.4,
+            1,
+            0.5
+          ]
+        }
+      ],
+      "emitters": [
+        {
+          "name": "shards",
+          "at": [
+            20,
+            20
+          ],
+          "ring": {
+            "radius": [
+              10,
+              12
+            ],
+            "outward": true
+          },
+          "burst": 12,
+          "start": 3,
+          "angle": [
+            -12,
+            12
+          ],
+          "speed": [
+            1.4,
+            2.6
+          ],
+          "drag": 0.14,
+          "gravity": [
+            0,
+            0.05
+          ],
+          "life": [
+            5,
+            6
+          ],
+          "shapes": [
+            [
+              "shard"
+            ],
+            [
+              "shard-c"
+            ],
+            [
+              "bit"
+            ],
+            [
+              "bit-e"
+            ]
+          ],
+          "dissolve": 0.5
+        },
+        {
+          "name": "mist",
+          "at": [
+            20,
+            20
+          ],
+          "ring": {
+            "radius": [
+              6,
+              11
+            ]
+          },
+          "burst": 8,
+          "start": 4,
+          "angle": [
+            0,
+            360
+          ],
+          "speed": [
+            0.3,
+            0.9
+          ],
+          "drag": 0.1,
+          "life": [
+            4,
+            5
+          ],
+          "shapes": [
+            [
+              "bit-e"
+            ],
+            [
+              "bit"
+            ]
+          ],
+          "dissolve": 0.6
+        }
+      ]
+    }
+  }
+}

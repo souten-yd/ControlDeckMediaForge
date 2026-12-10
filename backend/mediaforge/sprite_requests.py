@@ -80,6 +80,13 @@ class SpriteVfxRequest(BaseModel):
     sprite: SpriteSettings | None = None
     animation: AnimationSettings = Field(default_factory=AnimationSettings)
     outputs: list[OutputKind] | None = Field(default=None, max_length=5)
+    # 出力の色を輝度で段に割り当てて塗り替える（暗い→明るい）。世界のパレットへ 1 回で揃える。
+    ramp: list[Annotated[str, Field(pattern=r"^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6})$")]] | None = Field(
+        default=None, min_length=2, max_length=16)
+
+    @property
+    def is_autotile(self) -> bool:
+        return isinstance(self.source, dict) and self.source.get("format") == "pixelforge-autotile"
 
     @model_validator(mode="after")
     def one_source(self) -> "SpriteVfxRequest":
@@ -87,6 +94,8 @@ class SpriteVfxRequest(BaseModel):
             return self
         if (self.preset is None) == (self.source is None):
             raise ValueError("give exactly one of preset or source (or list=true)")
+        if self.is_autotile and (self.ramp is not None or self.size is not None or self.frames is not None):
+            raise ValueError("an autotile source takes no ramp, size or frames (colors and tile are in the source)")
         if self.size is not None and not all(1 <= v <= 256 for v in self.size):
             raise ValueError("size must be [width, height] within 1..256")
         return self
@@ -94,6 +103,8 @@ class SpriteVfxRequest(BaseModel):
     def effective_outputs(self, frame_count: int) -> list[str]:
         if self.outputs:
             return list(dict.fromkeys(self.outputs))
+        if self.is_autotile:
+            return ["sheet"]  # タイル 47 種 x 変種を GIF で動かしても意味が無い
         return ["png"] if frame_count == 1 else ["sheet", "gif"]
 
 
@@ -103,7 +114,7 @@ class SpriteModelRequest(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
 
-    op: Literal["validate", "render", "review", "schema", "examples"]
+    op: Literal["validate", "render", "review", "schema", "examples", "compare"]
     yaml: str | None = Field(default=None, max_length=128 * 1024)
     directions: list[Literal["s", "se", "e", "ne", "n", "nw", "w", "sw"]] | None = Field(default=None, min_length=1, max_length=8)
     animations: list[str] | None = Field(default=None, min_length=1, max_length=24)
@@ -113,11 +124,20 @@ class SpriteModelRequest(BaseModel):
     topic: str | None = Field(default=None, max_length=40)
     example: str | None = Field(default=None, max_length=60)
     outputs: list[OutputKind] | None = Field(default=None, max_length=5)
+    # op=compare: 参照画像（asset）とモデルの描画を並べる。比率の補正（人型の正面図向け）は既定で入る。
+    reference_asset_id: str | None = Field(default=None, pattern=r"^asset_[0-9a-f]{32}$")
+    direction: Literal["s", "se", "e", "ne", "n", "nw", "w", "sw"] = "e"
+    frame: int | None = Field(default=None, ge=0, le=999, strict=True)
+    pitch_correction: bool = True
 
     @model_validator(mode="after")
     def needs(self) -> "SpriteModelRequest":
-        if self.op in ("validate", "render", "review") and not (self.yaml and self.yaml.strip()):
+        if self.op in ("validate", "render", "review", "compare") and not (self.yaml and self.yaml.strip()):
             raise ValueError(f"{self.op} needs yaml")
+        if self.op == "compare" and not self.reference_asset_id:
+            raise ValueError("compare needs reference_asset_id")
+        if self.op == "compare" and self.animations and len(self.animations) != 1:
+            raise ValueError("compare takes at most one animation")
         if self.animations and any(not re.fullmatch(r"[A-Za-z0-9_-]{1,40}", a) for a in self.animations):
             raise ValueError("animation names must be plain names")
         return self

@@ -133,6 +133,62 @@ def test_vfx_list_and_render_through_the_same_output_stage(tmp_path: Path):
         assert provenance["operation"] == "sprite.vfx" and "vfx.pixelbolt" in provenance["postprocessing"]
 
 
+@needs_node
+def test_vfx_autotile_delivers_testmap_masks_tsx_and_tres_in_the_zip(tmp_path: Path):
+    """目的: autotile の source を渡すと、frames のシートに加えて試験マップ・マスク表・Tiled .tsx・Godot .tres が
+    zip の autotile/ に入って返る（ChaosDiving が CLI を直接呼んで代用していた不足）。"""
+    ground = json.loads((_vfx.PIXELBOLT_CLI.parents[1] / "examples" / "ground.autotile.json").read_text())
+    client, headers, _ = host_client(tmp_path)
+    with client:
+        response = client.post("/addon/v1/agent/sprite/vfx", json={"input": {"source": ground, "name": "ground"}}, headers=headers)
+        assert response.status_code == 200, response.text
+        body = response.json()
+        assert len(body["asset_ids"]) == 2
+        bundle = zipfile.ZipFile(io.BytesIO(client.get(f"/api/v1/assets/{body['asset_ids'][1]}/content").content))
+        members = set(bundle.namelist())
+        assert {"autotile/testmap.png", "autotile/masks.json", "autotile/ground.tsx", "autotile/ground.tileset.tres",
+                "autotile/ground.png", "ground.json"} <= members
+        assert "ground.gif" not in members  # タイルを GIF で動かさない
+        sheet = json.loads(bundle.read("ground.json"))
+        assert sheet["frames"][0]["filename"].startswith("ground-")  # コマ名はタイルの名前（マスク）
+        provenance = client.get(f"/api/v1/assets/{body['asset_ids'][0]}/provenance").json()
+        assert "vfx.autotile" in provenance["postprocessing"]
+        for bad in ({"source": ground, "ramp": ["#000", "#fff"]}, {"source": ground, "size": [8, 8]}):
+            assert client.post("/api/v1/sprite/vfx", json=bad).status_code == 422
+
+
+@needs_node
+def test_vfx_ramp_recolors_to_the_given_palette_in_one_call(tmp_path: Path):
+    """目的: ramp を渡すと、出力の色が輝度の段に沿って指定の色だけになる（透明は保つ）。provenance に ramp が残る。"""
+    ramp = ["#0b1732", "#236ca0", "#5aa8d0", "#eaf8f4"]
+    client, headers, _ = host_client(tmp_path)
+    with client:
+        response = client.post("/addon/v1/agent/sprite/vfx", json={"input": {
+            "preset": "water-splash", "name": "splash", "ramp": ramp, "outputs": ["png"]}}, headers=headers)
+        assert response.status_code == 200, response.text
+        asset_id = response.json()["asset_ids"][0]
+        image = Image.open(io.BytesIO(client.get(f"/api/v1/assets/{asset_id}/content").content)).convert("RGBA")
+        allowed = {tuple(int(c[i:i + 2], 16) for i in (1, 3, 5)) for c in ramp}
+        used = {px[:3] for px in image.get_flattened_data() if px[3]}
+        assert used and used <= allowed and len(used) >= 2
+        provenance = client.get(f"/api/v1/assets/{asset_id}/provenance").json()
+        assert "vfx.ramp" in provenance["postprocessing"] and provenance["parameters"]["ramp"] == ramp
+        for bad in (["#fff"], ["red", "blue"]):
+            assert client.post("/api/v1/sprite/vfx", json={"preset": "water-splash", "ramp": bad}).status_code == 422
+
+
+def test_vfx_list_shows_the_mediaforge_presets(tmp_path: Path):
+    """目的: 水しぶき・泡の弾け・光の筋が、vendor の preset と並んで一覧（絞り込み含む）に出る。"""
+    if not _vfx.NODE_EXECUTABLE.is_file():
+        pytest.skip("./mf.sh node build が未実行")
+    client, headers, _ = host_client(tmp_path)
+    with client:
+        everything = client.post("/api/v1/sprite/vfx", json={"list": True}).json()["presets"]
+        assert {"water-splash", "bubble-pop", "light-shaft", "fire-explosion"} <= set(everything)
+        found = client.post("/api/v1/sprite/vfx", json={"list": True, "find": "light-shaft"}).json()["presets"]
+        assert "light-shaft" in found and "water-splash" not in found
+
+
 def test_vfx_requires_exactly_one_source(tmp_path: Path):
     client, headers, _ = host_client(tmp_path)
     with client:

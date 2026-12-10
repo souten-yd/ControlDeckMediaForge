@@ -138,7 +138,7 @@ from .asset_pipeline import (
 from .asset_pipeline_runner import PipelineCoordinator, PipelineDeps, PipelineStalled
 from .scene_rig import SceneRigRequest
 from .pixelart import PixelArtError
-from .sprite_outputs import postprocess_assets, render_model_assets, render_vfx_assets
+from .sprite_outputs import compare_model_assets, postprocess_assets, render_model_assets, render_vfx_assets
 from .sprite_requests import (
     SpriteAnimateRequest, SpriteGenerateRequest, SpriteModelRequest, SpritePostprocessRequest, SpriteVfxRequest,
 )
@@ -3122,6 +3122,8 @@ def create_app(
                 return await asyncio.to_thread(sprite_model.schema, req.topic)
             if req.op == "examples":
                 return await asyncio.to_thread(sprite_model.examples, req.example)
+            if req.op == "compare":
+                return await asyncio.to_thread(compare_model_assets, store, req)
             return await asyncio.to_thread(render_model_assets, store, req)
         except sprite_model.ModelUnavailable as exc:
             raise HTTPException(status_code=503, detail={"code": exc.code, "install": sprite_runtime.install_hint("spritekiln"),
