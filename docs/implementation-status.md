@@ -2,7 +2,7 @@
 
 ## 2026-12-10 JoyAI-Image-Edit-Plus 16B の組み込み（PR・branch feat/joyai-integrate）
 
-実機評価（`~/ControlDeck-評価/2026-12-10-JoyAI/`）の結果を MediaForge に入れた。設計は `docs/design-sprite-forge-diffusion.md` §3.1、使い方は `docs/game2d-howto.md`。
+実機評価（2026-12-10・利用者の手元の評価ノート）の結果を MediaForge に入れた。設計は `docs/design-sprite-forge-diffusion.md` §3.1、使い方は `docs/game2d-howto.md`。
 - 専用 runtime `joyai-diffusers`（Python 3.12・torch 2.10.0+rocm7.2.1・diffusers 0.43.0・transformers 5.15.1・optimum-quanto 0.2.7。全行 sha256）。
   `sprite_runtime.py` の `_install_venv` 1 つで、画面（道具を入れる）・`POST /api/v1/sprite/runtime/joyai-diffusers`・`./mf.sh env build joyai-diffusers` が同じ結果になる。
   JoyAI の worker は jobs.py がこの venv の python で起動する（rocm-torch は触らない）。未導入で JoyAI を名指しすると 503 `runtime_not_installed` + `install`。
