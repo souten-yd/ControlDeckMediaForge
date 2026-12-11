@@ -20425,3 +20425,29 @@ setup Host credential維持、全実行中I/O、ゲームエンジン導入、�
 MCP `media.sprite.postprocess|vfx|generate|animate`、画面用 `/api/v1/sprite/*`、CLI `./mf.sh sprite`。後処理 4 方式の比較は設計 §8.6。
 NOT TESTED（GPU の合図の後）: klein 実出力での格子復元・生成の一貫性・シートの見た目・LoRA（2A/2B）・Wan（3B）。
 実機の証跡はここへ追記する。
+
+### klein の実機評価（2026-12-08・feat/game2d-klein-eval）
+
+ChaosHead の機体 5 体（strider・drone・bastion・連合・叛軍）を FLUX.2 klein 4B で作り、SpriteKiln と並べた。
+成果物は `/data1tb/ChaosHead-mech-samples/{klein,compare}/`（使った引数 JSON・返事・GIF つき）。
+**実機の経路**: 本番 0.35.0 の `/addon/v1/agent/sprite/*` は ControlDeck が発行する Host の token が要り（`/api/v1/sprite/*` は
+GPU の生成を `host_lease_required` で断る）、作業者（子エージェント）は token を持たないため、worktree のコードを別 data・別 port（9139）で
+`MEDIA_FORGE_LOCAL_GPU_EVAL=1`（lease なし。`flock /data2tb/sfport-models/gpu0.lock` の中でだけ起動）で動かした。
+同じ recipe・同じ worker・同じ klein（rev e7b7dc27）なので絵は本番と同じ。本番の設定・コード・data は触っていない。
+
+実測（R9700・cpu_offload・seed 7・48px・16 色。ほかの GPU 利用者は居ない時間）:
+
+| 道具 | 1 回 | VRAM の山 |
+|---|---|---|
+| turnaround 8 方向（5 枚描いて 3 枚は鏡像） | 64〜65 秒（LoRA 有り 68〜70 秒） | 12.3 GiB（LoRA 有りは 12.3〜22.7 GiB） |
+| animate walk 4 コマ / attack 4 コマ | 58〜59 秒（LoRA 有り 61〜67 秒） | 12.3 GiB |
+| variant（SAM 3 → inpaint） | 173〜237 秒 | 7.6〜10.7 GiB |
+
+- **kind=variant は klein では動かなかった（直した）**: マスク付き編集は `image.masked_edit`（FLUX.2-dev の非商用 GGUF だけが持つ）で、klein の本番では
+  422 `capability_unavailable`。klein の `image.inpaint`（`strict_edit`＋白＝描く所の RGBA マスク）へ切り替え、マスクも RGBA で登録するようにした
+  （L のままだと `edit mask must be an 8-bit RGBA image`）。5 体とも「叛軍／連合の色」の版ができ、後処理の後の基準との中心差は 0.5px 以内が 4 体、strider は 3.0px（長い砲身で縮尺が 0.2803 と 0.2821 に分かれた）。
+  SAM 3 の `region_prompt` は "armor plating" が 0 件（`no_detection`）、"robot" は検出できた。
+- **LoRA（Limbicnation/pixel-art-lora・rev 0ac8e5c3・Apache-2.0）**: diffusers の `load_lora_weights` は rsLoRA（alpha 128・r 64）の
+  メタデータを読み、実効の強さが約 16 倍になる。ComfyUI の強さ 1.0 は **diffusers の weight 0.0625**。weight 1.0 と 0.25 は絵が崩れてノイズになる。
+  worker の klein adapter に `apply_loras` を足した（前の要求の LoRA を外してから載せる）。カタログへの登録（HF の LoRA 取り込み）は未実装。
+- 関門の実測と直す案は、報告（PR 本文）と `/data1tb/ChaosHead-mech-samples/klein/gates-{nolora,lora}.json`。

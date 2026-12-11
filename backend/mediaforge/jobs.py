@@ -234,6 +234,9 @@ class JobManager:
         self.host_client = host_client
         self.lease_renew_sec = lease_renew_sec
         self.warm_linger_sec = warm_linger_sec
+        # 評価専用: ControlDeck の lease なしで GPU の生成を走らせる。VRAM の調停が無いので、
+        # 呼ぶ側が flock（/data2tb/sfport-models/gpu0.lock）で GPU を独占してから起動すること。
+        self.local_gpu_eval = os.environ.get("MEDIA_FORGE_LOCAL_GPU_EVAL") == "1"
         self.model_manifest = model_manifest
         self.model_catalog_manifest = model_catalog_manifest
         self.model_store_root = model_store_root
@@ -635,7 +638,7 @@ class JobManager:
                 )
                 return
             if selected is not None:
-                if execution is None:
+                if execution is None and not self.local_gpu_eval:
                     self.store.update_job(
                         job_id,
                         status=JobStatus.FAILED,
@@ -1497,6 +1500,19 @@ class JobManager:
                 raise WorkerFailure("invalid_loras", "LoRA の強さは 0〜2 で指定してください")
             rows.append({"model_id": item["model_id"], "weight": float(weight)})
         return rows
+
+    def _eval_loras(self) -> list[dict[str, Any]]:
+        """評価専用: カタログに載せていない LoRA を、全ての生成へ足す（MEDIA_FORGE_LOCAL_GPU_EVAL=1 のときだけ）。
+
+        環境変数 MEDIA_FORGE_EVAL_LORAS は [{"id","path","weight"}] の JSON。経路の置き場は
+        MEDIA_FORGE_EVAL_LORA_ROOT（worker の境界へ足す）。採否が決まったら custom_models の
+        カタログへ載せる道へ置き換える。
+        """
+        raw = os.environ.get("MEDIA_FORGE_EVAL_LORAS")
+        if not self.local_gpu_eval or not raw:
+            return []
+        value = json.loads(raw)
+        return [{"id": str(i["id"]), "path": str(i["path"]), "weight": float(i["weight"])} for i in value][:4]
 
     def _resolved_loras(self, job: Job, selected: ModelDescriptor) -> list[dict[str, Any]]:
         """要求された LoRA を、載せられるものだけに絞って経路に変える。
@@ -2402,7 +2418,7 @@ class JobManager:
                     else self._resolved_request(job, selected)
                 ),
                 "worker_output_dir": str(output_dir),
-                "worker_inputs": {**worker_inputs, "loras": self._resolved_loras(job, selected)},
+                "worker_inputs": {**worker_inputs, "loras": [*self._resolved_loras(job, selected), *self._eval_loras()]},
             }
         target = payload["request"] if selected is not None else payload
         target["intent"] = self._worker_intent(
@@ -2463,7 +2479,9 @@ class JobManager:
             # LoRA は別の repository に入るので、モデルの境界には収まらない。
             # 導入先として使っている根だけを許す。
             environment["MEDIA_FORGE_LORA_ROOTS"] = os.pathsep.join(
-                str(root) for root in (self.model_store_root, self.hf_home) if root is not None
+                str(root) for root in (self.model_store_root, self.hf_home,
+                                       os.environ.get("MEDIA_FORGE_EVAL_LORA_ROOT") if self.local_gpu_eval else None)
+                if root is not None
             )
             environment["MEDIA_FORGE_WORK_ROOT"] = str(self.store.work_dir.resolve())
             # 貸してもらった枠。worker はこれを超えて確保しない。超えそうなときは

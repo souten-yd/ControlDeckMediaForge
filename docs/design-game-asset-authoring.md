@@ -250,7 +250,7 @@ Web: 選択sceneから同じ版を開いて詳細編集、保存/復旧/停止�
 | 1A | 後処理（格子の復元）の 4 方式の比較・選定 | 完了（§8.6） |
 | 1B | パレット固定・透過・分割・シート・GIF/APNG/RGB565 | 実装（`pixelart.py` `spritesheet.py`） |
 | 1D | CLI・MCP（`media.sprite.*`）・OpenCode 用スキル | MCP/CLI は本チーム、スキルの文章は VFX チーム |
-| 2A | klein への LoRA 読み込み | GPU の合図の後。既存 custom_models の仕組みに載せる |
+| 2A | klein への LoRA 読み込み | adapter は実装・実機で動作確認（`implementation-status.md` の klein の実機評価）。カタログ登録は採否の後 |
 | 2B | Limbicnation/pixel-art-lora の品質比較 | 2A の後。GPU の合図の後 |
 | 3A | 多方向（4/8）・タイル | `turnaround` を先に（1 体の向き）。タイルは後 |
 | 3B | Wan 系の動画モデル | 後（評価候補のまま。この段では入れない） |
@@ -401,7 +401,7 @@ core に numpy を入れずに済み、版の固定や LICENSE の持ち込み�
 | 採用の記録 | 採用（加法） | keyframes の provenance `parameters.adoption`（候補 asset・seed・pose・関門の結果・基準合わせの有無） |
 | キャラクターの記録（bible） | 後回し（設計メモ） | 上流 bible.py は ink マスクから頭・胴の比率と主要色を測り、モデルシートへ貼る。MediaForge では `base_asset_id` と provenance の系譜で足りる間は作らない。作るなら provenance に `character_ref`（基準 asset・パレット・比率）を足し、新しい台帳は作らない |
 
-閾値は合成画像で決めた。実画像（klein の実出力）での確認は GPU の合図の後。
+閾値は合成画像で決めた。klein の実出力 5 体での確認は 2026-12-08（`implementation-status.md`）。
 
 ### 8.9 `media.sprite.model`（SpriteKiln の取り込み・2026-12-08）
 

@@ -86,3 +86,12 @@ def test_missing_sam3_answers_503_with_the_install_hint(tmp_path: Path, monkeypa
         assert response.status_code == 503
         detail = response.json()["detail"]
         assert detail["code"] == "sam3_runtime_missing" and detail["install"]["id"] == "sam3"
+
+
+def test_variant_asks_klein_for_a_strict_inpaint_not_masked_edit():
+    """klein が持つ capability は image.inpaint（strict_edit＋白いマスク）。masked_edit は FLUX.2-dev だけ（実機で 422 になった）。"""
+    from mediaforge.sprite_recipes import variant_request
+    request = variant_request("asset_" + "a" * 32, "asset_" + "b" * 32, "recolor", "robot", 7)
+    assert request.constraints["edit_mode"] == "inpaint"
+    assert request.constraints["strict_edit"] is True
+    assert request.constraints["editable_mask_asset_id"] == "asset_" + "b" * 32
