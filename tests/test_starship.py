@@ -154,6 +154,14 @@ def test_fleet_requests_reject_out_of_range_input(kwargs):
         starship.fleet_requests(**{**base, **kwargs})
 
 
+def test_an_omitted_seed_draws_a_different_fleet_each_time_and_reports_the_seeds():
+    first = starship.fleet_requests("bio", ["cruiser"], "side")
+    seeds = {starship.fleet_requests("bio", ["cruiser"], "side")[0].seed for _ in range(8)} | {first[0].seed}
+    assert len(seeds) > 1
+    assert first[0].request.constraints["seed"] == first[0].seed
+    assert starship.fleet_requests("bio", ["cruiser"], "side", seed=first[0].seed)[0].request == first[0].request
+
+
 def test_the_largest_fleet_is_six_classes_of_four():
     catalog = starship.catalog()
     items = starship.fleet_requests("bio", [c["id"] for c in catalog["classes"]], "side", count=4)
@@ -162,7 +170,7 @@ def test_the_largest_fleet_is_six_classes_of_four():
 
 # ── hardpoints ───────────────────────────────────────────────────────────
 def doc(**over):
-    value = {"version": 1, "width": 100, "height": 50, "bow": [100, 25],
+    value = {"version": 1, "width": 100, "height": 50, "bow": [99, 25],
              "points": [{"id": "t1", "kind": "turret", "x": 0, "y": 0, "angle": 0, "size": 24, "arc": 270}]}
     value.update(over)
     return value
@@ -173,14 +181,14 @@ def test_a_valid_document_is_normalized():
         {"id": "t1", "kind": "turret", "x": 10.456, "y": 20, "angle": -90, "size": 24},
         {"id": "e1", "kind": "engine", "x": 1, "y": 2, "angle": 720.5, "size": 40}]), 100, 50)
     t1, e1 = out["points"]
-    assert (t1["x"], t1["angle"], t1["arc"]) == (10.46, 270, 360)  # 小数 2 桁・角度は 0..360・turret の arc の既定
-    assert (e1["angle"], "arc" in e1) == (0.5, False)
+    assert (t1["x"], t1["angle"], t1["arc"]) == (10.46, 270, 360)  # 小数 2 桁・角度は 0〜359 の整数・turret の arc の既定
+    assert (e1["angle"], "arc" in e1) == (1, False)  # 720.5 → 四捨五入 721 → 1
     assert starship.validate_hardpoints(out, 100, 50) == out       # 正規化は冪等
     assert starship.hardpoints_json(out) == starship.hardpoints_json(out)
 
 
-@pytest.mark.parametrize("x,y,ok", [(0, 0, True), (100, 50, True), (100.01, 50, False), (-0.01, 0, False), (50, 50.01, False)])
-def test_coordinates_may_touch_the_edge_but_not_leave_the_image(x, y, ok):
+@pytest.mark.parametrize("x,y,ok", [(0, 0, True), (99, 49, True), (99.01, 49, False), (-0.01, 0, False), (50, 49.01, False), (100, 10, False)])
+def test_coordinates_may_reach_the_last_pixel_but_not_leave_the_image(x, y, ok):
     value = doc(points=[{"id": "a", "kind": "light", "x": x, "y": y}])
     if ok:
         starship.validate_hardpoints(value, 100, 50)
@@ -192,7 +200,7 @@ def test_coordinates_may_touch_the_edge_but_not_leave_the_image(x, y, ok):
 
 def test_the_bow_must_be_inside_the_image():
     with pytest.raises(StarshipError) as error:
-        starship.validate_hardpoints(doc(bow=[101, 25]), 100, 50)
+        starship.validate_hardpoints(doc(bow=[100, 25]), 100, 50)
     assert error.value.code == "hardpoint_out_of_image"
 
 

@@ -10,6 +10,7 @@ from __future__ import annotations
 import copy
 import json
 import math
+import random
 from dataclasses import dataclass
 from functools import lru_cache
 from pathlib import Path
@@ -31,7 +32,6 @@ MAX_COUNT = 4
 MAX_POINTS = 64
 KINDS = ("turret", "missile", "engine", "light", "bridge", "hangar", "shield")
 ARC_KINDS = ("turret", "missile")
-DEFAULT_SEED = 42
 
 
 class StarshipError(ValueError):
@@ -232,7 +232,7 @@ class FleetRequest(_Strict):
     classes: list[Annotated[str, Field(pattern=ID)]] = Field(min_length=1, max_length=MAX_CLASSES)
     view: str = Field(pattern=ID)
     count: int = Field(default=1, ge=1, le=MAX_COUNT)
-    seed: int = Field(default=DEFAULT_SEED, ge=0, le=2**31 - 1000)
+    seed: int | None = Field(default=None, ge=0, le=2**31 - 1000)
     extra: str = Field(default="", max_length=EXTRA_MAX)
     model_id: str | None = Field(default=None, min_length=1, max_length=200)
 
@@ -252,7 +252,7 @@ class FleetItem:
     request: JobRequest
 
 
-def fleet_requests(faction: str, classes: list[str], view: str, count: int = 1, seed: int = DEFAULT_SEED,
+def fleet_requests(faction: str, classes: list[str], view: str, count: int = 1, seed: int | None = None,
                    extra: str = "", model_id: str | None = None, batch_id: str | None = None) -> list[FleetItem]:
     """勢力 1 つ × 艦級 n × 枚数 k の image.generate を並べる。seed は通し番号 i で seed+i（決定論）。
 
@@ -262,12 +262,14 @@ def fleet_requests(faction: str, classes: list[str], view: str, count: int = 1, 
     cat = _catalog_model()
     f = _pick(cat.factions, value.faction, "unknown_faction")
     v = _pick(cat.views, value.view, "unknown_view")
+    # seed を省略すると呼ぶたびに別の絵になる（乱数）。使った seed は各 job に残り、応答にも出る（再現できる）。
+    base_seed = value.seed if value.seed is not None else random.randrange(0, 2**31 - 1000)
     ships = [_pick(cat.classes, name, "unknown_ship_class") for name in value.classes]
     items: list[FleetItem] = []
     for ship in ships:
         text = _prompt(cat, f, ship, v, value.extra)
         for index in range(value.count):
-            item_seed = value.seed + len(items)
+            item_seed = base_seed + len(items)
             policy: dict[str, Any] = ({"model_policy": "manual", "model_id": value.model_id}
                                       if value.model_id else {"model_policy": "auto"})
             request = JobRequest.model_validate({
@@ -309,9 +311,9 @@ def _num(value: float) -> int | float:
 
 
 def validate_hardpoints(doc: Any, width: int, height: int) -> dict[str, Any]:
-    """§5 の取り付け位置を検証して正規化する（角度は 0..360 に畳み、arc の既定を補い、数は小数 2 桁）。
+    """§5 の取り付け位置を検証して正規化する（角度は四捨五入して 0〜359 の整数に畳み、arc の既定を補い、数は小数 2 桁）。
 
-    座標は画像の内（辺を含む）。doc の width/height は渡された画像の大きさと一致していること。"""
+    座標は 0 ≤ x ≤ width-1・0 ≤ y ≤ height-1（画素の位置）。angle は 0〜359 の整数へ丸める。doc の width/height は渡された画像の大きさと一致していること。"""
     if not isinstance(doc, dict):
         raise StarshipError("invalid_hardpoints", "hardpoints must be an object")
     if not (isinstance(width, int) and isinstance(height, int) and not isinstance(width, bool)
@@ -326,7 +328,7 @@ def validate_hardpoints(doc: Any, width: int, height: int) -> dict[str, Any]:
                             f"doc is {value.width}x{value.height} but the image is {width}x{height}")
 
     def inside(x: float, y: float) -> bool:
-        return 0 <= x <= width and 0 <= y <= height
+        return 0 <= x <= width - 1 and 0 <= y <= height - 1
 
     if not inside(*value.bow):
         raise StarshipError("hardpoint_out_of_image", "bow is outside the image")
@@ -342,7 +344,7 @@ def validate_hardpoints(doc: Any, width: int, height: int) -> dict[str, Any]:
             raise StarshipError("invalid_hardpoints", f"arc is only for {' and '.join(ARC_KINDS)} ({point.id})")
         entry: dict[str, Any] = {
             "id": point.id, "kind": point.kind, "x": _num(point.x), "y": _num(point.y),
-            "angle": _num(math.fmod(math.fmod(point.angle, 360) + 360, 360)), "size": _num(point.size),
+            "angle": int(math.floor(point.angle + 0.5)) % 360, "size": _num(point.size),
         }
         if point.kind in ARC_KINDS:
             entry["arc"] = _num(360 if point.arc is None else point.arc)
@@ -372,8 +374,8 @@ class ExportItem(_Strict):
 
 class ExportRequest(_Strict):
     items: list[ExportItem] = Field(min_length=1, max_length=24)
-    sizes: list[Annotated[int, Field(strict=True, ge=8, le=256)]] | None = Field(default=None, max_length=4)
-    formats: list[Literal["png", "json", "sprite"]] | None = Field(default=None, max_length=3)
+    sizes: list[Annotated[int, Field(strict=True, ge=8, le=512)]] | None = Field(default=None, max_length=4)
+    formats: list[Literal["png", "json", "sprite", "sheet"]] | None = Field(default=None, max_length=4)
 
 
 def parse_request(model: type[BaseModel], value: Any) -> Any:

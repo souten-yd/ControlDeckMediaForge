@@ -8,6 +8,7 @@
 from __future__ import annotations
 
 import io
+import json
 import tempfile
 from pathlib import Path
 from typing import Any
@@ -21,7 +22,7 @@ from .sprite_outputs import BuiltOutputs, build_outputs, publish
 from .sprite_requests import AnimationSettings, SpriteSettings
 from .starship import StarshipError, hardpoints_json, validate_hardpoints
 
-FORMATS = ("png", "json", "sprite")
+FORMATS = ("png", "json", "sprite", "sheet")
 DEFAULT_SIZES = [64]
 MAX_ITEMS = 24
 
@@ -66,6 +67,35 @@ def save_hardpoints(store: Any, asset_id: str, doc: Any) -> dict[str, Any]:
     return {"hardpoints": normalized, "asset_ids": result["asset_ids"], "job_id": result["job_id"]}
 
 
+def load_hardpoints(store: Any, asset_id: str) -> dict[str, Any]:
+    """保存済みの取り付け位置（最新）。無ければ空を返さず hardpoints_not_found。"""
+    _load(store, asset_id)
+    found = store.latest_derived_provenance(asset_id, "starship.hardpoints")
+    doc = (found.parameters or {}).get("hardpoints") if found else None
+    if not isinstance(doc, dict):
+        raise StarshipError("hardpoints_not_found", asset_id)
+    return {"hardpoints": doc}
+
+
+def _fit(image: Image.Image, long_side: int) -> Image.Image:
+    """長い辺を long_side px にする（縦横比は保つ。拡大もする）。"""
+    scale = long_side / max(image.size)
+    return image.resize((max(1, round(image.width * scale)), max(1, round(image.height * scale))), Image.LANCZOS)
+
+
+def _sheet(images: dict[int, Image.Image]) -> tuple[Image.Image, dict[str, Any]]:
+    """寸法ごとの画像を 1 行に並べた atlas と、その位置表。"""
+    width = sum(i.width for i in images.values())
+    height = max(i.height for i in images.values())
+    sheet = Image.new("RGBA", (width, height), (0, 0, 0, 0))
+    frames, x = [], 0
+    for size, image in images.items():
+        sheet.paste(image, (x, 0))
+        frames.append({"size": size, "x": x, "y": 0, "w": image.width, "h": image.height})
+        x += image.width
+    return sheet, {"image": "sheet.png", "width": width, "height": height, "frames": frames}
+
+
 def _transparent(store: Any, asset_id: str, image: Image.Image) -> tuple[Image.Image, str]:
     """平らな背景を透明にする（すでに透過があれば触らない）。抜けなければそのまま返し、理由を名乗る。"""
     if image.getchannel("A").getextrema()[0] < 255:
@@ -88,11 +118,12 @@ def export_items(store: Any, items: list[dict[str, Any]], sizes: list[int] | Non
     wanted = list(dict.fromkeys(formats or ["png", "json"]))
     if any(f not in FORMATS for f in wanted):
         raise StarshipError("invalid_starship_request", f"formats must be among {list(FORMATS)}")
-    shrink = list(dict.fromkeys(sizes if sizes is not None else (DEFAULT_SIZES if "sprite" in wanted else [])))
-    if any(not isinstance(s, int) or isinstance(s, bool) or not 8 <= s <= 256 for s in shrink):
-        raise StarshipError("invalid_starship_request", "sizes must be integers within 8..256")
-    if shrink and "sprite" not in wanted:
-        wanted.append("sprite")
+    wants_sizes = "sprite" in wanted or "sheet" in wanted
+    shrink = list(dict.fromkeys(sizes if sizes is not None else (DEFAULT_SIZES if wants_sizes else [])))
+    if any(not isinstance(s, int) or isinstance(s, bool) or not 8 <= s <= 512 for s in shrink):
+        raise StarshipError("invalid_starship_request", "sizes must be integers within 8..512 (the long side in px)")
+    if "sprite" in wanted and any(s > 256 for s in shrink):
+        raise StarshipError("invalid_starship_request", "formats sprite (pixel art) takes sizes up to 256")
     out: list[dict[str, Any]] = []
     for item in items:
         asset_id = item["asset_id"]
@@ -103,6 +134,13 @@ def export_items(store: Any, items: list[dict[str, Any]], sizes: list[int] | Non
         extras: dict[str, bytes] = {}
         if "json" in wanted and normalized is not None:
             extras["hardpoints.json"] = hardpoints_json(normalized)
+        resized = {size: _fit(cut, size) for size in shrink}
+        for size, small in resized.items():
+            extras[f"ship_{size}.png"] = _png(small)
+        if "sheet" in wanted and resized:
+            sheet, atlas = _sheet(resized)
+            extras["sheet.png"] = _png(sheet)
+            extras["sheet.json"] = json.dumps(atlas, indent=2).encode("utf-8")
         if "sprite" in wanted:
             for size in shrink:
                 try:

@@ -58,7 +58,7 @@
 |---|---|---|
 | `catalog()` | — | §3 の JSON（検証済み） |
 | `brief(faction, ship_class, view, extra="")` | id 3 つ＋自由文（≤1500 字） | `{"prompt", "width", "height"}`。同じ入力は同じ文（決定論） |
-| `fleet_requests(faction, classes, view, count, seed, extra, model_id=None, batch_id=None)` | classes 1〜6（重複不可）・count 1〜4・seed 既定 42 | `FleetItem(ship_class, index, seed, request)` の列（seed は通し番号 i で seed+i。JobRequest は `constraints.starship` に勢力・艦級・視点・番号・batch_id を持つ） |
+| `fleet_requests(faction, classes, view, count, seed=None, extra, model_id=None, batch_id=None)` | classes 1〜6（重複不可）・count 1〜4・**seed を省略すると乱数（呼ぶたびに別の絵）。使った seed は各 job と応答に残り、同じ seed を渡せば再現できる** | `FleetItem(ship_class, index, seed, request)` の列（seed は通し番号 i で seed+i。JobRequest は `constraints.starship` に勢力・艦級・視点・番号・batch_id を持つ） |
 | `concept_brief(kind, stage, extra="")` | 旧 TS の briefFor と同じ | 旧 TS と同じ文（§6a。段の文と trim した extra を改行で結ぶ） |
 | `validate_hardpoints(doc, width, height)` | §5 | 正規化した doc か StarshipError |
 
@@ -70,10 +70,14 @@ HTTP（画面用 `/api/v1/starship/*`、agent 用 `/addon/v1/agent/starship/*`�
   batch_id は `starship_<hex>`（各 job の `constraints.starship.batch_id` にも入る。新しい台帳・スケジューラは作らない）
 - `POST hardpoints` `{asset_id, doc}` → `{hardpoints(正規化), asset_ids:[PNG, zip], job_id}`。素材の MIME 表に JSON が無い（表は凍結）ので、
   元素材の子として同じ画素の PNG と `hardpoints.json` を入れた zip を `publish` で登録する（operation `starship.hardpoints`）。素材は grant ではなく自分の asset_id
-- `POST export` `{items:[{asset_id, hardpoints?}], sizes?(8..256・既定[64]), formats?(png|json|sprite・既定[png,json])}` →
+- `GET hardpoints?asset_id=…` → `{hardpoints}`（その素材に保存した最新の取り付け位置。無ければ空を返さず 404 `hardpoints_not_found`、素材が無ければ 404 `asset_not_found`、asset_id 欠落は 422）。
+- `POST export` `{items:[{asset_id, hardpoints?}], sizes?(長い辺の px 8..512・最大 4・既定[64]※sprite/sheet のとき), formats?(png|json|sprite|sheet・既定[png,json])}` →
   `{items:[{source_asset_id, png_asset_id, bundle_asset_id, transparency, files, job_id}]}`。`ship.png` は平らな背景を既存の `cut_out_background` で透明にした全寸、
-  zip に `hardpoints.json` と `sprite_<size>.png`（既存の `build_outputs` で縮小）。`transparency` は already_transparent / background_cut / background_not_flat。
+  zip に、`sizes` があれば `ship_<size>.png`（長い辺が size・縦横比保持の透過 PNG）、`json` なら `hardpoints.json`、`sheet` なら `sheet.png`（全 size を 1 行に並べた atlas）と `sheet.json`（`{image,width,height,frames:[{size,x,y,w,h}]}`）、`sprite` なら `sprite_<size>.png`（既存の `build_outputs` のドット絵縮小。size 256 まで）。`transparency` は already_transparent / background_cut / background_not_flat。
   sprite の縮小に取り付け位置は写さない（座標は元画像の px のまま。縮小後の座標は呼び出し側が比で変える）
+- **埋め込み（/ws の RPC）**: ControlDeck の埋め込みは HTTP を使えないので、`sprites.*` と同じ形で `starship.catalog` / `starship.brief` / `starship.fleet` /
+  `starship.hardpoints` / `starship.hardpoints.get`（params `{asset_id}`）/ `starship.export` を足した。params と result は HTTP の body・応答と同じ（同じ関数を呼ぶ）。
+  失敗は HTTP と同じ `detail.code`。`starship.fleet` は Host の lease 付きで投入だけして返す（workload_class interactive・待たない。進みは `jobs.get`）。
 - `GET catalog` の `concepts`（§6a）: `{stages, extra_join:"\n", items:[{id, subject, gait, briefs:{stage: 文}}]}`。画面は `briefs[stage]` と trim した追加指定を `extra_join` で結ぶだけでよい
 
 agent tool（addon.json に追加・schemas/starship-*.json）: `media.starship.catalog`・`media.starship.fleet`・`media.starship.export`。
@@ -91,9 +95,17 @@ Pixelship（MIT）の「ポーズごとの取り付け位置」の考え方を�
 ```
 
 kind は turret・missile・engine・light・bridge・hangar・shield の 7 種。points は 0〜64 件、id は英数と - _ の 1〜32 字で一意、
-座標は画像内（辺を含む）、size 1〜512（既定 16）、arc 0〜360（turret・missile のみ。既定 360）。bow は艦首の位置（向きの基準）。
-正規化: angle は 0 以上 360 未満へ畳み、数は小数 2 桁。doc の width/height は渡した画像の大きさと一致すること。
-文字列・bool・NaN の数、未知のキーは拒否。エラーコードは invalid_hardpoints / hardpoint_out_of_image / duplicate_hardpoint_id / hardpoints_size_mismatch。
+座標は 0 ≤ x ≤ width-1・0 ≤ y ≤ height-1（画素の位置。bow も同じ）、size 1〜512（既定 16）、arc 0〜360（turret・missile のみ。既定 360）。bow は艦首の位置（向きの基準）。
+正規化: angle は四捨五入して 0〜359 の整数に畳み、x・y・size は小数 2 桁（整数なら整数）。doc の width/height は渡した画像の大きさと一致すること。
+文字列・bool・NaN の数、未知のキーは拒否。
+
+## 5b. エラーコード（`StarshipError.code`・HTTP の `detail.code`・/ws の error）
+
+422: `invalid_starship_request`（入力の形・範囲・未知のキー）/ `unknown_faction` / `unknown_ship_class` / `unknown_view` / `unknown_concept` / `unknown_stage` /
+`invalid_hardpoints`（形・型・arc の種類違い）/ `hardpoint_out_of_image` / `duplicate_hardpoint_id` / `hardpoints_size_mismatch` / `sprite_failed` /
+`starship_catalog_invalid`・`starship_concepts_invalid`（同梱 JSON の誤り＝配布の不具合）。
+404: `asset_not_found` / `hardpoints_not_found`。fleet は job ごとの失敗を応答の `jobs[].error.code`（`runtime_not_installed` など既存の job のコード）で返す（HTTP は 200）。
+画面側の `starship_unavailable`（404）・`starship_invalid_request`（422）は画面が自分で付ける名前で、backend は上のコードを返す。画面は 404/422 の `detail.code` をそのまま出せる。
 
 ## 6. 統廃合（評価してから仕上げる）
 

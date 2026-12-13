@@ -1075,13 +1075,14 @@ envelope, Host-authorised) call the same function and return the same body. Erro
 |---|---|---|
 | `GET /api/v1/starship/catalog` (agent: `POST`) | none | 8 factions, 6 classes, 3 views (image size each), common suffix, and `concepts` (the SF concept presets: 7 items x 4 stages, texts already composed; join the user's extra text with `extra_join`) |
 | `POST .../brief` | `faction, ship_class, view, extra?` | `{prompt, width, height}` (deterministic) |
-| `POST .../fleet` | `faction, classes[1..6], view, count 1..4, seed?, extra?, model_id?` | `{batch_id, jobs:[{ship_class, index, seed, job_id, status, asset_ids?}]}`. Screen: submits one `image.generate` job per ship and returns at once. Agent: runs them one after another with a Host lease and waits (like `media.generate.batch`). `model_id` => `model_policy: "manual"`, else `auto` |
+| `POST .../fleet` | `faction, classes[1..6], view, count 1..4, seed?, extra?, model_id?` (omit `seed` for a different picture every call; the seeds used are returned) | `{batch_id, jobs:[{ship_class, index, seed, job_id, status, asset_ids?}]}`. Screen: submits one `image.generate` job per ship and returns at once. Agent: runs them one after another with a Host lease and waits (like `media.generate.batch`). `model_id` => `model_policy: "manual"`, else `auto` |
 | `POST .../hardpoints` | `asset_id, doc` | `{hardpoints, asset_ids:[png, zip], job_id}`; child asset of `asset_id`, operation `starship.hardpoints`, the zip holds `hardpoints.json` |
-| `POST .../export` | `items:[{asset_id, hardpoints?}], sizes?, formats?` | `{items:[{source_asset_id, png_asset_id, bundle_asset_id, transparency, files, job_id}]}`; transparent `ship.png` (flat background cut with the existing cut-out), zip with `hardpoints.json` and `sprite_<size>.png` |
+| `POST .../export` | `items:[{asset_id, hardpoints?}], sizes? (long side px, 8..512), formats? (png, json, sprite, sheet)` | `{items:[{source_asset_id, png_asset_id, bundle_asset_id, transparency, files, job_id}]}`; transparent `ship.png` (flat background cut with the existing cut-out), zip with `hardpoints.json`, `ship_<size>.png`, `sheet.png`+`sheet.json`, `sprite_<size>.png` as asked |
 
 Hardpoints v1: `{version:1, width, height, bow:[x,y], points:[{id, kind, x, y, angle, size, arc?}]}`; `kind` is
-turret, missile, engine, light, bridge, hangar or shield; at most 64 points; coordinates inside the image (edges allowed);
-`size` 1-512; `arc` 0-360 only for turret and missile. Angles are normalised to 0..360, numbers to 2 decimals.
+turret, missile, engine, light, bridge, hangar or shield; at most 64 points; coordinates 0..width-1 and 0..height-1;
+`size` 1-512; `arc` 0-360 only for turret and missile. Angles are rounded to integers 0..359, other numbers to 2 decimals.
+`GET /api/v1/starship/hardpoints?asset_id=` returns the latest saved document (404 `hardpoints_not_found` if none). The embedded screen uses `/ws` RPC `starship.catalog|brief|fleet|hardpoints|hardpoints.get|export` with the same params and results.
 Agent tools (additive): `media.starship.catalog`, `media.starship.fleet`, `media.starship.export` (schemas `starship-*-request.json`).
 `media.sprite.generate` and `media.sprite.animate` accept `subject: "ship"` (drawn in the object style, added only).
 CLI: `./mf.sh starship catalog|brief|hardpoints validate`.

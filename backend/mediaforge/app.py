@@ -8,6 +8,7 @@ import logging
 from io import BytesIO
 import json
 import os
+import re
 import shutil
 import sys
 import time
@@ -147,7 +148,7 @@ from .sam3_server import Sam3Server
 from .sprite_mask import MaskError
 from . import sprite_model
 from . import starship
-from .starship_outputs import export_items as starship_export, save_hardpoints as starship_save_hardpoints
+from .starship_outputs import export_items as starship_export, load_hardpoints as starship_load_hardpoints, save_hardpoints as starship_save_hardpoints
 from . import sprite_runtime
 from .sprite_workspace import SpriteWorkspace, SpriteWorkspaceError
 from . import vfx as sprite_vfx
@@ -3309,7 +3310,7 @@ def create_app(
         return value
 
     def starship_http(exc: starship.StarshipError) -> HTTPException:
-        status = 404 if exc.code == "asset_not_found" else 422
+        status = 404 if exc.code in {"asset_not_found", "hardpoints_not_found"} else 422
         return HTTPException(status_code=status, detail={"code": exc.code, "message": str(exc)[:300]})
 
     async def starship_call(function: Callable[[], Any]) -> Any:
@@ -3333,7 +3334,7 @@ def create_app(
         except starship.StarshipError as exc:
             raise starship_http(exc) from exc
 
-    async def run_starship_fleet(payload: object, identity: HostIdentity | None) -> dict[str, Any]:
+    async def run_starship_fleet(payload: object, identity: HostIdentity | None, wait: bool = True) -> dict[str, Any]:
         """艦隊を image.generate の job として投入する。画面は投入だけして job の列を返す。
         agent（identity あり）は generate/batch と同じく Host の lease 付きで 1 件ずつ終わりまで待つ。"""
         try:
@@ -3349,7 +3350,11 @@ def create_app(
                 entry: dict[str, Any] = {"ship_class": ship.ship_class, "index": ship.index, "seed": ship.seed}
                 try:
                     if identity is not None:
-                        job = await submit_hosted(ship.request, identity, workload_class="agent-interactive")
+                        job = await submit_hosted(ship.request, identity, workload_class="agent-interactive" if wait else "interactive")
+                        if not wait:  # 埋め込みの画面（/ws）: 投入だけして返す。進みは jobs.get
+                            entry.update(job_id=job["id"], status=job.get("status", "queued"))
+                            jobs.append(entry)
+                            continue
                         terminal = await wait_for_terminal(job["id"], timeout=resolved.worker_timeout_sec + 60.0)
                         await manager.wait_cleanup(job["id"])
                         entry.update(job_id=terminal["id"], status=terminal["status"], asset_ids=terminal.get("asset_ids") or [])
@@ -3383,6 +3388,31 @@ def create_app(
             raise starship_http(exc) from exc
         items = [item.model_dump() for item in value.items]
         return await starship_call(lambda: starship_export(store, items, value.sizes, value.formats))
+
+    async def run_starship_hardpoints_get(asset_id: object) -> dict[str, Any]:
+        if not isinstance(asset_id, str) or not re.fullmatch(r"asset_[0-9a-f]{32}", asset_id):
+            raise HTTPException(status_code=422, detail={"code": "invalid_starship_request", "message": "asset_id is required"})
+        return await starship_call(lambda: starship_load_hardpoints(store, asset_id))
+
+    async def starship_rpc(name: str, params: dict[str, Any], identity: HostIdentity) -> dict[str, Any]:
+        """埋め込みの画面（/ws の starship.<name>）。引数と応答は HTTP と同じ（同じ run_starship_* を呼ぶ）。"""
+        if name == "catalog":
+            return run_starship_catalog()
+        if name == "brief":
+            return await run_starship_brief(params)
+        if name == "fleet":
+            return await run_starship_fleet(params, identity, wait=False)
+        if name == "hardpoints":
+            return await run_starship_hardpoints(params)
+        if name == "hardpoints.get":
+            return await run_starship_hardpoints_get(params.get("asset_id"))
+        if name == "export":
+            return await run_starship_export(params)
+        raise ValueError("starship method is not supported")
+
+    @app.get("/api/v1/starship/hardpoints")
+    async def api_starship_hardpoints_get(asset_id: str | None = None) -> dict[str, Any]:
+        return await run_starship_hardpoints_get(asset_id)
 
     @app.get("/api/v1/starship/catalog")
     async def api_starship_catalog() -> dict[str, Any]:
@@ -3985,6 +4015,8 @@ def create_app(
                         # Keep receiving so disconnect can cancel preparation.
                         # Only this new bounded operation is dispatched async.
                         continue
+                    elif method.startswith("starship."):
+                        result = await starship_rpc(method.removeprefix("starship."), params, identity)
                     elif method.startswith("sprites."):
                         result = await sprite_rpc(method.removeprefix("sprites."), params)
                     elif method == "jobs.create":

@@ -37,22 +37,23 @@
       "items": {
         "type": "integer",
         "minimum": 8,
-        "maximum": 256
+        "maximum": 512
       },
-      "description": "Pixel-art sprite sizes to add (with formats containing sprite). Default [64]."
+      "description": "Long-side sizes in px (8..512) to add as ship_<size>.png (aspect kept). Default [64] when formats has sprite or sheet; sprite takes up to 256."
     },
     "formats": {
       "type": "array",
-      "maxItems": 3,
+      "maxItems": 4,
       "uniqueItems": true,
       "items": {
         "enum": [
           "png",
           "json",
-          "sprite"
+          "sprite",
+          "sheet"
         ]
       },
-      "description": "png is always the transparent full-size ship. json adds hardpoints.json, sprite adds shrunken sprite_<size>.png. Default [png, json]."
+      "description": "png is always the transparent full-size ship. json adds hardpoints.json, sprite adds pixel-art sprite_<size>.png, sheet adds sheet.png (all sizes in one row) with sheet.json. Default [png, json]."
     }
   },
   "description": "Turn chosen ship images into game assets: a transparent PNG (flat background removed), optional hardpoints.json, and optional shrunken sprites, bundled as one PNG Asset plus one zip Asset per ship. Call it after media.starship.fleet with the asset_ids you picked. It does not draw new ships; use media.starship.fleet for that, and media.sprite.postprocess for general pixel-art conversion."

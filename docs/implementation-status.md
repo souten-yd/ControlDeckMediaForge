@@ -20491,3 +20491,8 @@ NOT TESTED:
 - 画面（ux1/starship-ui）との結合・game2d-concept.tsx の移行・E2E。`node frontend/build.mjs --check` は frontend を触っていないので流していない。
 - 統廃合 b の「実生成で人物の語が消えたことの確認」（実モデルが要る。指示文の差は試験で固定済み）。
 - 設計書 §6 の 4 行目（2D 素材の ship 生成に top_down の brief を選べるようにする）は未着手（評価の後）。
+
+画面担当の要望への追従（同日）: /ws の RPC `starship.*`、`GET /api/v1/starship/hardpoints`（無ければ 404）、export の sizes を長い辺 px（8..512）・formats に sheet を追加、
+座標は 0..width-1・angle は 0〜359 の整数、seed 省略は乱数、エラーコード表を設計書 §5b へ。`pytest tests/test_starship.py tests/test_starship_api.py tests/test_sprite_api.py` → 89 passed・4 skipped。
+上の「./mf.sh tests run --suite backend」の数字はこの追従の前の差分での実測。追従後の全体は下の最終行を参照。
+NOT TESTED: /ws RPC を実 ControlDeck の埋め込みから呼ぶこと（Host stub の WebSocket のみ）。

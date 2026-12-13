@@ -986,6 +986,17 @@ class Store:
         row = self._asset_row(asset_id)
         return contained(self.asset_dir, self.asset_dir / str(row["storage_name"]))
 
+    def latest_derived_provenance(self, parent_asset_id: str, operation: str) -> Provenance | None:
+        """parent から operation で作られた最新の asset の provenance（無ければ None）。ごみ箱の中は除く。"""
+        with self._connect() as connection:
+            row = connection.execute(
+                """SELECT provenance_json FROM assets
+                   WHERE id NOT IN (SELECT asset_id FROM library_trash)
+                     AND json_extract(provenance_json, '$.operation') = ?
+                     AND EXISTS (SELECT 1 FROM json_each(json_extract(provenance_json, '$.parent_asset_ids')) WHERE value = ?)
+                   ORDER BY created_at DESC, rowid DESC LIMIT 1""", (operation, parent_asset_id)).fetchone()
+        return Provenance.model_validate_json(row["provenance_json"]) if row else None
+
     def list_assets(self, limit: int = 100) -> list[Asset]:
         with self._connect() as connection:
             rows = connection.execute("SELECT metadata_json FROM assets WHERE id NOT IN (SELECT asset_id FROM library_trash) ORDER BY created_at DESC LIMIT ?", (limit,)).fetchall()

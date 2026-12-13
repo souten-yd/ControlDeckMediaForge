@@ -58,8 +58,7 @@
       "type": "integer",
       "minimum": 0,
       "maximum": 2147482648,
-      "default": 42,
-      "description": "First seed. The i-th image uses seed+i, so the same request draws the same fleet."
+      "description": "First seed. The i-th image uses seed+i, so the same seed draws the same fleet. Leave it out for a different picture every call (the seeds used are in the result)."
     },
     "extra": {
       "type": "string",

@@ -28,7 +28,7 @@ def ship_asset(client, side=(96, 64), colour=(30, 30, 30, 255), body=(40, 20, 60
     return wait_terminal(client, created["id"])["asset_ids"][0]
 
 
-HARDPOINTS = {"version": 1, "width": 96, "height": 64, "bow": [96, 32],
+HARDPOINTS = {"version": 1, "width": 96, "height": 64, "bow": [95, 32],
               "points": [{"id": "t1", "kind": "turret", "x": 40, "y": 20, "angle": -45, "size": 12}]}
 
 
@@ -128,12 +128,49 @@ def test_hardpoints_are_saved_as_a_child_asset_with_provenance(client):
     assert client.get(f"/api/v1/assets/{png_id}/content").content == client.get(f"/api/v1/assets/{source}/content").content
 
 
+def test_saved_hardpoints_can_be_read_back_and_a_missing_one_is_404(client):
+    source = ship_asset(client)
+    miss = client.get("/api/v1/starship/hardpoints", params={"asset_id": source})
+    assert (miss.status_code, miss.json()["detail"]["code"]) == (404, "hardpoints_not_found")
+    saved = client.post("/api/v1/starship/hardpoints", json={"asset_id": source, "doc": HARDPOINTS}).json()
+    again = {**HARDPOINTS, "points": [{"id": "n", "kind": "engine", "x": 5, "y": 5}]}
+    newest = client.post("/api/v1/starship/hardpoints", json={"asset_id": source, "doc": again}).json()
+    got = client.get("/api/v1/starship/hardpoints", params={"asset_id": source})
+    assert got.status_code == 200 and got.json() == {"hardpoints": newest["hardpoints"]} != {"hardpoints": saved["hardpoints"]}
+    assert client.get("/api/v1/starship/hardpoints").status_code == 422
+    assert client.get("/api/v1/starship/hardpoints", params={"asset_id": "asset_" + "0" * 32}).status_code == 404
+
+
+def test_the_embedded_ws_rpc_returns_what_http_returns(tmp_path: Path):
+    client, headers, _ = host_client(tmp_path, token="valid-user")
+
+    def ws_call(_client, method, params):
+        with client.websocket_connect("/ws", headers=headers) as socket:
+            socket.send_json({"id": "r1", "method": method, "params": params})
+            reply = socket.receive_json()
+        assert "result" in reply, reply
+        return reply["result"]
+
+    with client:
+        source = ship_asset(client)
+        body = {"faction": "bio", "ship_class": "cruiser", "view": "side"}
+        calls = [("catalog", {}, starship.catalog()), ("brief", body, starship.brief("bio", "cruiser", "side"))]
+        for name, params, expected in calls:
+            assert ws_call(client, f"starship.{name}", params) == expected
+        saved = ws_call(client, "starship.hardpoints", {"asset_id": source, "doc": HARDPOINTS})
+        assert ws_call(client, "starship.hardpoints.get", {"asset_id": source}) == {"hardpoints": saved["hardpoints"]}
+        exported = ws_call(client, "starship.export", {"items": [{"asset_id": source}], "sizes": [128], "formats": ["sheet"]})
+        assert exported["items"][0]["files"] == ["ship.png", "sheet.json", "sheet.png", "ship_128.png"]
+        fleet = ws_call(client, "starship.fleet", {"faction": "bio", "classes": ["corvette"], "view": "side", "seed": 3})
+        assert fleet["jobs"][0]["job_id"] and fleet["jobs"][0]["seed"] == 3
+
+
 def test_hardpoints_refuse_a_mismatch_an_unknown_asset_and_a_bad_document(client):
     source = ship_asset(client)
     wrong_size = {**HARDPOINTS, "width": 97}
     r = client.post("/api/v1/starship/hardpoints", json={"asset_id": source, "doc": wrong_size})
     assert (r.status_code, r.json()["detail"]["code"]) == (422, "hardpoints_size_mismatch")
-    outside = {**HARDPOINTS, "points": [{"id": "a", "kind": "light", "x": 97, "y": 1}]}
+    outside = {**HARDPOINTS, "points": [{"id": "a", "kind": "light", "x": 96, "y": 1}]}
     r = client.post("/api/v1/starship/hardpoints", json={"asset_id": source, "doc": outside})
     assert (r.status_code, r.json()["detail"]["code"]) == (422, "hardpoint_out_of_image")
     r = client.post("/api/v1/starship/hardpoints", json={"asset_id": "asset_" + "0" * 32, "doc": HARDPOINTS})
@@ -148,11 +185,11 @@ def test_export_makes_a_png_and_a_bundle_with_hardpoints_and_a_shrunken_sprite(c
     assert response.status_code == 200, response.text
     (item,) = response.json()["items"]
     assert item["source_asset_id"] == source and item["transparency"] in {"background_cut", "background_not_flat", "already_transparent"}
-    assert item["files"] == ["ship.png", "hardpoints.json", "sprite_32.png"]
+    assert item["files"] == ["ship.png", "hardpoints.json", "ship_32.png", "sprite_32.png"]
     image = Image.open(io.BytesIO(client.get(f"/api/v1/assets/{item['png_asset_id']}/content").content))
     assert image.size == (96, 64) and image.mode == "RGBA"
     names = set(zip_of(client, item["bundle_asset_id"]).namelist())
-    assert names == {"hardpoints.json", "sprite_32.png"}
+    assert names == {"hardpoints.json", "ship_32.png", "sprite_32.png"}
     small = Image.open(io.BytesIO(zip_of(client, item["bundle_asset_id"]).read("sprite_32.png")))
     assert max(small.size) <= 32
     provenance = client.get(f"/api/v1/assets/{item['png_asset_id']}/provenance").json()
