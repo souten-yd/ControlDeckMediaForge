@@ -20496,3 +20496,5 @@ NOT TESTED:
 座標は 0..width-1・angle は 0〜359 の整数、seed 省略は乱数、エラーコード表を設計書 §5b へ。`pytest tests/test_starship.py tests/test_starship_api.py tests/test_sprite_api.py` → 89 passed・4 skipped。
 上の「./mf.sh tests run --suite backend」の数字はこの追従の前の差分での実測。追従後の全体は下の最終行を参照。
 NOT TESTED: /ws RPC を実 ControlDeck の埋め込みから呼ぶこと（Host stub の WebSocket のみ）。
+最終実測（追従後の差分 075495d）: `./mf.sh tests run --suite backend` → 全 2722: 合格 2693・失敗 0・飛ばし 29・揺れ 0（8.9 分）・判定 合格。
+`./mf.sh test`（素の pytest）は、追従前の差分で 1 回流したが途中で差分を変えたため中断した（結果は採らない）。追従後は同じ試験集合を suite で流した数字だけが実測。
