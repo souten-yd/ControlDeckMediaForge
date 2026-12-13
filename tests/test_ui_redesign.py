@@ -159,8 +159,12 @@ def test_detailed_settings_are_expert_only():
     """
     page = _page()
     assert set(re.findall(r'<template data-adv-template="([a-z]+)">', page)) == {"create", "video", "mask"}
-    for block in ("director-control", "scene-framing", "profile-choice", "model-choice", "lora-picker", "catalog-section", "pack-section"):
+    for block in ("director-control", "scene-framing", "profile-choice", "model-choice", "lora-picker", "pack-section"):
         assert re.search(rf'id="{block}"[^>]*\bdata-expert\b', page), block
+    # モデルを探して取り込む画面は普段から出す（React の置き場）。以前の検索と鍵の欄は出さない。
+    assert 'id="model-import-root"' in page
+    for block in ("catalog-section", "credentials-section"):
+        assert re.search(rf'id="{block}"[^>]*\bhidden\b', page), block
     # 実験的なモデルを含む絞り込みと、ファイル形式での絞り込みもエキスパートだけ。
     for name in ("image", "video", "all"):
         assert re.search(rf'data-model-filter="{name}"[^>]*\bdata-expert\b', page), name

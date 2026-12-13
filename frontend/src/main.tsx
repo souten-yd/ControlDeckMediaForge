@@ -8,6 +8,7 @@ import {
 import { ActivityView, activeCount } from "./activity";
 import { game2dUsable } from "./game2d-client";
 import { Game2dStudio, game2dWatchingJob } from "./game2d-studio";
+import { ModelImport } from "./model-import";
 import * as legacy from "./legacy/workspace.js";
 import "./messages";
 import { host, L, startLocalizer, ui, type Purpose, type View } from "./platform";
@@ -161,7 +162,7 @@ function CreateHint() {
 /** 設定で、エキスパートのあいだだけ出すものの名前。 */
 function SettingsHint() {
   useLocale();
-  return <ExpertHint items={[t("hint.catalog"), t("hint.pack"), t("hint.allModels"), t("hint.diagnostics")]} />;
+  return <ExpertHint items={[t("hint.pack"), t("hint.allModels"), t("hint.diagnostics")]} />;
 }
 
 /** 設定の先頭: 画面の言語と、保存できていないときの知らせ。 */
@@ -199,7 +200,7 @@ function boot(container: HTMLElement): void {
   const slots: [string, JSX.Element][] = [
     ["stage-progress", <StageJob />], ["activity-root", <ActivityView />],
     ["create-expert-hint", <CreateHint />], ["settings-display", <DisplaySettings />],
-    ["settings-expert-hint", <SettingsHint />],
+    ["settings-expert-hint", <SettingsHint />], ["model-import-root", <ModelImport />],
   ];
   for (const [id, node] of slots) {
     const slot = document.getElementById(id);

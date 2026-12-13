@@ -85,6 +85,59 @@ class CivitaiVersion:
     file: CivitaiFile
     model_type: str = DEFAULT_MODEL_TYPE
     trigger_words: tuple[str, ...] = ()
+    # 画面に出す名前（版の名前ではなく、モデルの名前）。配布元が返さなければ空。
+    model_name: str = ""
+    # 生成した画像を商用に使えるか（allowed / not_allowed / check）。
+    commercial_use: str = "check"
+    nsfw: bool = False
+
+
+def commercial_use_of(value: Any) -> str:
+    """``allowCommercialUse`` から、生成した画像を商用に使えるかを読む。
+
+    値は一覧（``["Image", "RentCivit", "Rent", "Sell"]`` の部分集合）か、古い形の
+    1 語。``Image`` が「生成した画像を売ってよい」で、``Sell`` / ``Rent`` はモデル
+    そのものの話なので数えない。配布元が何も言っていないときは「要確認」にする
+    （許可とも禁止とも決めつけない）。
+    """
+    if isinstance(value, str):
+        value = [value]
+    if not isinstance(value, list):
+        return "check"
+    names = {str(item).strip().lower() for item in value if isinstance(item, str)}
+    return "allowed" if "image" in names else "not_allowed"
+
+
+PREVIEW_LIMIT = 3
+
+
+def _preview_images(version: Any) -> list[str]:
+    """配布元が返した作例のうち、全年齢の印（nsfwLevel 1）の静止画だけ。
+
+    印が読めないものは出さない。URL は Civitai の https だけ（他所の URL を
+    画面に読み込ませない）。
+    """
+    images = version.get("images") if isinstance(version, dict) else None
+    if not isinstance(images, list):
+        return []
+    found: list[str] = []
+    for item in images:
+        if not isinstance(item, dict) or str(item.get("type") or "image") != "image":
+            continue
+        if item.get("nsfwLevel") != 1:
+            continue
+        url = str(item.get("url") or "")
+        try:
+            parsed = httpx.URL(url)
+        except (httpx.InvalidURL, ValueError):
+            continue
+        host = parsed.host or ""
+        if parsed.scheme != "https" or not (host == "civitai.com" or host.endswith(".civitai.com")):
+            continue
+        found.append(url)
+        if len(found) >= PREVIEW_LIMIT:
+            break
+    return found
 
 
 def _trigger_words(value: Any) -> list[str]:
@@ -203,6 +256,7 @@ class CivitaiSource:
         limit: int = SEARCH_LIMIT,
         model_type: str = DEFAULT_MODEL_TYPE,
         base_model: str = "",
+        include_mature: bool = False,
     ) -> list[dict[str, Any]]:
         if model_type not in MODEL_TYPES:
             raise CivitaiError("custom_model_type_invalid", "種別の指定が正しくありません")
@@ -210,7 +264,8 @@ class CivitaiSource:
             "types": MODEL_TYPES[model_type],
             "sort": SORTS.get(sort, "Most Downloaded"),
             "limit": max(1, min(SEARCH_LIMIT, limit)),
-            "nsfw": "false",
+            # 成人向けの印のものは、頼まれたときだけ配布元に返させる。
+            "nsfw": "true" if include_mature else "false",
         }
         if base_model:
             params["baseModels"] = base_model
@@ -266,12 +321,18 @@ class CivitaiSource:
                 "model_type": model_type,
                 # 起動語を入れない LoRA は何も起こさない。候補の段階で見せる。
                 "trigger_words": _trigger_words(version.get("trainedWords")),
+                # 以下は画面のカード用（追加のみ）。
+                "nsfw": bool(item.get("nsfw")),
+                "commercial_use": commercial_use_of(item.get("allowCommercialUse")),
+                "preview_images": _preview_images(version),
+                "page_url": f"{CIVITAI_ORIGIN}/models/{model_id}",
             })
         return found
 
     async def version(self, model_id: int, version_id: int | None = None) -> CivitaiVersion:
         """Resolve one version, or the newest one when none is named."""
         declared_type = ""
+        parent: Any = {}
         try:
             async with _client(self.transport, self.timeout_sec, self._token()) as client:
                 if version_id is not None:
@@ -287,6 +348,7 @@ class CivitaiSource:
                     # 版の側には入っていないので、ここで拾わないと LoRA が
                     # checkpoint として取り込まれる。
                     declared_type = str(model.get("type") or "")
+                    parent = model
                     versions = model.get("modelVersions")
                     if not isinstance(versions, list) or not versions:
                         raise CivitaiError("custom_model_not_found", "取り込める版がありません")
@@ -317,7 +379,42 @@ class CivitaiSource:
             file=checkpoint,
             model_type=resolved_type,
             trigger_words=tuple(_trigger_words(document.get("trainedWords"))),
+            model_name=str((parent or {}).get("name") or "")[:120] if isinstance(parent, dict) else "",
+            commercial_use=commercial_use_of(
+                parent.get("allowCommercialUse") if isinstance(parent, dict) else None
+            ),
+            nsfw=bool(parent.get("nsfw")) if isinstance(parent, dict) else False,
         )
+
+    async def model_of_version(self, version_id: int) -> int:
+        """版の番号から、親のモデルの番号を引く（版の URL を貼られたとき）。"""
+        try:
+            async with _client(self.transport, self.timeout_sec, self._token()) as client:
+                document = _payload(
+                    await client.get(f"{self.origin}/api/v1/model-versions/{int(version_id)}")
+                )
+        except httpx.HTTPError as exc:
+            raise CivitaiError(
+                "custom_model_source_unreachable", "モデル情報を取得できませんでした"
+            ) from exc
+        model_id = document.get("modelId")
+        if not isinstance(model_id, int) or isinstance(model_id, bool) or model_id <= 0:
+            raise CivitaiError("custom_model_not_found", "その版の model が分かりませんでした")
+        return model_id
+
+    async def model_exists(self, model_id: int) -> bool:
+        try:
+            async with _client(self.transport, self.timeout_sec, self._token()) as client:
+                _payload(await client.get(f"{self.origin}/api/v1/models/{int(model_id)}"))
+        except CivitaiError as exc:
+            if exc.code == "custom_model_not_found":
+                return False
+            raise
+        except httpx.HTTPError as exc:
+            raise CivitaiError(
+                "custom_model_source_unreachable", "モデル情報を取得できませんでした"
+            ) from exc
+        return True
 
 
     async def base_candidate(self, base_model: str) -> dict[str, Any] | None:

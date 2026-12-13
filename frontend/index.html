@@ -790,8 +790,15 @@
           <p id="model-empty" class="hint" hidden>条件に合うモデルはありません。</p>
           <div id="model-error" class="error" role="alert" hidden></div>
 
+          <!-- モデル・LoRA を探して取り込む（React・src/model-import.tsx）。普段の画面に出す。 -->
+          <section id="model-import-section" class="settings-section">
+            <div id="model-import-root"></div>
+          </section>
+
           <div id="settings-expert-hint"></div>
-          <section id="credentials-section" class="settings-section" data-expert>
+          <!-- 以前の鍵の欄と検索（素の DOM）。上の「探して取り込む」へ移したので出さない。
+               中身（workspace.js）が id を引くあいだだけ DOM に残す。 -->
+          <section id="credentials-section" class="settings-section" hidden>
             <p class="section-label">配布元の鍵</p>
             <p class="hint">許可が要るモデルを取り込むときに使います。値は画面に出ず、この機械の中に保存され、それぞれの配布元にだけ送られます。</p>
             <div class="credential-row" data-credential="civitai">
@@ -813,7 +820,7 @@
               <span class="credential-note error" role="alert"></span>
             </div>
           </section>
-          <section id="catalog-section" class="settings-section" data-expert>
+          <section id="catalog-section" class="settings-section" hidden>
             <p class="section-label">モデルを探して追加</p>
             <p class="hint">配布元を検索します。取り込む前に中身とライセンスを必ず確かめます。</p>
             <div class="catalog-scope">

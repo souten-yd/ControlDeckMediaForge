@@ -1295,6 +1295,7 @@ def create_app(
             # 検索の行は版なしの ID。版つき（civitai/<m>@<v>）で入っていても同じ model として扱う。
             return repo_id in ids or any(item.startswith(repo_id + "@") for item in ids)
 
+        families = installed_families()
         return [
             {
                 **row,
@@ -1303,9 +1304,305 @@ def create_app(
                     "installed" if _has(installed, row["repo_id"])
                     else "listed" if _has(listed, row["repo_id"]) else None
                 ),
+                "usability": candidate_usability(row, families),
             }
             for row in rows
         ]
+
+    def candidate_usability(row: dict[str, Any], families: set[str]) -> str:
+        """その候補が、取り込んだあとこの製品でどうなるか（カードに出す 1 語）。
+
+          ready        取り込めば使える（checkpoint は使う前に 1 回の評価がある）
+          needs_base   LoRA。載せる土台が手元に無く、一緒に取り込める（Civitai の単一ファイル）
+          manual_base  LoRA。土台は Hugging Face の diffusers 形式を別に取り込む
+          stored       保存だけ。いまの製品では動かせない
+          check        取り込む前の確認（resolve）で決まる（Hugging Face は中身を見るまで分からない）
+        系統の表は生成の側（generation_defaults）と同じものを読む。ここで別の表を持たない。
+        """
+        from .models.generation_defaults import (
+            LORA_BASE_FAMILIES, SINGLE_FILE_FAMILIES, normalize_base_model,
+        )
+
+        if source_of_candidate(row) != "civitai":
+            return "check"
+        kind = str(row.get("model_type") or "checkpoint")
+        family = normalize_base_model(str(row.get("base_model") or ""))
+        if kind == "checkpoint":
+            return "ready" if family in SINGLE_FILE_FAMILIES else "stored"
+        if kind == "lora":
+            if family not in LORA_BASE_FAMILIES:
+                return "stored"
+            if family in families:
+                return "ready"
+            return "needs_base" if family in SINGLE_FILE_FAMILIES else "manual_base"
+        return "stored"
+
+    def source_of_candidate(row: dict[str, Any]) -> str:
+        from .custom_models import source_of
+
+        return source_of(str(row.get("repo_id") or ""))
+
+    # ── 利用者が足すモデル（探す・確かめる・取り込む・一覧） ─────────────────
+    # 枠の中（/ws の RPC）と単体表示（/workspace-api の HTTP）が同じ関数を通る。
+    # 片方にだけ書くと、単体表示では取り込めない・状態が違う、が起きる。
+
+    async def custom_search(params: dict[str, Any]) -> dict[str, Any]:
+        """探せることと入れてよいことは別。ここは候補を返すだけで、
+        取り込みは従来どおり resolve と明示承諾を通す。"""
+        source = str(params.get("source", DEFAULT_MODEL_SOURCE))
+        model_type = str(params.get("model_type", "checkpoint"))
+        sort = str(params.get("sort", "downloads"))
+        rows = await custom_models.search_source(
+            source,
+            str(params.get("query", "")),
+            sort=sort,
+            model_type=model_type,
+            base_model=str(params.get("base_model", "")),
+            include_mature=params.get("include_mature") is True,
+        )
+        return {
+            "items": annotate_candidates(rows),
+            "sort": sort,
+            "source": source,
+            "model_type": model_type,
+            # 画面がここから「手元に載せられるか」を出せるようにする。
+            "installed_families": sorted(installed_families()),
+        }
+
+    async def custom_resolve(params: dict[str, Any]) -> dict[str, Any]:
+        # 取得前に必ず解決して見せる。承諾は本文の提示が先。
+        resolution = await custom_models.resolve_source(
+            str(params.get("source", "")),
+            str(params.get("repo_id", "")),
+            str(params.get("revision", "main")),
+        )
+        result = resolution.document()
+        if resolution.runtime_adapter == "lora.diffusers":
+            report = await custom_models.lora_base_requirement(
+                str(resolution.runtime_options.get("base_model", "")),
+                installed_families(),
+            )
+            result["base_satisfied"] = report["satisfied"]
+            if report.get("no_base_yet") or report.get("manual_base"):
+                result["base_note"] = str(report.get("message") or "")
+            candidate = report.get("candidate")
+            # 画面が文を組めるよう、土台の状態を符号でも返す（追加のみ）。
+            result["base_requirement"] = (
+                "satisfied" if report["satisfied"]
+                else "none" if report.get("no_base_yet")
+                else "manual" if report.get("manual_base")
+                else "dependency" if isinstance(candidate, dict) else "missing"
+            )
+            if not report["satisfied"] and isinstance(candidate, dict):
+                dependency = await custom_models.resolve_source(
+                    "civitai",
+                    str(candidate.get("repo_id", "")),
+                    str(candidate.get("revision", "main")),
+                )
+                result["dependency"] = {
+                    **dependency.document(),
+                    "display_name": str(
+                        candidate.get("display_name") or dependency.repo_id
+                    ),
+                }
+        return result
+
+    async def custom_add(params: dict[str, Any], identity: HostIdentity) -> dict[str, Any]:
+        resolution = await custom_models.resolve_source(
+            str(params.get("source", "")),
+            str(params.get("repo_id", "")),
+            str(params.get("revision", "main")),
+        )
+        domains = params.get("domains", ["general"])
+        if not isinstance(domains, list) or not all(
+            isinstance(value, str) for value in domains
+        ):
+            raise ValueError("custom model domains must be a list of strings")
+        bundle = [(
+            resolution,
+            str(params.get("display_name", "")),
+            str(params.get("license_acceptance", "")),
+        )]
+        dependency = None
+        if resolution.runtime_adapter == "lora.diffusers":
+            report = await custom_models.lora_base_requirement(
+                str(resolution.runtime_options.get("base_model", "")),
+                installed_families(),
+            )
+            if not report["satisfied"] and not (
+                report.get("no_base_yet") or report.get("manual_base")
+            ):
+                # 土台が製品に無い系統・別経路で取り込む系統は、LoRA だけを
+                # 保存して状態で知らせる（依存を作らない）。
+                dependency_params = params.get("dependency")
+                if not isinstance(dependency_params, dict):
+                    raise CustomModelError(
+                        "lora_base_required",
+                        "この LoRA に必要な土台を解決し直してください",
+                    )
+                dependency = await custom_models.resolve_source(
+                    "civitai",
+                    str(dependency_params.get("repo_id", "")),
+                    str(dependency_params.get("revision", "main")),
+                )
+                from .models.generation_defaults import normalize_base_model
+
+                if normalize_base_model(str(
+                    dependency.runtime_options.get("base_model", "")
+                )) != normalize_base_model(str(
+                    resolution.runtime_options.get("base_model", "")
+                )):
+                    raise CustomModelError(
+                        "lora_base_incompatible",
+                        "解決した土台はこの LoRA の系統と一致しません",
+                    )
+                bundle.append((
+                    dependency,
+                    str(dependency_params.get("display_name", dependency.repo_id)),
+                    str(dependency_params.get("license_acceptance", "")),
+                ))
+        entries = custom_models.add_bundle(
+            tuple(bundle), domains=tuple(domains) or ("general",)
+        )
+        # 追加分も shipped catalog と同じ parser で検証してから返す。
+        # ここで通らない entry を残さない。
+        try:
+            if model_operations is not None:
+                model_operations.catalog()
+        except ModelRegistryError:
+            for entry in entries:
+                custom_models.remove(entry["registry"]["model_id"])
+            raise
+        operations = []
+        install_ids: dict[str, str] = {}
+        if model_operations is not None:
+            # 小さい LoRA を先に確定し、その同じ要求で土台も取得する。
+            # installer 自体は直列なので同時に巨大ファイルを競合させない。
+            # 条件の承諾は add_bundle が「表示した名前そのまま」で確かめた直後である。
+            # 配布元が gated と言う repository は install が承諾の符号を求めるので、
+            # いま確かめた承諾をその符号にして渡す（渡さないと、承諾したのに
+            # model_gated で止まり、鍵を入れても始まらない）。
+            acceptance_ids = {
+                str(row.get("model_id")): row.get("license_acceptance_id")
+                for row in model_operations.catalog().get("items", [])
+            }
+            for entry in entries:
+                model_id = entry["registry"]["model_id"]
+                try:
+                    operation = model_operations.install(
+                        model_id, license_acceptance=acceptance_ids.get(model_id)
+                    )
+                except ModelOperationError as exc:
+                    if exc.code != "model_already_installed":
+                        raise
+                else:
+                    operations.append(operation.model_dump(mode="json"))
+                    install_ids[model_id] = operation.id
+        if dependency is not None:
+            dependency_id = entries[1]["registry"]["model_id"]
+            install_id = install_ids.get(dependency_id)
+            if install_id is not None:
+                follow_install(install_id, identity)
+            elif model_evaluations is not None:
+                try:
+                    evaluation = model_evaluations.evaluate(
+                        dependency_id, identity
+                    )
+                except ModelOperationError:
+                    pass
+                else:
+                    operations.append(
+                        evaluation.model_dump(mode="json")
+                    )
+        result = {
+            "model_id": entries[0]["registry"]["model_id"],
+            **resolution.document(),
+            "operations": operations,
+            **({"dependency_model_id": entries[1]["registry"]["model_id"]}
+               if len(entries) > 1 else {}),
+        }
+        session_events.publish("model_catalog")
+        return result
+
+    def custom_library() -> dict[str, Any]:
+        """利用者が取り込んだモデル・LoRA の一覧（種類・系統・使える状態）。
+
+        状態はここで決める。画面で組み立てると、同じ判断が 2 か所に分かれる。
+          ready       そのまま使える
+          needs_check 入っているが、使う前に評価（1 回走らせて測る）が要る
+          needs_base  LoRA。載せる土台がまだ手元に無い（系統は製品が扱える）
+          stored      保存だけ。いまの製品では動かせない
+          not_installed 一覧にはあるが、まだ落としていない（取り込みの失敗・取り消し）
+        """
+        from .models.generation_defaults import LORA_BASE_FAMILIES, normalize_base_model
+
+        listed = {
+            str(item["registry"].get("model_id")): item
+            for item in custom_models.entries()
+            if isinstance(item.get("registry"), dict)
+        }
+        try:
+            models = load_all_models()
+        except ModelRegistryError:
+            models = []
+        # 画面に出す名前は catalog の側にある（registry の記述は ID だけ）。
+        names = {
+            str(row.get("model_id")): str(row.get("display_name") or row.get("model_id"))
+            for row in (model_operations.catalog().get("items", []) if model_operations else [])
+        }
+        bases: dict[str, list[str]] = {}
+        for item in models:
+            family = normalize_base_model(item.base_model)
+            if family and item.installed and item.healthy and item.asset_kind == "model":
+                bases.setdefault(family, []).append(names.get(item.model_id, item.model_id))
+        can_evaluate = set(
+            model_evaluations.available_model_ids() if model_evaluations is not None else []
+        )
+        items: list[dict[str, Any]] = []
+        for item in models:
+            entry = listed.get(item.model_id)
+            if entry is None:
+                continue
+            kind = "checkpoint" if item.asset_kind == "model" else item.asset_kind
+            family = normalize_base_model(item.base_model)
+            if not item.installed:
+                usable = "not_installed"
+            elif item.runtime_adapter == "unsupported":
+                usable = "stored"
+            elif kind == "lora":
+                usable = (
+                    "ready" if bases.get(family) and family in LORA_BASE_FAMILIES
+                    else "needs_base" if family in LORA_BASE_FAMILIES else "stored"
+                )
+            elif item.state.value == "available" and item.healthy:
+                usable = "ready"
+            else:
+                usable = "needs_check"
+            catalog = entry.get("catalog") if isinstance(entry.get("catalog"), dict) else {}
+            source = catalog.get("source") if isinstance(catalog.get("source"), dict) else {}
+            items.append({
+                "model_id": item.model_id,
+                "display_name": str(catalog.get("display_name") or names.get(item.model_id, item.model_id)),
+                "kind": kind,
+                "base_model": item.base_model,
+                "family": family,
+                "trigger_words": list(item.trigger_words),
+                "installed": item.installed,
+                "usable": usable,
+                "size_bytes": int(catalog.get("approx_download_bytes") or 0),
+                "source": str(source.get("kind") or ""),
+                "license": item.license,
+                "can_evaluate": item.model_id in can_evaluate,
+                # 取り込み直しに要る（承諾は取り込みのときに済んでいる）。
+                "license_acceptance_id": item.license_acceptance_id,
+                **({
+                    # この LoRA を載せられる、手元の土台の名前と、強さの既定。
+                    "fits": list(bases.get(family, []))[:8],
+                    "default_weight": 1.0,
+                } if kind == "lora" else {}),
+            })
+        return {"items": items, "management_available": model_operations is not None}
+
 
     def host_setup_item(item: Any) -> dict[str, Any]:
         """Emit only what the Host contract defines for a setup checklist item.
@@ -4148,21 +4445,7 @@ def create_app(
                             identity,
                         ).model_dump(mode="json")
                     elif method == "models.custom.search":
-                        # 探せることと入れてよいことは別。ここは候補を返すだけで、
-                        # 取り込みは従来どおり resolve と明示承諾を通す。
-                        result = {
-                            "items": annotate_candidates(await custom_models.search_source(
-                                str(params.get("source", DEFAULT_MODEL_SOURCE)),
-                                str(params.get("query", "")),
-                                sort=str(params.get("sort", "downloads")),
-                                model_type=str(params.get("model_type", "checkpoint")),
-                            )),
-                            "sort": str(params.get("sort", "downloads")),
-                            "source": str(params.get("source", DEFAULT_MODEL_SOURCE)),
-                            "model_type": str(params.get("model_type", "checkpoint")),
-                            # 画面がここから「手元に載せられるか」を出せるようにする。
-                            "installed_families": sorted(installed_families()),
-                        }
+                        result = await custom_search(params)
                     elif method == "models.custom.lora_base":
                         # LoRA だけ落としても絵は作れない。押す前に、載せる先が
                         # 手元にあるか、無ければ何をいくら落とすことになるかを返す。
@@ -4170,140 +4453,14 @@ def create_app(
                             str(params.get("base_model", "")),
                             installed_families(),
                         )
+                    elif method == "models.custom.locate":
+                        result = await custom_models.locate(params.get("text", ""))
                     elif method == "models.custom.resolve":
-                        # 取得前に必ず解決して見せる。承諾は本文の提示が先。
-                        resolution = await custom_models.resolve_source(
-                            str(params.get("source", "")),
-                            str(params.get("repo_id", "")),
-                            str(params.get("revision", "main")),
-                        )
-                        result = resolution.document()
-                        if resolution.runtime_adapter == "lora.diffusers":
-                            report = await custom_models.lora_base_requirement(
-                                str(resolution.runtime_options.get("base_model", "")),
-                                installed_families(),
-                            )
-                            result["base_satisfied"] = report["satisfied"]
-                            if report.get("no_base_yet") or report.get("manual_base"):
-                                result["base_note"] = str(report.get("message") or "")
-                            candidate = report.get("candidate")
-                            if not report["satisfied"] and isinstance(candidate, dict):
-                                dependency = await custom_models.resolve_source(
-                                    "civitai",
-                                    str(candidate.get("repo_id", "")),
-                                    str(candidate.get("revision", "main")),
-                                )
-                                result["dependency"] = {
-                                    **dependency.document(),
-                                    "display_name": str(
-                                        candidate.get("display_name") or dependency.repo_id
-                                    ),
-                                }
+                        result = await custom_resolve(params)
                     elif method == "models.custom.add":
-                        resolution = await custom_models.resolve_source(
-                            str(params.get("source", "")),
-                            str(params.get("repo_id", "")),
-                            str(params.get("revision", "main")),
-                        )
-                        domains = params.get("domains", ["general"])
-                        if not isinstance(domains, list) or not all(
-                            isinstance(value, str) for value in domains
-                        ):
-                            raise ValueError("custom model domains must be a list of strings")
-                        bundle = [(
-                            resolution,
-                            str(params.get("display_name", "")),
-                            str(params.get("license_acceptance", "")),
-                        )]
-                        dependency = None
-                        if resolution.runtime_adapter == "lora.diffusers":
-                            report = await custom_models.lora_base_requirement(
-                                str(resolution.runtime_options.get("base_model", "")),
-                                installed_families(),
-                            )
-                            if not report["satisfied"] and not (
-                                report.get("no_base_yet") or report.get("manual_base")
-                            ):
-                                # 土台が製品に無い系統・別経路で取り込む系統は、LoRA だけを
-                                # 保存して状態で知らせる（依存を作らない）。
-                                dependency_params = params.get("dependency")
-                                if not isinstance(dependency_params, dict):
-                                    raise CustomModelError(
-                                        "lora_base_required",
-                                        "この LoRA に必要な土台を解決し直してください",
-                                    )
-                                dependency = await custom_models.resolve_source(
-                                    "civitai",
-                                    str(dependency_params.get("repo_id", "")),
-                                    str(dependency_params.get("revision", "main")),
-                                )
-                                from .models.generation_defaults import normalize_base_model
-
-                                if normalize_base_model(str(
-                                    dependency.runtime_options.get("base_model", "")
-                                )) != normalize_base_model(str(
-                                    resolution.runtime_options.get("base_model", "")
-                                )):
-                                    raise CustomModelError(
-                                        "lora_base_incompatible",
-                                        "解決した土台はこの LoRA の系統と一致しません",
-                                    )
-                                bundle.append((
-                                    dependency,
-                                    str(dependency_params.get("display_name", dependency.repo_id)),
-                                    str(dependency_params.get("license_acceptance", "")),
-                                ))
-                        entries = custom_models.add_bundle(
-                            tuple(bundle), domains=tuple(domains) or ("general",)
-                        )
-                        # 追加分も shipped catalog と同じ parser で検証してから返す。
-                        # ここで通らない entry を残さない。
-                        try:
-                            if model_operations is not None:
-                                model_operations.catalog()
-                        except ModelRegistryError:
-                            for entry in entries:
-                                custom_models.remove(entry["registry"]["model_id"])
-                            raise
-                        operations = []
-                        install_ids: dict[str, str] = {}
-                        if model_operations is not None:
-                            # 小さい LoRA を先に確定し、その同じ要求で土台も取得する。
-                            # installer 自体は直列なので同時に巨大ファイルを競合させない。
-                            for entry in entries:
-                                model_id = entry["registry"]["model_id"]
-                                try:
-                                    operation = model_operations.install(model_id)
-                                except ModelOperationError as exc:
-                                    if exc.code != "model_already_installed":
-                                        raise
-                                else:
-                                    operations.append(operation.model_dump(mode="json"))
-                                    install_ids[model_id] = operation.id
-                        if dependency is not None:
-                            dependency_id = entries[1]["registry"]["model_id"]
-                            install_id = install_ids.get(dependency_id)
-                            if install_id is not None:
-                                follow_install(install_id, identity)
-                            elif model_evaluations is not None:
-                                try:
-                                    evaluation = model_evaluations.evaluate(
-                                        dependency_id, identity
-                                    )
-                                except ModelOperationError:
-                                    pass
-                                else:
-                                    operations.append(
-                                        evaluation.model_dump(mode="json")
-                                    )
-                        result = {
-                            "model_id": entries[0]["registry"]["model_id"],
-                            **resolution.document(),
-                            "operations": operations,
-                            **({"dependency_model_id": entries[1]["registry"]["model_id"]}
-                               if len(entries) > 1 else {}),
-                        }
-                        session_events.publish("model_catalog")
+                        result = await custom_add(params, identity)
+                    elif method == "models.custom.list":
+                        result = custom_library()
                     elif method == "models.custom.remove":
                         custom_models.remove(str(params.get("model_id", "")))
                         result = {"removed": True}
@@ -5754,20 +5911,46 @@ def create_app(
         """
         try:
             reject_host_paths(payload)
-            rows = await custom_models.search_source(
-                str(payload.get("source", DEFAULT_MODEL_SOURCE)),
-                str(payload.get("query", "")),
-                sort=str(payload.get("sort", "downloads")),
-                model_type=str(payload.get("model_type", "checkpoint")),
-            )
+            return await custom_search(payload)
         except CustomModelError as exc:
             raise HTTPException(
                 status_code=502, detail={"code": exc.code, "message": str(exc)[:300]}
             ) from exc
-        return {
-            "items": annotate_candidates(rows),
-            "installed_families": sorted(installed_families()),
-        }
+
+    @app.get("/workspace-api/models/custom", include_in_schema=False)
+    async def standalone_custom_library() -> dict[str, Any]:
+        return custom_library()
+
+    @app.post("/workspace-api/models/custom/{action}", include_in_schema=False)
+    async def standalone_custom_model(action: str, payload: dict[str, Any]) -> dict[str, Any]:
+        """単体表示でも、探したものを確かめて取り込めるようにする（/ws の models.custom.* と同じ関数）。
+
+        受け取るのは配布元の ID と版だけ。URL・パス・コマンドは受け取らない
+        （locate は貼られた文字から ID を読むだけで、その先へは取りに行かない）。
+        """
+        try:
+            reject_host_paths(payload)
+            if action == "locate":
+                return await custom_models.locate(payload.get("text", ""))
+            if action == "resolve":
+                return await custom_resolve(payload)
+            if action == "add":
+                return await custom_add(payload, standalone_identity())
+            if action == "remove":
+                custom_models.remove(str(payload.get("model_id", "")))
+                session_events.publish("model_catalog")
+                return {"removed": True}
+        except (CustomModelError, ModelOperationError) as exc:
+            raise HTTPException(
+                status_code=422, detail={"code": exc.code, "message": str(exc)[:300]}
+            ) from exc
+        except ModelRegistryError as exc:
+            raise HTTPException(status_code=422, detail={"code": "model_registry_invalid"}) from exc
+        except ValueError as exc:
+            raise HTTPException(
+                status_code=422, detail={"code": "workspace_request_rejected", "message": str(exc)[:300]}
+            ) from exc
+        raise HTTPException(status_code=422, detail={"code": "invalid_model_action"})
 
     @app.post("/workspace-api/images/views/{action}", include_in_schema=False)
     async def standalone_view_candidates(action: str, payload: dict[str, Any]) -> dict[str, Any]:

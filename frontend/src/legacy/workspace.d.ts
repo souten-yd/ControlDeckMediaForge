@@ -27,3 +27,5 @@ export function resetHiddenCreateSettings(): void;
 export function saveToDevice(assetId: string, options?: { note?: HTMLElement; name?: string }): Promise<boolean>;
 /** ControlDeck のプロジェクトへ書き出す。経過は note の文に出す。 */
 export function exportAsset(assetId: string, options?: { note?: HTMLElement; name?: string }): Promise<void>;
+/** モデルの一覧・取得の進み具合を読み直す（設定の表と、作る画面の選択肢）。 */
+export function loadModelManagement(): Promise<void>;
