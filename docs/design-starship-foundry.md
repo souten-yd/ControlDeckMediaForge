@@ -58,19 +58,27 @@
 |---|---|---|
 | `catalog()` | — | §3 の JSON（検証済み） |
 | `brief(faction, ship_class, view, extra="")` | id 3 つ＋自由文（≤1500 字） | `{"prompt", "width", "height"}`。同じ入力は同じ文（決定論） |
-| `fleet_requests(faction, classes, view, count, seed, extra, model_id=None)` | classes 1〜6・count 1〜4 | JobRequest の列（seed は seed+i で決定論） |
+| `fleet_requests(faction, classes, view, count, seed, extra, model_id=None, batch_id=None)` | classes 1〜6（重複不可）・count 1〜4・seed 既定 42 | `FleetItem(ship_class, index, seed, request)` の列（seed は通し番号 i で seed+i。JobRequest は `constraints.starship` に勢力・艦級・視点・番号・batch_id を持つ） |
+| `concept_brief(kind, stage, extra="")` | 旧 TS の briefFor と同じ | 旧 TS と同じ文（§6a。段の文と trim した extra を改行で結ぶ） |
 | `validate_hardpoints(doc, width, height)` | §5 | 正規化した doc か StarshipError |
 
 HTTP（画面用 `/api/v1/starship/*`、agent 用 `/addon/v1/agent/starship/*`、同じ本体を呼ぶ）:
 - `GET  catalog` → catalog
 - `POST brief` `{faction, ship_class, view, extra?}` → brief
-- `POST fleet` `{faction, classes[], view, count, seed?, extra?, model_id?}` → `{batch_id, jobs:[{job_id, ship_class, index}]}`
-- `POST hardpoints` `{asset_id, doc}` → 保存した doc（素材の lineage に紐付けて保存。素材は grant ではなく自分の asset_id）
-- `POST export` `{items:[{asset_id, hardpoints?}], sizes?, formats?}` → 書き出しの asset_id 群（PNG・JSON・任意で sheet）
+- `POST fleet` `{faction, classes[], view, count, seed?, extra?, model_id?}` → `{batch_id, faction, view, jobs:[{ship_class, index, seed, job_id, status, asset_ids?, error?}]}`。
+  画面は `image.generate` を 1 艦 1 job で投入して即返す（進みは `GET /api/v1/jobs/{id}`）。agent は generate/batch と同じく Host の lease を取って 1 件ずつ終わりまで待つ。
+  batch_id は `starship_<hex>`（各 job の `constraints.starship.batch_id` にも入る。新しい台帳・スケジューラは作らない）
+- `POST hardpoints` `{asset_id, doc}` → `{hardpoints(正規化), asset_ids:[PNG, zip], job_id}`。素材の MIME 表に JSON が無い（表は凍結）ので、
+  元素材の子として同じ画素の PNG と `hardpoints.json` を入れた zip を `publish` で登録する（operation `starship.hardpoints`）。素材は grant ではなく自分の asset_id
+- `POST export` `{items:[{asset_id, hardpoints?}], sizes?(8..256・既定[64]), formats?(png|json|sprite・既定[png,json])}` →
+  `{items:[{source_asset_id, png_asset_id, bundle_asset_id, transparency, files, job_id}]}`。`ship.png` は平らな背景を既存の `cut_out_background` で透明にした全寸、
+  zip に `hardpoints.json` と `sprite_<size>.png`（既存の `build_outputs` で縮小）。`transparency` は already_transparent / background_cut / background_not_flat。
+  sprite の縮小に取り付け位置は写さない（座標は元画像の px のまま。縮小後の座標は呼び出し側が比で変える）
+- `GET catalog` の `concepts`（§6a）: `{stages, extra_join:"\n", items:[{id, subject, gait, briefs:{stage: 文}}]}`。画面は `briefs[stage]` と trim した追加指定を `extra_join` で結ぶだけでよい
 
 agent tool（addon.json に追加・schemas/starship-*.json）: `media.starship.catalog`・`media.starship.fleet`・`media.starship.export`。
 CLI（`./mf.sh starship ...`、backend/mediaforge/starship_cli.py）: `catalog`・`brief --faction --class --view`・
-`hardpoints validate FILE --width --height`。生成（GPU）は CLI に出さない（既存の sprite CLI と同じ方針）。
+`hardpoints validate FILE --width --height [--out]`（終了コード 0 / 誤りは 2）。生成（GPU）は CLI に出さない（既存の sprite CLI と同じ方針）。
 
 ## 5. 取り付け位置（hardpoints v1）
 
@@ -82,8 +90,10 @@ Pixelship（MIT）の「ポーズごとの取り付け位置」の考え方を�
             {"id": "e1", "kind": "engine", "x": 140, "y": 384, "angle": 180, "size": 40}]}
 ```
 
-kind は turret・missile・engine・light・bridge・hangar・shield の 7 種。points は 0〜64 件、id は英数と - _ で一意、
-座標は画像内、size 1〜512、arc 0〜360（turret・missile のみ）。bow は艦首の位置（向きの基準）。
+kind は turret・missile・engine・light・bridge・hangar・shield の 7 種。points は 0〜64 件、id は英数と - _ の 1〜32 字で一意、
+座標は画像内（辺を含む）、size 1〜512（既定 16）、arc 0〜360（turret・missile のみ。既定 360）。bow は艦首の位置（向きの基準）。
+正規化: angle は 0 以上 360 未満へ畳み、数は小数 2 桁。doc の width/height は渡した画像の大きさと一致すること。
+文字列・bool・NaN の数、未知のキーは拒否。エラーコードは invalid_hardpoints / hardpoint_out_of_image / duplicate_hardpoint_id / hardpoints_size_mismatch。
 
 ## 6. 統廃合（評価してから仕上げる）
 
@@ -92,6 +102,15 @@ kind は turret・missile・engine・light・bridge・hangar・shield の 7 種�
 | `game2d-concept.tsx` の `originals`（SF 原画 7 種の英文） | `creative/concepts.json` へ移し、`catalog` と同じ口から配る。画面は口から読む | 7 種×4 段の指示文が移す前とバイト一致（試験で比較）。画面の E2E が通る |
 | `sprite_workspace.py` の ship 題材 | 生成時の様式が人物（`generate_request` の既定 "character"）になっている不具合を直し、ship は object の様式で描く | 直す前後の指示文の差を試験で固定。実生成で人物の語が消えたことを確認 |
 | MCP の `subject`（character/object/effect） | `"ship"` を追加（追加のみ） | 契約の試験が通る |
+
+実装の記録（backend 担当・2026-12-13）:
+- a: `creative/concepts.json`（originals 7・poses・edit_template）と `starship.concept_brief()`。旧 TS を node で実行して取った 28 文
+  （`tests/fixtures/starship/concept_briefs.json`）と 7×4×（追加指定あり/なし）でバイト一致。画面（game2d-concept.tsx）はまだ変えていない。
+  画面が移設を終えたら `test_the_live_frontend_still_agrees...` は自動でスキップされる（TS に originals が無くなるため）。
+- b: `sprite_workspace.STYLE_SUBJECT`（ship→ship・character→character・prop→object・effect→effect）を候補作りと動作のコマ作りに渡す。
+  **設計書の範囲（ship）より広く、prop と effect も同じ不具合（人物の様式）だったので同じ表で直した。**
+  ship の様式は object と同じ文（`SUBJECT_PHRASE["ship"]` は object の文）、keep の名詞だけ "ship"。
+- c: `SpriteGenerateRequest.subject` と `SpriteAnimateRequest.subject` に "ship" を追加（スキーマの enum も追加のみ）。
 | 2D 素材の ship の生成 | 艦船工廠の top_down の brief を使う選択肢を足す（置き換えは評価の後） | 実モデルで両方を各 4 枚作り、HTML で並べて利用者の目で選ぶ |
 
 ## 7. 画面（ux1/starship-ui・Fable）

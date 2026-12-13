@@ -1064,6 +1064,28 @@ retain the unvalidated working bytes as an owner-scoped recovery candidate.
 Opening that candidate copies it into a new writer lease; only a successful
 validation and save creates a formal scene revision.
 
+## Starship Foundry (additive)
+
+Original game spaceships by faction doctrine x ship class x view. Design and contract: [`design-starship-foundry.md`](design-starship-foundry.md).
+The screen routes (`/api/v1/starship/*`) and the agent routes (`/addon/v1/agent/starship/*`, `{input, correlation}`
+envelope, Host-authorised) call the same function and return the same body. Errors are HTTP 422 `detail.code`
+(404 `asset_not_found`).
+
+| Route | Body | Result |
+|---|---|---|
+| `GET /api/v1/starship/catalog` (agent: `POST`) | none | 8 factions, 6 classes, 3 views (image size each), common suffix, and `concepts` (the SF concept presets: 7 items x 4 stages, texts already composed; join the user's extra text with `extra_join`) |
+| `POST .../brief` | `faction, ship_class, view, extra?` | `{prompt, width, height}` (deterministic) |
+| `POST .../fleet` | `faction, classes[1..6], view, count 1..4, seed?, extra?, model_id?` | `{batch_id, jobs:[{ship_class, index, seed, job_id, status, asset_ids?}]}`. Screen: submits one `image.generate` job per ship and returns at once. Agent: runs them one after another with a Host lease and waits (like `media.generate.batch`). `model_id` => `model_policy: "manual"`, else `auto` |
+| `POST .../hardpoints` | `asset_id, doc` | `{hardpoints, asset_ids:[png, zip], job_id}`; child asset of `asset_id`, operation `starship.hardpoints`, the zip holds `hardpoints.json` |
+| `POST .../export` | `items:[{asset_id, hardpoints?}], sizes?, formats?` | `{items:[{source_asset_id, png_asset_id, bundle_asset_id, transparency, files, job_id}]}`; transparent `ship.png` (flat background cut with the existing cut-out), zip with `hardpoints.json` and `sprite_<size>.png` |
+
+Hardpoints v1: `{version:1, width, height, bow:[x,y], points:[{id, kind, x, y, angle, size, arc?}]}`; `kind` is
+turret, missile, engine, light, bridge, hangar or shield; at most 64 points; coordinates inside the image (edges allowed);
+`size` 1-512; `arc` 0-360 only for turret and missile. Angles are normalised to 0..360, numbers to 2 decimals.
+Agent tools (additive): `media.starship.catalog`, `media.starship.fleet`, `media.starship.export` (schemas `starship-*-request.json`).
+`media.sprite.generate` and `media.sprite.animate` accept `subject: "ship"` (drawn in the object style, added only).
+CLI: `./mf.sh starship catalog|brief|hardpoints validate`.
+
 ## Contract evolution
 
 Available `3d.scene_recipe` now includes additive `authoring_guidance` metadata,

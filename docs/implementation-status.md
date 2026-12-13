@@ -20460,3 +20460,34 @@ setup Host credential維持、全実行中I/O、ゲームエンジン導入、�
 MCP `media.sprite.postprocess|vfx|generate|animate`、画面用 `/api/v1/sprite/*`、CLI `./mf.sh sprite`。後処理 4 方式の比較は設計 §8.6。
 NOT TESTED（GPU の合図の後）: klein 実出力での格子復元・生成の一貫性・シートの見た目・LoRA（2A/2B）・Wan（3B）。
 実機の証跡はここへ追記する。
+
+## 艦船工廠（Starship Foundry）backend（2026-12-13・ux1/starship-foundry）
+
+設計の正は `docs/design-starship-foundry.md`。画面は別ブランチ（ux1/starship-ui）。
+
+実装済み（CPU・fake worker・合成画像）: `creative/starship.json`（勢力 8・艦級 6・視点 3）、`creative/concepts.json`（SF 原画 7 種の移設）、
+`backend/mediaforge/starship.py`（catalog / brief / fleet_requests / validate_hardpoints / concept_brief）、`starship_outputs.py`（保存・書き出し。既存の
+`sprite_outputs.publish` と `cutout.cut_out_background` を使用）、HTTP `/api/v1/starship/*` と agent `/addon/v1/agent/starship/*`（同じ本体）、
+agent tool `media.starship.catalog|fleet|export` と `schemas/starship-*-request.json`、CLI `./mf.sh starship`、
+統廃合 a（原画のバイト一致）・b（ship の様式。prop・effect も同じ表で直した）・c（subject に ship を追加）。
+
+実測（実行したコマンドと結果）:
+- `.venv/bin/python -m pytest tests/test_starship.py -p no:warnings` → 62 passed（0.10 秒）。カタログ・brief の決定論・hardpoints の境界・concept 28 文の一致・
+  ship の様式の前後・CLI・契約。
+- `.venv/bin/python -m pytest tests/test_starship_api.py -p no:warnings` → 10 passed。HTTP と agent の出力が同一、艦隊が image.generate job で作られる
+  （画面は即返し・agent は Host の lease 付きで直列）、保存と書き出しの provenance・lineage・zip の中身、平らな背景の透過。
+- 旧 TS との一致: `node` で移設前の `frontend/src/game2d-concept.tsx` の originals・briefFor を評価した 7 種×4 段 = 28 文を
+  `tests/fixtures/starship/concept_briefs.json` に固定し、`concept_brief()` が全件で完全一致（追加指定ありは `+"\n"+extra.trim()` と一致）。
+  生の TS を実行して比べる試験も入っている（TS から originals が消えたら自動で skip）。
+- 隣接: test_contracts・test_agent_tool_writing・test_sprite_api・test_sprite_workspace・test_sprite_gates・test_sprite_variant・test_release_bundle を通した（失敗 0）。
+- `./mf.sh tests run --suite backend` → 全 2718: 合格 2689・失敗 0・飛ばし 29・揺れ 0（6.2 分）。判定は台帳の期限切れ隔離 2 件
+  （test_blender_publication_lock と node の model-animation）で「不合格」と出たが、どちらも今回の差分と無関係（触っていない領域）。
+- `./mf.sh starship catalog --ids / brief / hardpoints validate` を実行し、正常（終了 0）と寸法違い（終了 2・`hardpoints_size_mismatch`）を確認。
+
+NOT TESTED:
+- 実モデル（Z-Image Turbo・Klein 4B）での生成。fake worker の画像で job の経路だけ確認した。8 勢力の見た目・prompt の質は未評価。
+- 実 ControlDeck（Host）経由の MCP 呼び出し（Host stub の試験のみ）。稼働中の 9130 には触っていない。
+- 実画像（モデル出力）での透過の抜け具合（cut_out_background は合成の平らな背景でのみ確認。matting モデルは使っていない）。
+- 画面（ux1/starship-ui）との結合・game2d-concept.tsx の移行・E2E。`node frontend/build.mjs --check` は frontend を触っていないので流していない。
+- 統廃合 b の「実生成で人物の語が消えたことの確認」（実モデルが要る。指示文の差は試験で固定済み）。
+- 設計書 §6 の 4 行目（2D 素材の ship 生成に top_down の brief を選べるようにする）は未着手（評価の後）。
