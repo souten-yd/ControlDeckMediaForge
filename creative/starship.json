@@ -31,7 +31,7 @@
         "ja": "宇宙空間で戦う艦。標準の種類です。",
         "en": "A ship that fights in open space. The standard type."
       },
-      "prompt": "",
+      "prompt": "a spaceship that sails only in the vacuum of deep space, a spacecraft hull with engine nozzles and no keel or waterline, clearly NOT a seagoing naval warship and with no ocean, sea, water, waves or sky",
       "classes": [
         "corvette",
         "destroyer",
@@ -412,6 +412,6 @@
     }
   ],
   "common": {
-    "prompt": "Original spaceship design, high-quality game concept art, highly detailed, crisp panel lines, believable scale and engineering, full ship visible, one ship only, plain neutral dark grey background, no text, no logo, no planets, no other ships, no people"
+    "prompt": "Original spaceship design, high-quality game concept art, highly detailed, crisp panel lines, believable scale and engineering, full ship visible, one ship only, plain neutral dark grey background, no text, no logo, no planets, no other ships, no people, an original design that does not resemble any existing franchise ship"
   }
 }

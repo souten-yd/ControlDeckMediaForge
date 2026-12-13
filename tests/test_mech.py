@@ -151,6 +151,11 @@ def test_part_requests_are_one_image_job_per_part_with_seed_plus_index_and_a_cut
         assert request.constraints["mech"]["part_id"] == job.part_id and request.constraints["mech"]["batch_id"] == "mech_x"
         assert (request.constraints["width"], request.constraints["height"]) == mech.GENERATION_SIZE
     assert mech.part_requests("machine", [{"template": "arm_heavy"}], model_id="m")[0].request.model_policy == "manual"
+    # 組の既定の土台は Klein 4B（LoRA なし）。いまは記録（recipe.base）で、job の model には model_id で渡す
+    assert next(r for r in CAT["recipes"] if r["id"] == "default")["base"] == "black-forest-labs/FLUX.2-klein-4B"
+    # 部品の指示文: 単色 #00b140 の背景・部品 1 個が切れずに入る・既存作品に似せない
+    prompt = mech.brief("machine", "arm_heavy")["prompt"]
+    assert "#00b140" in prompt and "exactly one part" in prompt and "nothing cut off" in prompt and "does not resemble any existing work" in prompt
     # 乱数の seed は呼ぶたびに違い、使った seed は各件に残る
     assert mech.part_requests("machine", [{"template": "arm_heavy"}])[0].seed != mech.part_requests("machine", [{"template": "arm_heavy"}])[0].seed
 

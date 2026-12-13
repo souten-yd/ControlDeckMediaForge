@@ -68,8 +68,8 @@ catalog の応答の勢力に `group` が付く（追加のみ）。既存 8 文
 sky_ship（大気圏内飛行艦）・ground_battleship（地上戦艦）・mobile_fortress（移動要塞）・space_fortress（宇宙要塞・基地）・naval（水上・潜航艦）。
 各種類 = `label`・`doctrine`・`prompt`（英語の断片）・`classes`（使える艦級）・`default_view`・`hardpoint_hints`（取り付け位置の種類ごとの置き場所の目安。
 kind は今の 7 種のまま。地上物の engine は車輪・脚・軌道の位置、など）。
-指示文は `Concept art of <勢力>. Vessel type: <種類の断片>. Ship class: …` の順。**既定の space_warship は断片が空で何も足さない**ので、
-`type` を省いた brief・fleet は従来と 1 文字も変わらない。`brief` / `fleet` / agent tool / /ws / CLI（`--type`）の要求に `type`（省略可）。
+指示文は `Concept art of <勢力>. Vessel type: <種類の断片>. Ship class: …` の順。**既定の space_warship も断片を持つ**（12/14 の LoRA 比較で、どの土台も宇宙戦艦を海上の軍艦に寄せたため「宇宙空間だけの船・海上の軍艦ではない」と入れた。
+それまでは空で、`type` を省いた brief は従来と同じだった）。`brief` / `fleet` / agent tool / /ws / CLI（`--type`）の要求に `type`（省略可）。
 種類が許さない艦級は 422 `ship_class_not_for_type`、知らない種類は `unknown_ship_type`。fleet の job の `constraints.starship.type` は既定以外のときだけ入る。
 画面は勢力の上に系統の chip（すべて・人類・未来・古代・異星）、勢力の下に種類のカード。種類を選ぶと艦級の梯子が使えるものだけになり、視点が既定へ移る。
 

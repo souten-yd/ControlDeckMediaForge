@@ -114,8 +114,9 @@ class ShipType(_Strict):
 
     @model_validator(mode="after")
     def prompt_rule(self) -> "ShipType":
-        if (self.id == DEFAULT_TYPE) != (self.prompt == ""):
-            raise ValueError("only the default type has an empty prompt")
+        # 12/14 までは既定の種類だけ空だった。LoRA 比較で宇宙戦闘艦が海上の軍艦に寄ったため、既定にも「宇宙空間の艦」の断片を持たせた。
+        if not self.prompt:
+            raise ValueError("every type needs a prompt fragment")
         return self
 
 

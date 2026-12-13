@@ -451,8 +451,9 @@ def test_the_default_type_leaves_every_brief_unchanged():
         for ship_class in ("corvette", "dreadnought"):
             plain = starship.brief(faction["id"], ship_class, "side", "x")
             assert plain == starship.brief(faction["id"], ship_class, "side", "x", "space_warship")
-            assert "Vessel type" not in plain["prompt"]
-            assert plain["prompt"].startswith(f"Concept art of {faction['prompt']}. Ship class: ")
+            # 宇宙戦闘艦は「海上の軍艦にしない」断りを持つ（12/14 の LoRA 比較で全部の土台が海上の軍艦に寄った）。他の種類と同じ Vessel type の形
+            assert "NOT a seagoing naval warship" in plain["prompt"] and "Vessel type: a spaceship" in plain["prompt"]
+            assert plain["prompt"].startswith(f"Concept art of {faction['prompt']}. Vessel type: ")
 
 
 def test_each_type_adds_its_fragment_and_only_its_classes():
@@ -464,9 +465,8 @@ def test_each_type_adds_its_fragment_and_only_its_classes():
     assert set(types["lander"]["classes"]) == {"corvette", "destroyer", "cruiser"}
     for t in types.values():
         assert t["label"]["ja"] and t["label"]["en"] and t["doctrine"]["ja"] and t["default_view"] in {v["id"] for v in catalog["views"]}
-        if t["id"] != "space_warship":
-            result = starship.brief("imperial", t["classes"][0], t["default_view"], "", t["id"])
-            assert f"Vessel type: {t['prompt']}." in result["prompt"]
+        result = starship.brief("imperial", t["classes"][0], t["default_view"], "", t["id"])
+        assert f"Vessel type: {t['prompt']}." in result["prompt"]
     assert types["ground_battleship"]["default_view"] == "side"
 
 
