@@ -857,3 +857,47 @@ def test_image_worker_rejects_missing_model_metadata_before_generation(monkeypat
     del request["model"][field]
     with pytest.raises(ValueError, match=f"missing required fields: {field}"):
         image_worker.ImageWorker().handle(request)
+
+
+def test_cpu_execution_never_uses_int8_quantization(monkeypatch, tmp_path):
+    """実際に起きた: MEDIA_FORGE_IMAGE_DEVICE_MODE=cpu で
+    `_weight_int8pack_mm_cpu: A must be contiguous on the last dimension`。
+    quanto の int8 は CPU で動かない。CPU 実行は量子化なし（bf16）で載せる。
+    """
+    model_root = tmp_path / "models"
+    work_root = tmp_path / "work"
+    model = model_root / "model"
+    output_dir = work_root / "job" / "outputs"
+    model.mkdir(parents=True)
+    output_dir.parent.mkdir(parents=True)
+    monkeypatch.setenv("MEDIA_FORGE_MODEL_ROOT", str(model_root))
+    monkeypatch.setenv("MEDIA_FORGE_WORK_ROOT", str(work_root))
+    seen: list[dict] = []
+
+    class Adapter:
+        def __init__(self, _path, **options):
+            seen.append(options)
+            self.load_sec = 0.1
+            self.last_generation_sec = None
+            self.placement = {}
+
+        def load(self):
+            return None
+
+        def generate(self, request):
+            request.output_path.write_bytes(b"png")
+            self.last_generation_sec = 0.1
+            return ImageGenerationResult(request.output_path, request.seed)
+
+    monkeypatch.setattr(image_worker, "DiffusersFlux2KleinAdapter", Adapter)
+    monkeypatch.setattr(image_worker.importlib.metadata, "version", lambda _name: "test-runtime")
+    quantized = {"text_encoder_quantization": "int8", "transformer_quantization": "int8"}
+    for mode, expected in (("cpu", "none"), ("cpu_offload", "int8")):
+        monkeypatch.setenv("MEDIA_FORGE_IMAGE_DEVICE_MODE", mode)
+        worker = image_worker.ImageWorker()
+        request = payload(model, output_dir)
+        request["model"]["runtime_options"] = {"device_mode": "full_device", **quantized}
+        worker.handle(request)
+        assert seen[-1]["device_mode"] == mode
+        assert seen[-1]["text_encoder_quantization"] == expected
+        assert seen[-1]["transformer_quantization"] == expected

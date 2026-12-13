@@ -457,6 +457,10 @@ class PartJob:
     request: JobRequest
 
 
+def _recipe_base(cat: dict[str, Any], recipe_id: str) -> str | None:
+    return next(item for item in cat["recipes"] if item["id"] == recipe_id).get("base") or None
+
+
 def new_part_id() -> str:
     return f"part_{random.SystemRandom().getrandbits(128):032x}"
 
@@ -475,7 +479,11 @@ def part_requests(civilization: str, items: list[dict[str, Any]], seed: int | No
         for index in range(item.count):
             part_id = new_part_id()
             item_seed = base_seed + len(jobs)
-            policy: dict[str, Any] = ({"model_policy": "manual", "model_id": value.model_id} if value.model_id else {"model_policy": "auto"})
+            # model_id を呼び手が決めないときは recipe の base を使う。記録するだけで
+            # 別のモデルが選ばれると、台帳の「Klein 4B」と実物が食い違う。未導入なら
+            # manual routing が model_unavailable で止まる（黙って別モデルへ落とさない）。
+            model_id = value.model_id or _recipe_base(cat, recipe)
+            policy: dict[str, Any] = ({"model_policy": "manual", "model_id": model_id} if model_id else {"model_policy": "auto"})
             request = JobRequest.model_validate({
                 "operation": "image.generate", "intent": text, **policy,
                 "constraints": {"width": GENERATION_SIZE[0], "height": GENERATION_SIZE[1], "seed": item_seed,

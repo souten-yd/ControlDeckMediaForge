@@ -15,6 +15,16 @@ from conftest import wait_terminal
 from mediaforge import mech
 from test_host_execution import host_client
 
+import pytest
+
+
+@pytest.fixture(autouse=True)
+def _recipes_without_a_base_use_the_fake_worker(monkeypatch):
+    """この試験の偽の環境には FLUX.2 Klein が入っていない。recipe の base は本番では manual 指定で
+    未導入なら model_unavailable になる（test_a_missing_recipe_base_*）。ここでは base 無しの recipe にして偽 worker で回す。"""
+    monkeypatch.setattr(mech, "_recipe_base", lambda cat, recipe_id: None)
+
+
 BIPED = ["torso_upright_standard", "head_standard", "leg_biped_standard", "arm_standard"]
 
 
@@ -322,3 +332,12 @@ def test_the_embedded_ws_rpc_runs_the_whole_flow(tmp_path: Path):
         assert ws_call("mech.inventory", {"slot": "head"})["result"]["parts"][0]["part_id"] == job["part_id"]
         assert "error" in ws_call("mech.nope", {})
         assert "error" in ws_call("mech.part.get", {"part_id": "bad id"})
+
+
+def test_a_missing_recipe_base_stops_with_a_clear_model_unavailable_error(client, monkeypatch):
+    monkeypatch.undo()  # 実物の _recipe_base（recipe の base = Klein 4B）に戻す
+    job = client.post("/api/v1/mech/parts", json={"civilization": "bio", "items": [{"template": "head_simple"}]}).json()["jobs"][0]
+    failed = wait_terminal(client, job["job_id"], timeout=20)
+    assert failed["status"] == "failed"
+    assert failed["error"]["code"] == "model_unavailable"
+    assert "black-forest-labs/FLUX.2-klein-4B" in failed["error"]["message"] and "Install" in failed["error"]["message"]

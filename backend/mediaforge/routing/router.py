@@ -83,7 +83,11 @@ def route(
             and item.measured_vram_bytes <= free_vram_bytes
         ]
         if not candidates:
-            raise ModelRouteError("model_unavailable", "the requested local model is unavailable")
+            raise ModelRouteError(
+                "model_unavailable",
+                f"the requested local model is unavailable: {model_id}. "
+                "Install it from the Models page (or pick another model) and try again.",
+            )
         return ModelRoute(
             model=replace(candidates[0]),
             policy=policy,
