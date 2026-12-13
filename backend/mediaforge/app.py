@@ -1291,13 +1291,17 @@ def create_app(
             for item in (model_operations.catalog().get("items", []) if model_operations else [])
             if item.get("installed")
         }
+        def _has(ids: set[str], repo_id: str) -> bool:
+            # 検索の行は版なしの ID。版つき（civitai/<m>@<v>）で入っていても同じ model として扱う。
+            return repo_id in ids or any(item.startswith(repo_id + "@") for item in ids)
+
         return [
             {
                 **row,
-                "already_added": row["repo_id"] in listed | installed,
+                "already_added": _has(listed | installed, row["repo_id"]),
                 "catalog_state": (
-                    "installed" if row["repo_id"] in installed
-                    else "listed" if row["repo_id"] in listed else None
+                    "installed" if _has(installed, row["repo_id"])
+                    else "listed" if _has(listed, row["repo_id"]) else None
                 ),
             }
             for row in rows

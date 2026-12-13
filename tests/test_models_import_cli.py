@@ -121,7 +121,7 @@ def test_accept_license_registers_and_downloads_then_skips_the_second_time(env, 
     assert document["results"][0]["status"] == "imported"
     entries = json.loads((env / "custom-models.json").read_text())["entries"]
     assert entries[0]["registry"]["license"] == "配布元の表記に従う"
-    assert entries[0]["registry"]["model_id"] == "civitai/123"
+    assert entries[0]["registry"]["model_id"] == "civitai/123@456"
     stored = list((env / "models" / "hub").rglob("*"))
     assert any(path.is_file() and path.stat().st_size == len(WEIGHT) for path in stored)
     assert SECRET not in out
@@ -170,3 +170,40 @@ def test_a_lora_whose_family_has_no_base_yet_is_saved(env, capsys):
     assert code == 0, out
     assert document["results"][0]["status"] == "imported"
     assert document["results"][0]["base_note"]
+
+
+def test_two_versions_of_one_model_import_as_separate_entries(env, capsys):
+    """目的: 同じ model の別の版を続けて入れられる。根拠: 版を含まない ID だと 2 つ目が
+    already_installed で飛ばされた（model 2227157 の実例）。"""
+    site = Site({100: ("Checkpoint", 11, "SD 1.5"), 101: ("Checkpoint", 12, "SD 1.5")})
+    for ref in ("civitai/100@11", "civitai/100@12"):
+        code, out = run(capsys, site, env, ref, "--accept-license", "--json")
+        assert code == 0
+        assert json.loads(out)["results"][0]["status"] == "imported"
+    ids = [e["registry"]["model_id"] for e in json.loads((env / "custom-models.json").read_text())["entries"]]
+    assert ids == ["civitai/100@11", "civitai/100@12"]
+
+
+def test_a_legacy_unversioned_entry_stays_and_is_not_duplicated(env, capsys):
+    """目的: 版なしの旧 entry を壊さず、同じ版を二重に入れない。"""
+    site = Site({100: ("Checkpoint", 11, "SD 1.5")})
+    code, out = run(capsys, site, env, "civitai/100@11", "--accept-license", "--json")
+    assert code == 0
+    path = env / "custom-models.json"
+    document = json.loads(path.read_text())
+    entry = document["entries"][0]
+    for part in ("registry", "catalog"):
+        entry[part]["model_id"] = "civitai/100"
+    entry["catalog"]["source"]["repo_id"] = "civitai/100"
+    path.write_text(json.dumps(document))
+    hub = env / "models" / "hub"
+    (hub / "models--civitai--100@11").rename(hub / "models--civitai--100")  # 旧 ID で入っていた状態
+    code, out = run(capsys, site, env, "civitai/100@11", "--accept-license", "--json")
+    assert json.loads(out)["results"][0]["status"] == "already_installed"
+    ids = [e["registry"]["model_id"] for e in json.loads(path.read_text())["entries"]]
+    assert ids == ["civitai/100"]
+    # 別の版は別 entry として並ぶ。
+    site.models[100] = ("Checkpoint", 12, "SD 1.5")
+    code, out = run(capsys, site, env, "civitai/100@12", "--accept-license", "--json")
+    ids = [e["registry"]["model_id"] for e in json.loads(path.read_text())["entries"]]
+    assert ids == ["civitai/100", "civitai/100@12"]

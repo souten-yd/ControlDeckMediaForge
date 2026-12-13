@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import re
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -239,11 +240,34 @@ def _adapter_for(
 # 結果は候補のままで、取り込みは従来どおり resolve と明示承諾を通す。
 
 SEARCH_LIMIT = 30
+# 取り込み 1 件の重みの合計の上限。実測: Tongyi-MAI/Z-Image-Turbo（Apache）は
+# 重み合計 32,832,339,790 バイトで、従来の 32GB では入れられなかった。
+# 64GB は、それを余裕で通し、かつ ディスクの空き確認（取得前に別に行う）が
+# 実際の歯止めになる大きさ。変えたいときは MEDIA_FORGE_MAX_MODEL_DOWNLOAD_BYTES で上書きする。
+DEFAULT_MAX_DOWNLOAD_BYTES = 64_000_000_000
+
+
+def _configured_max_download_bytes() -> int:
+    raw = os.environ.get("MEDIA_FORGE_MAX_MODEL_DOWNLOAD_BYTES", "")
+    return int(raw) if raw.isdigit() and int(raw) > 0 else DEFAULT_MAX_DOWNLOAD_BYTES
+
+
+MAX_DOWNLOAD_BYTES = _configured_max_download_bytes()
 # 配布元。既定は Civitai にしてある。実際に絵を作るのに使われている調整済みの
 # モデルはそちらに集まっていて、Hugging Face 側には基盤モデルが並ぶ。
 MODEL_SOURCES = ("civitai", "huggingface")
 DEFAULT_MODEL_SOURCE = "civitai"
-_CIVITAI_REPO = re.compile(r"^civitai/[0-9]{1,12}$")
+_CIVITAI_REPO = re.compile(r"^civitai/[0-9]{1,12}(?:@[0-9]{1,12})?$")
+
+
+def versioned_civitai_id(model_id: int, version_id: int) -> str:
+    return f"civitai/{int(model_id)}@{int(version_id)}"
+
+
+def _civitai_legacy_id(repo_id: str) -> str:
+    """``civitai/<m>@<v>`` に対応する、版なしの旧 ID。それ以外は空。"""
+    head, sep, _ = (repo_id or "").partition("@")
+    return head if sep and _CIVITAI_REPO.fullmatch(repo_id) else ""
 
 
 def source_of(repo_id: str) -> str:
@@ -611,7 +635,7 @@ class CustomModelCatalog(CatalogSearchMixin):
         origin: str = "https://huggingface.co",
         transport: httpx.AsyncBaseTransport | None = None,
         timeout_sec: float = 20.0,
-        max_download_bytes: int = 32_000_000_000,
+        max_download_bytes: int = MAX_DOWNLOAD_BYTES,
         credentials: CredentialStore | None = None,
     ):
         self.path = path
@@ -676,15 +700,18 @@ class CustomModelCatalog(CatalogSearchMixin):
         「落ちてきたものが壊れていない」しか言えず、配布元の意図した中身か
         どうかは言えない。
         """
-        prefix, _, number = repo_id.partition("/")
-        if prefix != "civitai" or not number.isdigit():
+        prefix, _, rest = repo_id.partition("/")
+        number, _, id_version = rest.partition("@")
+        if prefix != "civitai" or not number.isdigit() or (id_version and not id_version.isdigit()):
             raise CustomModelError("custom_model_repo_invalid", "Civitai の model ID ではありません")
+        # revision の指定が無ければ、ID に含まれる版を使う。
+        wanted = str(revision) if str(revision).isdigit() else id_version
         try:
-            version = await self.civitai.version(
-                int(number), int(revision) if str(revision).isdigit() else None
-            )
+            version = await self.civitai.version(int(number), int(wanted) if wanted else None)
         except CivitaiError as exc:
             raise CustomModelError(exc.code, str(exc)) from exc
+        # 解決で版が決まったら ID に版を入れる。同じ model の別の版が別 entry になる。
+        repo_id = versioned_civitai_id(int(number), version.version_id)
         weight = ResolvedWeight(
             path=version.file.name, size_bytes=version.file.size_bytes, sha256=version.file.sha256
         )
@@ -1148,12 +1175,9 @@ class CustomModelCatalog(CatalogSearchMixin):
             )
         entries = self.entries()
         entry = self._entry(resolution, display_name=display_name, domains=domains)
-        existing = next(
-            (index for index, item in enumerate(entries)
-             if item.get("registry", {}).get("model_id") == resolution.repo_id),
-            None,
-        )
+        existing = self._existing_index(entries, resolution)
         if existing is not None:
+            self._keep_stored_id(entry, entries[existing])
             # 拒むのではなく置き換える。同じ repository を確認し直して入れ直す
             # のは「もう一度やり直したい」という意味で、拒否すると、古い判定で
             # 入った entry を直す方法が無くなる（実測: adapter を後から実装
@@ -1168,6 +1192,29 @@ class CustomModelCatalog(CatalogSearchMixin):
         entries.append(entry)
         self._write(entries)
         return entry
+
+    @staticmethod
+    def _keep_stored_id(entry: dict[str, Any], stored: dict[str, Any]) -> None:
+        """版なしの旧 entry を更新するときは、その ID を保つ（既存の参照を壊さない）。"""
+        stored_id = stored.get("registry", {}).get("model_id")
+        if stored_id and stored_id != entry["registry"]["model_id"]:
+            entry["registry"]["model_id"] = stored_id
+            entry["catalog"]["model_id"] = stored_id
+            entry["catalog"]["source"]["repo_id"] = stored_id
+
+    @staticmethod
+    def _existing_index(entries: list[dict[str, Any]], resolution: "CustomModelResolution") -> int | None:
+        """同じ entry の位置。版つき ID は、同じ版で入っている版なしの旧 entry も同じものとみなす。"""
+        legacy = _civitai_legacy_id(resolution.repo_id)
+        found = None
+        for index, item in enumerate(entries):
+            registry = item.get("registry", {})
+            if registry.get("model_id") == resolution.repo_id:
+                return index
+            if legacy and found is None and registry.get("model_id") == legacy \
+                    and registry.get("revision") == resolution.revision:
+                found = index
+        return found
 
     def add_bundle(
         self,
@@ -1196,11 +1243,9 @@ class CustomModelCatalog(CatalogSearchMixin):
                     "custom_model_too_large", "この repository は取り込み上限を超えています"
                 )
             entry = self._entry(resolution, display_name=display_name, domains=domains)
-            existing = next(
-                (index for index, item in enumerate(entries)
-                 if item.get("registry", {}).get("model_id") == resolution.repo_id),
-                None,
-            )
+            existing = self._existing_index(entries, resolution)
+            if existing is not None:
+                self._keep_stored_id(entry, entries[existing])
             if existing is None:
                 if len(entries) >= MAX_CUSTOM_MODELS:
                     raise CustomModelError(

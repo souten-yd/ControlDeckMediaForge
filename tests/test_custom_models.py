@@ -269,8 +269,8 @@ def test_a_repository_over_the_download_cap_is_named_before_adding(tmp_path: Pat
         {"rfilename": "model_index.json", "size": 500},
         {
             "rfilename": "huge.safetensors",
-            "size": 40_000_000_000,
-            "lfs": {"sha256": "d" * 64, "size": 40_000_000_000},
+            "size": 70_000_000_000,
+            "lfs": {"sha256": "d" * 64, "size": 70_000_000_000},
         },
     ])
     store = catalog(tmp_path, payload)
@@ -632,3 +632,29 @@ def test_a_dedicated_adapter_wins_over_the_generic_one():
 
     adapter, _caps, _warnings = _adapter_for("diffusers", "text-to-image", "Flux2KleinPipeline")
     assert adapter == "diffusers.flux2-klein"
+
+
+def test_versioned_civitai_ids_are_valid_and_unversioned_ones_still_load(tmp_path: Path):
+    """目的: civitai/<m>@<v> と旧 civitai/<m> の両方が registry の検証を通る。根拠: 版つき ID の導入で旧 entry を壊さない。"""
+    from mediaforge.custom_models import source_of
+    from mediaforge.models.registry import _MODEL_ID, _model_revision_valid
+    for model_id in ("civitai/100", "civitai/100@11"):
+        assert _MODEL_ID.fullmatch(model_id) and _model_revision_valid(model_id, "11")
+        assert source_of(model_id) == "civitai"
+    assert _MODEL_ID.fullmatch("civitai/100@x") is None
+    assert _MODEL_ID.fullmatch("owner/repo@11") is None
+    assert not _model_revision_valid("owner/repo", "11")
+
+
+def test_z_image_turbo_sized_repository_is_within_the_cap(tmp_path: Path):
+    """根拠（実測）: Tongyi-MAI/Z-Image-Turbo は重み合計 32,832,339,790 バイトで、従来の上限
+    32,000,000,000 では custom_model_too_large になった。上限は 64GB（env で変更可）。"""
+    from mediaforge.custom_models import DEFAULT_MAX_DOWNLOAD_BYTES
+    assert DEFAULT_MAX_DOWNLOAD_BYTES == 64_000_000_000
+    payload = hub_payload(siblings=[
+        {"rfilename": "model_index.json", "size": 500},
+        {"rfilename": "big.safetensors", "size": 32_832_339_790,
+         "lfs": {"sha256": "d" * 64, "size": 32_832_339_790}},
+    ])
+    resolution = resolve(catalog(tmp_path, payload))
+    assert resolution.within_download_cap is True
