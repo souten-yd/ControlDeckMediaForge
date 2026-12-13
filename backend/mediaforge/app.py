@@ -3391,7 +3391,7 @@ def create_app(
 
     async def run_starship_hardpoints_get(asset_id: object) -> dict[str, Any]:
         if not isinstance(asset_id, str) or not re.fullmatch(r"asset_[0-9a-f]{32}", asset_id):
-            raise HTTPException(status_code=422, detail={"code": "invalid_starship_request", "message": "asset_id is required"})
+            raise HTTPException(status_code=422, detail={"code": "invalid_starship_request", "message": "asset_id must be asset_ followed by 32 hex digits"})
         return await starship_call(lambda: starship_load_hardpoints(store, asset_id))
 
     async def starship_rpc(name: str, params: dict[str, Any], identity: HostIdentity) -> dict[str, Any]:
