@@ -1,0 +1,69 @@
+{
+  "schema_version": 1,
+  "note": "司令塔の比較評価の結果の台帳。追加のみ（既存の行は書き換えない。再評価は新しい行を足し、evaluated_on の新しいものが優先される）。verdict は recommended / not_recommended。commercial_use は allowed / not_allowed / check で、おすすめとは別の欄として必ず並べて出す。",
+  "entries": [
+    {
+      "model_id": "black-forest-labs/FLUX.2-klein-4B",
+      "verdict": "recommended",
+      "reason": "メカ・艦の部品と全身。指示した単色背景をほぼ正確に出し、部品 1 個に従う（2026-12-14 の比較で最良・商用可）",
+      "commercial_use": "allowed",
+      "evaluated_on": "2026-12-14"
+    },
+    {
+      "model_id": "civitai/2227157@2507250",
+      "verdict": "recommended",
+      "reason": "New Mecha style（Z-Image 版）。生体部品の質感が最良。非商用",
+      "commercial_use": "not_allowed",
+      "evaluated_on": "2026-12-14"
+    },
+    {
+      "model_id": "civitai/2227157",
+      "verdict": "recommended",
+      "reason": "New Mecha style（Z-Image 版）。生体部品の質感が最良。非商用",
+      "commercial_use": "not_allowed",
+      "evaluated_on": "2026-12-14"
+    },
+    {
+      "model_id": "civitai/2227157@2620506",
+      "verdict": "recommended",
+      "reason": "New Mecha style（Klein 4B 版）。腕・脚・頭の部品と全身が安定。非商用",
+      "commercial_use": "not_allowed",
+      "evaluated_on": "2026-12-14"
+    },
+    {
+      "model_id": "civitai/65423",
+      "verdict": "not_recommended",
+      "reason": "NijiMecha。部品の指示も全身メカにし、6 割が画像の端で切れる",
+      "commercial_use": "check",
+      "evaluated_on": "2026-12-14"
+    },
+    {
+      "model_id": "civitai/1151398",
+      "verdict": "not_recommended",
+      "reason": "exoskeleton。部品の指示を全身・小型ロボへ寄せる",
+      "commercial_use": "check",
+      "evaluated_on": "2026-12-14"
+    },
+    {
+      "model_id": "civitai/1838077",
+      "verdict": "not_recommended",
+      "reason": "Sf vehicle。部品の指示を全身・小型ロボへ寄せる",
+      "commercial_use": "check",
+      "evaluated_on": "2026-12-14"
+    },
+    {
+      "model_id": "civitai/6888",
+      "verdict": "not_recommended",
+      "reason": "Z-Image で効果が見えない",
+      "commercial_use": "check",
+      "evaluated_on": "2026-12-14"
+    },
+    {
+      "model_id": "civitai/264505@2502961",
+      "verdict": "not_recommended",
+      "reason": "Z-Image で効果が見えない",
+      "commercial_use": "check",
+      "evaluated_on": "2026-12-14"
+    }
+  ]
+}

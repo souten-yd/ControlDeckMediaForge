@@ -245,6 +245,56 @@
         "maxLength": 80
       },
       "description": "LoRA を効かせるために prompt へ入れる語。"
+    },
+    "usable_unevaluated": {
+      "type": "boolean"
+    },
+    "evaluation": {
+      "type": "string",
+      "enum": [
+        "measured",
+        "unmeasured",
+        "unknown"
+      ]
+    },
+    "recommendation": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "level",
+        "source",
+        "reason",
+        "commercial_use"
+      ],
+      "properties": {
+        "level": {
+          "type": "string",
+          "enum": [
+            "recommended",
+            "not_recommended",
+            "none"
+          ]
+        },
+        "source": {
+          "type": "string",
+          "enum": [
+            "ledger",
+            "evaluation",
+            ""
+          ]
+        },
+        "reason": {
+          "type": "string"
+        },
+        "commercial_use": {
+          "type": "string",
+          "enum": [
+            "allowed",
+            "not_allowed",
+            "check"
+          ]
+        }
+      }
     }
   }
 }

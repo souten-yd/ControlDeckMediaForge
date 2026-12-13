@@ -2,6 +2,13 @@
 
 MediaForge の変更の記録（新しい順）。0.33.24 までの各版は `docs/release-v*.md` にある。0.35.0 以降は版ごとの記録を `docs/release-v*.md` にも置く。
 
+## 未リリース
+
+- 評価に合格しなくても、取り込んだモデル・LoRA は基盤（導入済み・土台あり）があれば使える。指名（manual）では断らず、自動では評価済みを優先し、評価済みが無いときだけ評価前を使う。実測が無い間は安全側の見積もり（重みの合計から多め・cpu_offload・confidence low）で Host に申告する。`healthy` の意味は変えず、別の条件 `usable_unevaluated` / `selectable` で判断。画面・API は「評価前（未計測）」を残す。
+- おすすめの印: 台帳 `config/model-recommendations.json`（追加のみ）と、評価に合格した取り込みの自動の印。理由の短い文と、おすすめとは別の欄の商用可否を、設定の表・取り込み画面・生成の選択・API・`./mf.sh model list` に出す。
+- `./mf.sh models evaluate <id>...`: 稼働中のサーバーへ評価を頼む（別 process で data dir を開かない）。口は loopback 限定＋ data dir の鍵（0600）。Host の lease を要る評価は受けない。`--direct` は隔離 data dir 用。
+- 試験: Z-Image の取り込みが `diffusers.sdxl`（AutoPipeline）で ZImagePipeline・bf16・guidance 0・9 歩の道を通ることを固定。
+
 ## 0.37.1（2026-12-14）
 
 モデル・LoRA を探して取り込む画面（#704）、CLI の取り込み（#702）、Civitai の版つき ID・上限 64GB・キャッシュの再利用（#703）、柔らかいマスクの切り抜きの直し（#701）。版ごとの説明は `docs/release-v0.37.1.md`。

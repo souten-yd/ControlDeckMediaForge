@@ -236,7 +236,7 @@ def _adapter_for(
         # この repository 自体は測っていないので experimental のまま入る。
         return adapter, ("image.text_to_image",), (
             f"{pipeline_class} として取り込みます。実行経路は実測済みですが、"
-            "この repository 自体は未計測なので、使う前に「評価」で確かめてください。",
+            "この repository 自体は未計測です。評価前でも使えます（安全側の見積もりで走ります）。「評価」で実測すると、自動選択で優先されます。",
         )
     return UNSUPPORTED_ADAPTER, ("image.text_to_image",), (
         f"pipeline {pipeline_class or '不明'} に対応する実行アダプタがありません。"
@@ -880,7 +880,7 @@ class CustomModelCatalog(CatalogSearchMixin):
             base_available=True,
             warnings=(
                 f"{version.base_model} として読み込みます。"
-                "実行経路は未計測なので、使う前に「評価」で確かめてください。",
+                "実行経路は未計測です。評価前でも使えます（安全側の見積もりで走ります）。「評価」で実測すると、自動選択で優先されます。",
             ),
         )
 

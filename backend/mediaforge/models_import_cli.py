@@ -39,6 +39,7 @@ from .models import (
     ModelRegistry,
     ModelRegistryError,
 )
+from .model_recommendations import recommendation_for
 from .models.generation_defaults import normalize_base_model
 from .store import Store
 
@@ -121,6 +122,11 @@ def _summary(resolution: CustomModelResolution) -> dict[str, Any]:
         "within_download_cap": resolution.within_download_cap,
         "usable_for_generation": resolution.usable_for_generation,
         "warnings": list(resolution.warnings),
+        # おすすめの印（台帳）。商用可否は別の欄として必ず付ける。
+        "recommendation": recommendation_for(
+            resolution.repo_id, license_commercial_use=str(resolution.commercial_use or "check")
+        ),
+        "commercial_use": str(resolution.commercial_use or "check"),
     }
 
 
@@ -176,6 +182,10 @@ class Importer:
             extra_models=extra_models, extra_catalog=extra_catalog, measurements=measurements,
         ).all())
 
+    def models(self) -> list[Any]:
+        """導入状態を含む一覧（読むだけ。`models evaluate` も同じ判断を使う）。"""
+        return self._models()
+
     def installed_families(self) -> set[str]:
         try:
             models = self._models()
@@ -184,7 +194,7 @@ class Importer:
         return {
             normalize_base_model(item.base_model)
             for item in models
-            if item.installed and item.healthy and not item.is_lora and item.base_model
+            if item.installed and item.selectable and not item.is_lora and item.base_model
         } - {""}
 
     def is_installed(self, model_id: str) -> bool:
@@ -309,6 +319,9 @@ async def run(
     return results
 
 
+_COMMERCIAL_TEXT = {"allowed": "生成画像の商用可", "not_allowed": "非商用", "check": "要確認（配布元の条件を確かめる）"}
+
+
 def _gib(size: int) -> str:
     return f"{size / 1024 ** 3:.2f} GiB" if size >= 1024 ** 3 else f"{size / 1024 ** 2:.1f} MiB"
 
@@ -325,6 +338,11 @@ def _text(outcome: Outcome) -> str:
             f"  大きさ: {_gib(int(detail.get('total_bytes', 0)))}"
         )
         lines.append(f"  ライセンス: {detail.get('license')}")
+        recommendation = detail.get("recommendation") or {}
+        if recommendation.get("level") in {"recommended", "not_recommended"}:
+            mark = "おすすめ" if recommendation["level"] == "recommended" else "おすすめしない"
+            lines.append(f"  {mark}: {recommendation.get('reason')}")
+        lines.append(f"  商用: {_COMMERCIAL_TEXT.get(detail.get('commercial_use'), '要確認')}")
         lines.append(f"  {detail.get('license_notice')}")
         for warning in detail.get("warnings", []):
             lines.append(f"  注意: {warning}")
