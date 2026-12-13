@@ -24,15 +24,15 @@ try {
     }
     await open();
     await page.click("[data-review-open]");
-    async function png(name, color, size = 512) {
-      const url = await page.evaluate(({ color, size }) => {
+    async function png(name, color, size = 512, x = 0) {
+      const url = await page.evaluate(({ color, size, x }) => {
         const canvas = document.createElement("canvas");
         canvas.width = canvas.height = size;
         const ctx = canvas.getContext("2d");
         ctx.fillStyle = color;
-        ctx.fillRect(0, 0, 10, 10);
+        ctx.fillRect(x, 0, 10, 10);
         return canvas.toDataURL();
-      }, { color, size });
+      }, { color, size, x });
       return { name, mimeType: "image/png", buffer: Buffer.from(url.split(",")[1], "base64") };
     }
     const a = await png("2.png", "red"), b = await png("10.png", "blue");
@@ -94,6 +94,16 @@ try {
     assert.deepEqual(await pixel(), [255, 0, 0, 255]);
     await page.click("[data-review-play]");
     await page.waitForSelector('[data-review-frame="1"]');
+    const walk = await Promise.all([36, 28, 20, 12].map((x, i) => png(i + ".png", "red", 64, x)));
+    await page.setInputFiles("#review-files", walk);
+    await page.click("[data-review-estimate]");
+    assert.equal(await page.inputValue("#review-step-x"), "8");
+    await page.getByText("8 fps", { exact: true }).click();
+    const [motion] = await Promise.all([page.waitForEvent("download"), page.click("[data-review-save=json]")]);
+    const info = JSON.parse(await readFile(await motion.path(), "utf8"));
+    assert.equal(info.stepX, 8);
+    assert.equal(info.fps, 8);
+    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), width);
     await page.click("[data-review-open]");
     await page.fill("#concept-extra", "塗装は黒");
     await page.click("[data-concept-send]");
