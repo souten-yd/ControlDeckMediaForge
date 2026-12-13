@@ -2,6 +2,21 @@
 
 MediaForge の変更の記録（新しい順）。0.33.24 までの各版は `docs/release-v*.md` にある。0.35.0 以降は版ごとの記録を `docs/release-v*.md` にも置く。
 
+## 0.37.0（2026-12-13）
+
+どの配布元・どの系統のモデルと LoRA でも取り込めるように（#699）し、2D のメカを原画と関節設定から動かせるようにした（#692・#695〜#698）。版ごとの説明は `docs/release-v0.37.0.md`。
+
+### どのモデル・LoRA でも取り込める（#699）
+
+- 配布元の鍵（Civitai・Hugging Face）を `<data_dir>/secrets/<名前>_token`（0600・親 0700）に保存。API は configured だけを返す。env が優先。鍵はその配布元にだけ送る。
+- 系統の判別を Z-Image・klein 4B/9B・FLUX.1・Anima・Qwen・Hunyuan ほかへ拡張。土台の無い系統も保存して状態で知らせる。VAE・embedding を種類として保存。
+- Z-Image・klein の adapter で LoRA（2 本まで）。Z-Image の既定を bf16・guidance 0・9 歩に。
+- jobs が worker へ base_model を送っていなかった不具合を修正。
+
+### 2D のメカ（#692・#695〜#698）
+
+- 原画と関節設定から二脚・四脚の idle・walk・attack・walkAttack を生成。足元の移動量の推定と接地の目盛り。SF 原画の指示・発光アニメ・コマ比較。autotile・ramp・preset・側面の生き物・compare。
+
 ## 0.36.0（2026-12-10）
 
 Anima 2B を手動で選んで使えるように（#691）し、JoyAI-Image-Edit-Plus 16B の画像編集を組み込んだ（#693）。版ごとの説明は `docs/release-v0.36.0.md`。
