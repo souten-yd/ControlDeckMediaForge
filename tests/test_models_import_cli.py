@@ -73,8 +73,15 @@ def env(tmp_path, monkeypatch):
     return tmp_path / "data"
 
 
+def no_server(request: httpx.Request) -> httpx.Response:
+    raise httpx.ConnectError("no server", request=request)
+
+
 def run(capsys, site: Site, data: Path, *args: str) -> tuple[int, str]:
-    code = main([*args, "--data-dir", str(data)], transport=site.transport, poll_sec=0.01)
+    # 取り込み（--accept-license）の既定は稼働中のサーバーへ頼む。ここは隔離 data dir なので --direct。
+    # 本番の 9130 へ触れないよう、サーバーの応答確認は必ず接続できない偽にする。
+    code = main([*args, "--data-dir", str(data), "--direct"], transport=site.transport, poll_sec=0.01,
+                server_transport=httpx.MockTransport(no_server))
     captured = capsys.readouterr()
     return code, captured.out + captured.err
 
@@ -207,3 +214,107 @@ def test_a_legacy_unversioned_entry_stays_and_is_not_duplicated(env, capsys):
     code, out = run(capsys, site, env, "civitai/100@12", "--accept-license", "--json")
     ids = [e["registry"]["model_id"] for e in json.loads(path.read_text())["entries"]]
     assert ids == ["civitai/100", "civitai/100@12"]
+
+
+# ── 稼働中のサーバーへ頼む（取り込みの既定） ─────────────────────────────────
+# 目的: 取り込みを別 process で行わず、サーバー自身の部品で行うこと。鍵なしでは開かないこと。
+# 根拠: 別 process が Store を開くと起動時の整理が走り、稼働中の job を失敗にしてしまう。
+
+
+def test_accepting_without_a_server_is_refused_and_does_not_open_the_data_dir(env, capsys):
+    site = Site({123: ("Checkpoint", 456, "SD 1.5")})
+    code = main(["civitai/123@456", "--accept-license", "--json", "--data-dir", str(env)],
+                transport=site.transport, poll_sec=0.01, server_transport=httpx.MockTransport(no_server))
+    document = json.loads(capsys.readouterr().out)
+    assert code == 1
+    assert document["results"][0]["code"] == "local_admin_token_missing"
+    assert "--direct" in document["results"][0]["message"]
+    assert not env.exists()                       # data dir を作らない（Store を開かない）
+    assert not any("download" in r.url.path for r in site.requests)
+
+
+def test_direct_is_refused_while_the_server_answers(env, capsys):
+    site = Site({123: ("Checkpoint", 456, "SD 1.5")})
+    alive = httpx.MockTransport(lambda request: httpx.Response(200, json={"status": "ok"}))
+    code = main(["civitai/123@456", "--accept-license", "--direct", "--json", "--data-dir", str(env)],
+                transport=site.transport, poll_sec=0.01, server_transport=alive)
+    document = json.loads(capsys.readouterr().out)
+    assert code == 1 and document["results"][0]["code"] == "server_running"
+    assert not env.exists()
+
+
+def test_non_loopback_server_urls_are_refused():
+    with pytest.raises(SystemExit):
+        main(["civitai/123", "--url", "http://example.com:9130"])
+
+
+def serving_settings(tmp_path):
+    from conftest import fake_settings
+
+    root = Path(__file__).parents[1]
+    return fake_settings(
+        tmp_path / "w", model_catalog_manifest=root / "worker_packs/image/catalog.json",
+        model_store_root=tmp_path / "w" / "models", hf_home=tmp_path / "hf",
+    )
+
+
+def test_the_import_door_is_closed_without_the_key(tmp_path, env):
+    from fastapi.testclient import TestClient
+    from conftest import fake_settings
+    from mediaforge.app import create_app
+
+    site = Site({123: ("Checkpoint", 456, "SD 1.5")})
+    settings = serving_settings(tmp_path)
+    with TestClient(create_app(settings, model_download_transport=site.transport)) as client:
+        body = {"ref": "civitai/123@456"}
+        assert client.post("/local/v1/models/import", json=body).status_code == 403
+        assert client.post("/local/v1/models/import", json=body,
+                           headers={"Authorization": "Bearer wrong"}).status_code == 403
+    assert not any("download" in r.url.path for r in site.requests)
+
+
+def test_the_server_imports_with_its_own_parts_and_the_cli_follows(tmp_path, env, capsys):
+    """サーバーを実際に立て（TestClient）、CLI の _follow が operation を追って imported にする。"""
+    import asyncio
+    from fastapi.testclient import TestClient
+    from conftest import fake_settings
+    from mediaforge import models_import_cli as cli
+    from mediaforge.app import create_app
+    from mediaforge.local_admin import read_local_admin_token
+
+    site = Site({123: ("Checkpoint", 456, "SD 1.5")})
+    settings = serving_settings(tmp_path)
+    with TestClient(create_app(settings, model_download_transport=site.transport)) as client:
+        headers = {"Authorization": f"Bearer {read_local_admin_token(settings.data_dir)}"}
+        started = client.post("/local/v1/models/import", json={"ref": "civitai/123@456"}, headers=headers)
+        assert started.status_code == 200
+        outcome = cli._outcome_from(started.json()["outcome"])
+        assert outcome.status == "started" and outcome.repo_id == "civitai/123@456"
+        import time
+        deadline = time.monotonic() + 20
+        while time.monotonic() < deadline:
+            op = client.get(f"/local/v1/models/operations/{outcome.detail['operation_id']}", headers=headers).json()["operation"]
+            if op["state"] in {"ready", "failed", "canceled"}:
+                break
+            time.sleep(0.05)
+        assert op["state"] == "ready", op
+        # 2 回目は既に入っている。
+        again = client.post("/local/v1/models/import", json={"ref": "civitai/123@456"}, headers=headers)
+        assert again.json()["outcome"]["status"] == "already_installed"
+        # ライセンスの承諾は取り込みの意思と同じ（--accept-license 相当）。不正な本文は断る。
+        assert client.post("/local/v1/models/import", json={"ref": "x", "extra": 1}, headers=headers).status_code == 422
+    entries = json.loads((settings.data_dir / "custom-models.json").read_text())["entries"]
+    assert entries[0]["registry"]["model_id"] == "civitai/123@456"
+
+
+def test_an_unreachable_server_fails_every_reference_without_opening_the_store(env, capsys):
+    from mediaforge.local_admin import LOCAL_ADMIN_TOKEN_NAME
+
+    (env / "secrets").mkdir(parents=True)
+    (env / "secrets" / LOCAL_ADMIN_TOKEN_NAME).write_text("k" * 20, encoding="utf-8")
+    site = Site({123: ("Checkpoint", 456, "SD 1.5")})
+    code = main(["civitai/123@456", "civitai/123", "--accept-license", "--json", "--data-dir", str(env)],
+                transport=site.transport, poll_sec=0.01, server_transport=httpx.MockTransport(no_server))
+    results = json.loads(capsys.readouterr().out)["results"]
+    assert code == 1 and [r["code"] for r in results] == ["server_unreachable"] * 2
+    assert not (env / "store.sqlite3").exists() and not list(env.glob("*.sqlite*"))

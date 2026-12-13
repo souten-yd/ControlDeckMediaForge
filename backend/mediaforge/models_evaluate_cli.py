@@ -32,17 +32,12 @@ import httpx
 
 from .config import Settings
 from .local_admin import read_local_admin_token
+from .local_client import BackendError, LocalServerClient, default_url, is_loopback, server_is_alive
 from .model_recommendations import recommendation_of
 from .models_import_cli import Importer, build_settings
 from .models.generation_defaults import normalize_base_model
 
 TERMINAL = {"ready", "failed", "canceled"}
-
-
-class BackendError(Exception):
-    def __init__(self, code: str, message: str):
-        super().__init__(message)
-        self.code = code
 
 
 @dataclass(slots=True)
@@ -66,44 +61,16 @@ class ServerBackend:
     """稼働中のサーバーへ頼む。"""
 
     def __init__(self, url: str, token: str, *, transport: httpx.AsyncBaseTransport | None = None):
-        self.client = httpx.AsyncClient(
-            base_url=url.rstrip("/"), transport=transport, timeout=30.0,
-            headers={"Authorization": f"Bearer {token}"}, follow_redirects=False,
-        )
-
-    async def _call(self, method: str, path: str, **kwargs: Any) -> dict[str, Any]:
-        try:
-            response = await self.client.request(method, path, **kwargs)
-        except httpx.HTTPError as exc:
-            raise BackendError(
-                "server_unreachable",
-                "稼働中のサーバーへつながりません（起動していない・--url が違う）。"
-                "サーバーを止めた隔離 data dir なら --direct を使えます",
-            ) from exc
-        if response.status_code == 403:
-            raise BackendError(
-                "local_admin_denied",
-                "サーバーが鍵を受け付けません。サーバーと同じ利用者・同じ data dir で実行してください"
-                "（鍵はサービス起動のたびに作り直されます）",
-            )
-        try:
-            document = response.json()
-        except ValueError:
-            document = {}
-        if response.status_code >= 400:
-            detail = document.get("detail") if isinstance(document, dict) else None
-            detail = detail if isinstance(detail, dict) else {}
-            raise BackendError(str(detail.get("code") or "request_failed"), str(detail.get("message") or response.status_code)[:300])
-        return document["operation"]
+        self.server = LocalServerClient(url, token, transport=transport)
 
     async def evaluate(self, model_id: str) -> dict[str, Any]:
-        return await self._call("POST", "/local/v1/models/evaluate", json={"model_id": model_id})
+        return (await self.server.call("POST", "/local/v1/models/evaluate", json={"model_id": model_id}))["operation"]
 
     async def get(self, operation_id: str) -> dict[str, Any]:
-        return await self._call("GET", f"/local/v1/models/operations/{operation_id}")
+        return (await self.server.call("GET", f"/local/v1/models/operations/{operation_id}"))["operation"]
 
     async def close(self) -> None:
-        await self.client.aclose()
+        await self.server.close()
 
 
 class DirectBackend:
@@ -242,13 +209,7 @@ async def run(
     importer = Importer(settings)
     if direct:
         # サーバーが同じ data dir を使っているなら、Store を開くこと自体が危険。
-        try:
-            async with httpx.AsyncClient(timeout=2.0, transport=transport) as probe:
-                await probe.get(url.rstrip("/") + "/health")
-            alive = True
-        except httpx.HTTPError:
-            alive = False
-        if alive:
+        if await server_is_alive(url, transport):
             return [Outcome(item, "failed", "server_running",
                             "サーバーが応答しています。--direct は稼働中の data dir に使えません（--direct を外してください）")
                     for item in model_ids]
@@ -295,15 +256,14 @@ def main(argv: list[str] | None = None, *, transport: httpx.AsyncBaseTransport |
          poll_sec: float = 1.0) -> int:
     parser = argparse.ArgumentParser(prog="mf.sh models evaluate", description="取り込んだモデルを評価して生成に使えるようにする")
     parser.add_argument("model_ids", nargs="+", help="モデルの id（`models import` が表示した repo_id）")
-    parser.add_argument("--url", default=f"http://127.0.0.1:{os.environ.get('MEDIA_FORGE_PORT', '9130')}",
+    parser.add_argument("--url", default=default_url(),
                         help="稼働中のサーバー（loopback のみ）")
     parser.add_argument("--data-dir", default=None, help="data dir（既定は serve と同じ解決）")
     parser.add_argument("--direct", action="store_true", help="サーバーを介さず評価する（サーバーが止まっている隔離 data dir 用）")
     parser.add_argument("--timeout", type=float, default=3600.0, help="1 件あたりの待ち時間（秒）")
     parser.add_argument("--json", action="store_true", dest="as_json", help="機械向けの出力")
     args = parser.parse_args(argv)
-    host = (httpx.URL(args.url).host or "").lower()
-    if host not in {"127.0.0.1", "localhost", "::1"}:
+    if not is_loopback(args.url):
         parser.error("--url は loopback（127.0.0.1・localhost）だけです")
     settings = build_settings(args.data_dir)
     progress = (lambda text: None) if args.as_json else (lambda text: print(f"  ... {text}", file=sys.stderr, flush=True))

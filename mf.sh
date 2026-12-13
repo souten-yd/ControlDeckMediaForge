@@ -656,7 +656,7 @@ Usage:
   ./mf.sh model download flux2-klein-4b
   ./mf.sh model download minimax-h3-gguf --accept-license
   ./mf.sh model remove flux2-klein-4b
-  ./mf.sh models import <civitai/ID[@VER]|URL|owner/repo[@rev]>... [--accept-license] [--data-dir DIR] [--json]
+  ./mf.sh models import <civitai/ID[@VER]|URL|owner/repo[@rev]>... [--accept-license] [--data-dir DIR] [--json] [--url URL] [--direct]
   ./mf.sh models evaluate <model_id>... [--url URL] [--data-dir DIR] [--timeout SEC] [--direct] [--json]
   ./mf.sh ui-build [--check]
   ./mf.sh bundle build <version> <output-dir>

@@ -1260,6 +1260,37 @@ def create_app(
         session_events.publish("model_operations")
         return {"operation": operation.model_dump(mode="json")}
 
+    @app.post("/local/v1/models/import", include_in_schema=False)
+    async def local_model_import(request: Request) -> dict[str, Any]:
+        """`./mf.sh models import --accept-license` が稼働中のサーバーへ取り込みを頼む口。
+
+        resolve・一覧への登録・取得の開始を、サーバー自身の部品（画面の RPC と同じ
+        CustomModelCatalog / ModelOperationManager / Store）で行う。CLI が別 process で
+        Store を開くと、起動時の整理が稼働中の job を失敗にするため。取得の終わりは待たず、
+        operation の id を返す（CLI は /local/v1/models/operations/{id} で追う）。
+        """
+        require_local_admin(request)
+        try:
+            payload = await request.json()
+        except ValueError:
+            payload = None
+        if (
+            not isinstance(payload, dict)
+            or set(payload) - {"ref", "name"} or not isinstance(payload.get("ref"), str)
+            or not isinstance(payload.get("name", ""), str)
+        ):
+            raise HTTPException(status_code=422, detail={"code": "invalid_request"})
+        from .models_import_cli import Importer
+
+        importer = Importer(
+            resolved, custom=custom_models, store=store, operations=model_operations,
+        ) if model_operations is not None else None
+        if importer is None:
+            raise HTTPException(status_code=503, detail={"code": "model_runtime_unavailable"})
+        outcome = await importer.begin_one(payload["ref"], accept=True, name=str(payload.get("name", "")))
+        session_events.publish("model_catalog")
+        return {"outcome": outcome.document()}
+
     @app.get("/local/v1/models/operations/{operation_id}", include_in_schema=False)
     async def local_model_operation(operation_id: str, request: Request) -> dict[str, Any]:
         require_local_admin(request)

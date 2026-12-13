@@ -20,6 +20,7 @@ from mediaforge.app import create_app
 from mediaforge.local_admin import LOCAL_ADMIN_TOKEN_NAME, read_local_admin_token
 from mediaforge.models import ModelOperation, ModelOperationAction, ModelOperationState
 from mediaforge import models_evaluate_cli as cli
+from mediaforge.local_client import BackendError
 
 
 class FakeEvaluator:
@@ -116,7 +117,7 @@ class FakeImporter:
 
 
 class FakeBackend:
-    def __init__(self, final: dict | None = None, error: cli.BackendError | None = None):
+    def __init__(self, final: dict | None = None, error: BackendError | None = None):
         self.final = final or {"id": "op1", "state": "ready", "result": {"measurements": {"execution_peak_vram_bytes": 2**30}}}
         self.error = error
         self.evaluated: list[str] = []
@@ -180,7 +181,7 @@ def test_a_failed_evaluation_reports_the_server_s_reason():
 
 
 def test_a_refusal_from_the_server_is_reported():
-    backend = FakeBackend(error=cli.BackendError("local_evaluation_unsupported", "画面の評価から"))
+    backend = FakeBackend(error=BackendError("local_evaluation_unsupported", "画面の評価から"))
     assert evaluate("x/y", [descriptor("x/y")], backend).code == "local_evaluation_unsupported"
 
 

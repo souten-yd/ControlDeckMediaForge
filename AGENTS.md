@@ -108,6 +108,7 @@ manifest や API を推測で書かず、上記を読んでから書く。
 10. **worker の失敗が本体を巻き込まない**。一部 worker が不在でも core は healthy を返せる。
 11. **秘密値（service token 等）をログへ出力しない**。
 12. **エラーを握り潰さない**。GPU 検出失敗を healthy として返さない。
+13. **稼働中の data dir を別 process で開かない**。`Store.initialize()` の起動時の整理が実行中の job・評価を失敗にする。CLI の取り込み・評価は稼働中のサーバーの `/local/v1`（loopback＋data dir の鍵）へ頼み、`--direct` は応答しない隔離 data dir だけ。
 
 ## 契約凍結
 
