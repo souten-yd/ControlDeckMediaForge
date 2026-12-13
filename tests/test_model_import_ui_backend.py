@@ -182,13 +182,67 @@ def test_the_library_lists_what_was_added_with_its_kind_and_state(tmp_path: Path
     catalog.add(resolution, display_name="Inky", license_acceptance=resolution.license)
     with TestClient(app) as client:
         items = client.get("/workspace-api/models/custom").json()["items"]
-        removed = client.post("/workspace-api/models/custom/remove", json={"model_id": "civitai/55"})
+        removed = client.post("/workspace-api/models/custom/remove", json={"model_id": "civitai/55@9001"})
         after = client.get("/workspace-api/models/custom").json()["items"]
 
     assert len(items) == 1
     item = items[0]
-    assert item["model_id"] == "civitai/55" and item["kind"] == "lora" and item["display_name"] == "Inky"
+    assert item["model_id"] == "civitai/55@9001" and item["kind"] == "lora" and item["display_name"] == "Inky"
     assert item["base_model"] == "Pony" and item["trigger_words"] == ["inky"]
     assert item["usable"] == "not_installed" and item["installed"] is False
     assert item["default_weight"] == 1.0 and item["fits"] == [] and item["source"] == "civitai"
     assert removed.json() == {"removed": True} and after == []
+
+
+@pytest.mark.parametrize("gated", [True, False])
+def test_accepting_a_gated_repository_starts_its_download(tmp_path: Path, gated: bool):
+    """配布元が gated と言う repository でも、条件を承諾して取り込めば取得が始まる。
+
+    以前は、承諾を確かめた直後の install が承諾の符号なしで呼ばれ、model_gated で止まっていた
+    （entry だけが残り、鍵を入れても始まらなかった）。gated でないものは従来どおり始まる。
+    """
+    from test_host_execution import host_client
+    from test_workspace_transport import call
+
+    payload = {
+        "sha": "9" * 40,
+        "gated": "manual" if gated else False,
+        "library_name": "diffusers",
+        "pipeline_tag": "text-to-image",
+        "cardData": {"license": "openrail++"},
+        "siblings": [
+            {"rfilename": "model_index.json", "size": 100},
+            {
+                "rfilename": "unet/diffusion_pytorch_model.safetensors",
+                "size": 1_000,
+                "lfs": {"sha256": "e" * 64, "size": 1_000},
+            },
+        ],
+    }
+    root = Path(__file__).parents[1]
+    client, headers, _state = host_client(
+        tmp_path,
+        token="valid-user",
+        model_download_transport=httpx.MockTransport(lambda request: httpx.Response(200, json=payload)),
+        model_catalog_manifest=root / "worker_packs/image/catalog.json",
+        model_store_root=tmp_path / "model-store",
+    )
+    with client, client.websocket_connect("/ws", headers=headers) as socket:
+        resolved = call(socket, "models.custom.resolve", {"repo_id": "owner/gated", "revision": "main"})
+        refused = call(socket, "models.custom.add", {
+            "repo_id": "owner/gated", "revision": "main", "display_name": "G", "license_acceptance": "mit",
+        })
+        added = call(socket, "models.custom.add", {
+            "repo_id": "owner/gated", "revision": "main", "display_name": "G", "license_acceptance": "openrail++",
+        })
+        listed = call(socket, "models.custom.list")
+
+    assert resolved["ok"] is True and resolved["result"]["gated"] is gated
+    # 承諾していないものは、gated かどうかに関わらず始まらない。
+    assert refused["ok"] is False and refused["error"]["code"] == "custom_model_license_not_accepted"
+    assert added["ok"] is True, added
+    operations = added["result"]["operations"]
+    assert [item["action"] for item in operations] == ["install"] and operations[0]["model_id"] == "owner/gated"
+    item = listed["result"]["items"][0]
+    # 取り込み直し（鍵を入れたあとの再開）に要る符号が一覧に出る。gated でなければ要らない。
+    assert (item["license_acceptance_id"] is not None) is gated

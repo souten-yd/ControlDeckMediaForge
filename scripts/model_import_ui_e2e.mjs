@@ -66,6 +66,9 @@ const HF = [{
   ...candidate(0, { display_name: "sdxl-turbo", author: "stabilityai", model_type: "checkpoint", base_model: "", weight_bytes: 6.9 * GB, usability: "check", commercial_use: "not_allowed" }),
   repo_id: "stabilityai/sdxl-turbo", revision: "main", license: "sai-nc-community", library_name: "diffusers", page_url: "https://huggingface.co/stabilityai/sdxl-turbo",
 }];
+/** 本物と同じ形: 検索の行は版なしの ID、確かめたあと（resolve）と取り込んだものは版つき（civitai/<model>@<version>）。 */
+const V = { 101: "civitai/101@9001", 102: "civitai/102@9001", 4384: "civitai/4384@128713" };
+const same = (repoId, modelId) => modelId === repoId || modelId.startsWith(`${repoId}@`);
 function resolution(repoId, fields) {
   return {
     repo_id: repoId, revision: "9001", requested_revision: "main", license: "配布元の表記に従う", license_notice: "", gated: false, pipeline_tag: "text-to-image",
@@ -112,7 +115,7 @@ function mockServer() {
         continue;
       }
       op.bytes_done = Math.min(op.bytes_total, op.bytes_done + Math.ceil(op.bytes_total / 3));
-      if (op.model_id === "civitai/101" && !server.keySaved && server.gateOnce && op.bytes_done >= op.bytes_total / 3) {
+      if (op.model_id === V[101] && !server.keySaved && server.gateOnce && op.bytes_done >= op.bytes_total / 3) {
         op.state = "failed"; op.error_code = "model_gated"; op.error_message = "model source requires authorization";
         continue;
       }
@@ -138,10 +141,11 @@ function mockServer() {
       server.searches.push(body);
       if (body.query === "boom") return json(route, { detail: { code: "custom_model_source_unreachable", message: "配布元を検索できませんでした" } }, 502);
       let items = body.source === "huggingface" ? HF : body.model_type === "lora" ? LORAS : body.model_type === "checkpoint" ? CHECKPOINTS : [];
+      if (body.query === "many") items = Array.from({ length: 14 }, (_, index) => candidate(900 + index, { display_name: `Many ${index + 1}` }));
       if (body.base_model) items = items.filter((item) => item.base_model === body.base_model);
       if (!body.include_mature) items = items.filter((item) => !item.nsfw || body.query === "keep-mature");
       items = items.map((item) => {
-        const mine = server.library.find((value) => value.model_id === item.repo_id);
+        const mine = server.library.find((value) => same(item.repo_id, value.model_id));
         return { ...item, catalog_state: mine ? (mine.installed ? "installed" : "listed") : null, already_added: Boolean(mine) };
       });
       return json(route, { items, sort: body.sort, source: body.source, model_type: body.model_type, installed_families: [] });
@@ -152,21 +156,21 @@ function mockServer() {
       const body = route.request().postDataJSON();
       if (action === "locate") {
         server.locates.push(body.text);
-        if (/civitai\.com\/models\/4384/.test(body.text)) return json(route, { source: "civitai", repo_id: "civitai/4384", revision: "128713" });
+        if (/civitai\.com\/models\/4384/.test(body.text)) return json(route, { source: "civitai", repo_id: V[4384], revision: "128713" });
         return json(route, { detail: { code: "custom_model_locator_invalid", message: "URL か番号を貼ってください" } }, 422);
       }
       if (action === "resolve") {
-        if (body.repo_id === "civitai/101") {
-          return json(route, resolution("civitai/101", {
+        if (same("civitai/101", body.repo_id)) {
+          return json(route, resolution(V[101], {
             display_name: "Pixel Hero LoRA", trigger_words: ["pixelhero", "8bit", "sprite", "retro", "chibi"], base_satisfied: false, base_requirement: "dependency",
-            dependency: resolution("civitai/4384", { display_name: "DreamShaper XL", asset_kind: "checkpoint", library_name: "single-file", total_bytes: 6.5 * GB, revision: "128713" }),
+            dependency: resolution(V[4384], { display_name: "DreamShaper XL", asset_kind: "checkpoint", library_name: "single-file", total_bytes: 6.5 * GB, revision: "128713" }),
           }));
         }
-        if (body.repo_id === "civitai/4384") {
-          return json(route, resolution("civitai/4384", { display_name: "DreamShaper XL", asset_kind: "checkpoint", library_name: "single-file", total_bytes: 6.5 * GB, revision: "128713", commercial_use: "check" }));
+        if (same("civitai/4384", body.repo_id)) {
+          return json(route, resolution(V[4384], { display_name: "DreamShaper XL", asset_kind: "checkpoint", library_name: "single-file", total_bytes: 6.5 * GB, revision: "128713", commercial_use: "check" }));
         }
-        if (body.repo_id === "civitai/102") {
-          return json(route, resolution("civitai/102", { display_name: "Ink Sketch", base_model: "Flux.1 D", base_available: false, commercial_use: "not_allowed", base_satisfied: false, base_requirement: "none" }));
+        if (same("civitai/102", body.repo_id)) {
+          return json(route, resolution(V[102], { display_name: "Ink Sketch", base_model: "Flux.1 D", base_available: false, commercial_use: "check", base_satisfied: false, base_requirement: "none" }));
         }
         return json(route, { detail: { code: "custom_model_not_found", message: "その model は見つかりませんでした" } }, 422);
       }
@@ -178,13 +182,13 @@ function mockServer() {
           const current = server.library.find((item) => item.model_id === modelId);
           if (!current.installed) operations.push(operation(modelId, "install", total));
         };
-        if (body.repo_id === "civitai/101") {
-          put("civitai/101", { display_name: "Pixel Hero LoRA", trigger_words: ["pixelhero", "8bit", "sprite", "retro", "chibi"], default_weight: 1.0, fits: [] }, 150 * MB);
-          if (body.dependency) put("civitai/4384", { display_name: "DreamShaper XL", kind: "checkpoint", size_bytes: 6.5 * GB }, 6.5 * GB);
-        } else if (body.repo_id === "civitai/4384") {
-          put("civitai/4384", { display_name: "DreamShaper XL", kind: "checkpoint", size_bytes: 6.5 * GB }, 6.5 * GB);
-        } else if (body.repo_id === "civitai/102") {
-          put("civitai/102", { display_name: "Ink Sketch", base_model: "Flux.1 D", family: "flux1d", default_weight: 1.0, fits: [] }, 310 * MB);
+        if (body.repo_id === V[101]) {
+          put(V[101], { display_name: "Pixel Hero LoRA", trigger_words: ["pixelhero", "8bit", "sprite", "retro", "chibi"], default_weight: 1.0, fits: [] }, 150 * MB);
+          if (body.dependency) put(body.dependency.repo_id, { display_name: "DreamShaper XL", kind: "checkpoint", size_bytes: 6.5 * GB }, 6.5 * GB);
+        } else if (body.repo_id === V[4384]) {
+          put(V[4384], { display_name: "DreamShaper XL", kind: "checkpoint", size_bytes: 6.5 * GB }, 6.5 * GB);
+        } else if (body.repo_id === V[102]) {
+          put(V[102], { display_name: "Ink Sketch", base_model: "Flux.1 D", family: "flux1d", default_weight: 1.0, fits: [] }, 310 * MB);
         }
         return json(route, { model_id: body.repo_id, operations });
       }
@@ -405,11 +409,11 @@ async function flow(tag, viewport, { locale = "ja", scheme = "light" } = {}) {
   /* 4. 進み具合と取り消し → 鍵が要る（401）→ 鍵を入れて再開。 */
   await page.waitForSelector("[data-mimp-pending-list] [data-mimp-progress]");
   const add = server.adds.at(-1);
-  check(`${tag}: 取り込みは、確かめた版・承諾した条件・土台を添えて頼む`, add.repo_id === "civitai/101" && add.revision === "9001" && add.license_acceptance === "配布元の表記に従う" && add.dependency?.repo_id === "civitai/4384" && add.dependency?.revision === "128713", JSON.stringify(add));
+  check(`${tag}: 取り込みは、確かめた版・承諾した条件・土台を添えて頼む`, add.repo_id === V[101] && add.revision === "9001" && add.license_acceptance === "配布元の表記に従う" && add.dependency?.repo_id === V[4384] && add.dependency?.revision === "128713", JSON.stringify(add));
   check(`${tag}: 進み具合と取り消しが出る（LoRA と土台の 2 件。カードにも進み具合）`, (await page.locator("[data-mimp-pending]").count()) === 2 && (await page.locator("[data-mimp-pending-list] [data-mimp-cancel]").count()) >= 1 && (await page.locator("[data-mimp-pending-list] .fk-track").count()) >= 1);
   await page.locator("[data-mimp-pending-list]").scrollIntoViewIfNeeded();
   await shot(page, `04-取り込み中-${tag}`, { full: false });
-  const lora = page.locator('[data-mimp-pending="civitai/101"]');
+  const lora = page.locator(`[data-mimp-pending="${V[101]}"]`);
   await lora.locator("[data-mimp-key='civitai']").waitFor({ timeout: 15000 });
   const reason = await text(lora.locator("[data-mimp-reason]"));
   check(`${tag}: 鍵が要ると分かったら、理由とその場の鍵の欄を出す`, /Civitai/.test(reason) && (await lora.locator("input").getAttribute("type")) === "password" && (await lora.locator("input").getAttribute("autocomplete")) === "off" && (await lora.locator("[data-mimp-retry]").count()) === 0, reason);
@@ -423,8 +427,8 @@ async function flow(tag, viewport, { locale = "ja", scheme = "light" } = {}) {
   check(`${tag}: 空の鍵は送らず、その欄で知らせる`, (await lora.locator(".mimp-problem").isVisible()) && server.keyBodies.length === 0);
   await lora.locator("input").fill(SECRET);
   await lora.locator("input").press("Enter");
-  await page.waitForFunction(() => document.querySelector('[data-mimp-pending="civitai/101"] [data-mimp-progress]') || !document.querySelector('[data-mimp-pending="civitai/101"]'), null, { timeout: 15000 });
-  check(`${tag}: 鍵を保存すると、同じものを続きから取り込み直す`, server.keySaved && server.installs.at(-1) === "civitai/101" && server.keyBodies.length === 1 && server.keyBodies[0].includes(SECRET));
+  await page.waitForFunction((id) => document.querySelector(`[data-mimp-pending="${id}"] [data-mimp-progress]`) || !document.querySelector(`[data-mimp-pending="${id}"]`), V[101], { timeout: 15000 });
+  check(`${tag}: 鍵を保存すると、同じものを続きから取り込み直す`, server.keySaved && server.installs.at(-1) === V[101] && server.keyBodies.length === 1 && server.keyBodies[0].includes(SECRET));
   const html = await page.content();
   check(`${tag}: 鍵の値は画面にもサーバーの応答にも残らない`, !html.includes(SECRET) && !(server.keyResponses ?? "").includes(SECRET)
     && (await page.evaluate((secret) => [...document.querySelectorAll("input")].every((input) => !input.value.includes(secret)), SECRET)));
@@ -445,18 +449,19 @@ async function flow(tag, viewport, { locale = "ja", scheme = "light" } = {}) {
   await page.fill("#mimp-query", "https://civitai.com/models/4384/dreamshaper-xl?modelVersionId=128713");
   check(`${tag}: URL を貼ると、探すのではなく確かめるになる`, /確かめる|Check/.test(await text(page.locator("[data-mimp-search]"))));
   // 土台は LoRA と一緒に入っている。先に消して、URL から入れ直す。
-  server.library = server.library.filter((item) => item.model_id !== "civitai/4384");
+  server.library = server.library.filter((item) => item.model_id !== V[4384]);
   const searchesBefore = server.searches.length;
   await page.click("[data-mimp-search]");
-  await page.waitForSelector('[data-mimp-confirm="civitai/4384"] .fk-facts');
-  check(`${tag}: 貼った URL から、検索せずに確認へ進む`, server.searches.length === searchesBefore && /4384/.test(server.locates.at(-1)) && /DreamShaper XL/.test(await text(page.locator("[data-mimp-confirm]"))));
+  await page.waitForSelector(`[data-mimp-confirm="${V[4384]}"] .fk-facts`);
+  check(`${tag}: 貼った URL から、検索せずに確認へ進む`, server.searches.length === searchesBefore && /4384/.test(server.locates.at(-1)) && /DreamShaper XL/.test(await text(page.locator("[data-mimp-confirm]")))
+    && (await page.locator("[data-mimp-confirm] [data-mimp-page]").getAttribute("href")) === "https://civitai.com/models/4384?modelVersionId=128713");
   check(`${tag}: 商用利用が分からないときは、確かめるよう言う`, (await page.locator("[data-mimp-confirm] [data-mimp-commercial]").getAttribute("data-mimp-commercial")) === "check" && (await page.locator("[data-mimp-confirm] .fk-notice").count()) >= 1);
   await page.click("#mimp-accept");
   server.paused = true;
   await page.click("[data-mimp-confirm-add]");
-  const base4384 = page.locator('[data-mimp-pending="civitai/4384"]');
+  const base4384 = page.locator(`[data-mimp-pending="${V[4384]}"]`);
   await base4384.locator("[data-mimp-cancel]").waitFor();
-  check(`${tag}: URL から取り込むと、貼った版で頼む`, server.adds.at(-1).repo_id === "civitai/4384" && server.adds.at(-1).revision === "128713" && !server.adds.at(-1).dependency);
+  check(`${tag}: URL から取り込むと、貼った版で頼む`, server.adds.at(-1).repo_id === V[4384] && server.adds.at(-1).revision === "128713" && !server.adds.at(-1).dependency);
   await base4384.locator("[data-mimp-cancel]").click();
   server.paused = false;
   await base4384.locator("[data-mimp-unlist]").waitFor({ timeout: 15000 });
@@ -466,7 +471,7 @@ async function flow(tag, viewport, { locale = "ja", scheme = "light" } = {}) {
   // 続きから取り込む → 終わりまで
   await base4384.locator("[data-mimp-retry]").click();
   await page.waitForFunction(() => !document.querySelector("[data-mimp-pending-list]"), null, { timeout: 30000 });
-  check(`${tag}: 続きから取り込み直せる`, server.installs.at(-1) === "civitai/4384");
+  check(`${tag}: 続きから取り込み直せる`, server.installs.at(-1) === V[4384]);
 
   /* 6. 保存だけのもの（まだ動かせない系統）も取り込める。 */
   await page.fill("#mimp-query", "pixel");
@@ -474,15 +479,16 @@ async function flow(tag, viewport, { locale = "ja", scheme = "light" } = {}) {
   await page.waitForSelector('[data-mimp-card="civitai/102"] [data-mimp-import]');
   await card(page, 102).locator("[data-mimp-import]").click();
   await page.waitForSelector('[data-mimp-confirm="civitai/102"] .fk-facts');
+  // 版を指定した確認の応答には商用利用の項目が無い（模擬も「要確認」を返す）。カードで分かっていた「非商用」を引き継ぐ。
   check(`${tag}: まだ動かせないものは「保存だけ」と言い、非商用も知らせたうえで取り込める`, (await page.locator("[data-mimp-confirm] [data-mimp-usability]").getAttribute("data-mimp-usability")) === "stored" && (await page.locator("[data-mimp-confirm] [data-mimp-commercial]").getAttribute("data-mimp-commercial")) === "not_allowed" && (await page.locator("[data-mimp-confirm] [data-mimp-triggers]").count()) === 0,
     [await page.locator("[data-mimp-confirm] [data-mimp-usability]").getAttribute("data-mimp-usability"), await page.locator("[data-mimp-confirm] [data-mimp-commercial]").getAttribute("data-mimp-commercial"), await page.locator("[data-mimp-confirm] [data-mimp-triggers]").count()].join(","));
   await shot(page, `08-保存だけの確認-${tag}`, { full: false });
   await page.click("#mimp-accept");
   await page.click("[data-mimp-confirm-add]");
-  await page.waitForFunction(() => document.querySelector('[data-mimp-pending="civitai/102"]'));
+  await page.waitForFunction((id) => document.querySelector(`[data-mimp-pending="${id}"]`), V[102]);
   // 保存だけの LoRA は、模擬では「入ったが動かせない」にする。
   await page.waitForFunction(() => !document.querySelector("[data-mimp-pending-list]"), null, { timeout: 30000 });
-  server.library.find((item) => item.model_id === "civitai/102").usable = "stored";
+  server.library.find((item) => item.model_id === V[102]).usable = "stored";
 
   /* 7. 入っているもの: 種類ごと・状態・LoRA の土台と強さ → 削除。 */
   await page.locator(".mimp .fk-tabs button").nth(1).focus();
@@ -493,11 +499,11 @@ async function flow(tag, viewport, { locale = "ja", scheme = "light" } = {}) {
   // 模擬の一覧を読み直させる（保存だけへ変えた分）。
   await page.locator(".mimp .fk-tabs button").nth(0).click();
   await page.locator(".mimp .fk-tabs button").nth(1).click();
-  const mine = page.locator('[data-mimp-item="civitai/101"]');
+  const mine = page.locator(`[data-mimp-item="${V[101]}"]`);
   const mineText = await text(mine);
   check(`${tag}: LoRA は、載せられる土台・強さの既定・起動語・使える状態を出す`, /DreamShaper XL/.test(await text(mine.locator("[data-mimp-fits]"))) && /1\.0/.test(await text(mine.locator("[data-mimp-fits]"))) && /pixelhero/.test(mineText) && (await mine.getAttribute("data-usable")) === "ready", mineText.replace(/\n/g, " | "));
-  check(`${tag}: モデル本体は、使う前の確認が要ることを言う`, (await page.locator('[data-mimp-item="civitai/4384"]').getAttribute("data-usable")) === "needs_check" && /6\.5/.test(await text(page.locator('[data-mimp-item="civitai/4384"]'))));
-  check(`${tag}: 系統の順に並ぶ（flux1d → sdxl）`, (await page.locator('[data-mimp-group="lora"] [data-mimp-item]').evaluateAll((nodes) => nodes.map((node) => node.dataset.mimpItem).join(","))) === "civitai/102,civitai/101");
+  check(`${tag}: モデル本体は、使う前の確認が要ることを言う`, (await page.locator(`[data-mimp-item="${V[4384]}"]`).getAttribute("data-usable")) === "needs_check" && /6\.5/.test(await text(page.locator(`[data-mimp-item="${V[4384]}"]`))));
+  check(`${tag}: 系統の順に並ぶ（flux1d → sdxl）`, (await page.locator('[data-mimp-group="lora"] [data-mimp-item]').evaluateAll((nodes) => nodes.map((node) => node.dataset.mimpItem).join(","))) === `${V[102]},${V[101]}`);
   await page.locator("[data-mimp]").scrollIntoViewIfNeeded();
   await fits(page, `${tag} 入っているもの`);
   await targets(page, `${tag} 入っているもの`);
@@ -512,8 +518,19 @@ async function flow(tag, viewport, { locale = "ja", scheme = "light" } = {}) {
   check(`${tag}: 削除は確認つきで、やめられる`, server.removes.length === 0 && (await mine.count()) === 1);
   await mine.locator("[data-mimp-remove]").click();
   await page.click("[data-fk-confirm]");
-  await page.waitForFunction(() => !document.querySelector('[data-mimp-item="civitai/101"]'), null, { timeout: 20000 });
-  check(`${tag}: 削除すると、ファイルを消してから一覧の登録も外す`, server.removes.join() === "civitai/101" && server.unlisted.includes("civitai/101") && (await page.locator("[data-mimp-item]").count()) === 2 && (await page.locator("[data-mimp-pending-list]").count()) === 0);
+  await page.waitForFunction((id) => !document.querySelector(`[data-mimp-item="${id}"]`), V[101], { timeout: 20000 });
+  check(`${tag}: 削除すると、ファイルを消してから一覧の登録も外す`, server.removes.join() === V[101] && server.unlisted.includes(V[101]) && (await page.locator("[data-mimp-item]").count()) === 2 && (await page.locator("[data-mimp-pending-list]").count()) === 0);
+
+  /* 候補が多いときは 12 枚ずつ。 */
+  await page.locator(".mimp .fk-tabs button").nth(0).click();
+  await page.fill("#mimp-query", "many");
+  await page.click("[data-mimp-search]");
+  await page.waitForSelector("[data-mimp-more]");
+  const firstPage = await page.locator("[data-mimp-card]").count();
+  await page.locator("[data-mimp-more]").scrollIntoViewIfNeeded();
+  await targets(page, `${tag} さらに表示`);
+  await page.click("[data-mimp-more]");
+  check(`${tag}: 候補は 12 枚ずつ出し、残りの数を言う`, firstPage === 12 && (await page.locator("[data-mimp-card]").count()) === 14 && (await page.locator("[data-mimp-more]").count()) === 0 && /14/.test(await text(page.locator("[data-mimp-count]"))));
 
   /* 8. Hugging Face: モデル本体だけ。ライセンスの名前と非商用の印。 */
   await page.locator(".mimp .fk-tabs button").nth(0).click();

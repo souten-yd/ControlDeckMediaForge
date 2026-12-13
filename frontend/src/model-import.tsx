@@ -45,8 +45,13 @@ interface Failure { code?: string; message?: string }
 const SOURCES: Source[] = ["civitai", "huggingface"];
 const KINDS: Kind[] = ["checkpoint", "lora", "vae", "embedding"];
 const KIND_ORDER = ["checkpoint", "lora", "vae", "embedding", "other"];
-/** 土台の系統での絞り込み（Civitai の baseModels の名前）。 */
-const FAMILIES = ["SD 1.5", "SDXL 1.0", "Pony", "Illustrious", "NoobAI", "SD 3.5", "Flux.1 D", "Flux.1 S"];
+/** 土台の系統での絞り込み（Civitai の baseModels の名前そのまま。2026-12-14 に本物の Civitai で、どれも結果が返ることを確かめた。
+ *  配布元に無い名前を渡すと、失敗ではなく 0 件が返る。名前を足すときは実際に引いて確かめる）。 */
+const FAMILIES: [value: string, label: string][] = [
+  ["SD 1.5", "SD 1.5"], ["SDXL 1.0", "SDXL 1.0"], ["Pony", "Pony"], ["Illustrious", "Illustrious"], ["NoobAI", "NoobAI"],
+  ["ZImageTurbo", "Z-Image Turbo"], ["ZImageBase", "Z-Image Base"], ["Flux.2 Klein 4B", "FLUX.2 Klein 4B"], ["Flux.2 Klein 9B", "FLUX.2 Klein 9B"],
+  ["Flux.1 D", "FLUX.1 D"], ["Flux.1 S", "FLUX.1 S"], ["Qwen", "Qwen"], ["Anima", "Anima"],
+];
 const ACTIVE = new Set(["queued", "preflight", "downloading", "verifying", "installing", "acquiring_resource", "loading", "generating", "validating"]);
 const KEY_CODES = new Set(["custom_model_access_denied", "model_gated"]);
 const sourceName = (source: string): string => (source === "huggingface" ? "Hugging Face" : "Civitai");
@@ -64,6 +69,15 @@ const isActive = (operation: Operation): boolean => ACTIVE.has(operation.state);
 /** そのモデルの、いちばん新しい操作（一覧は新しい順で届く）。 */
 const latestOp = (ops: Operation[], modelId: string, action?: Operation["action"]): Operation | undefined =>
   ops.find((operation) => operation.model_id === modelId && (!action || operation.action === action));
+
+/** 検索の行は版なしの ID（civitai/<model>）。取り込んだものは版つき（civitai/<model>@<version>）で入るので、同じ model として突き合わせる。 */
+const sameModel = (repoId: string, modelId: string): boolean => modelId === repoId || modelId.startsWith(`${repoId}@`);
+/** 配布元のページ。Civitai の版つきの ID は、その版のページを開く。 */
+function sourcePage(source: Source, repoId: string): string {
+  if (source !== "civitai") return `https://huggingface.co/${repoId}`;
+  const [model, version] = (repoId.split("/")[1] ?? "").split("@");
+  return `https://civitai.com/models/${model}${version ? `?modelVersionId=${version}` : ""}`;
+}
 
 let timer: ReturnType<typeof setTimeout> | null = null;
 let refreshing = false;
@@ -283,15 +297,17 @@ function Pending() {
 }
 
 /* ── 取り込む前の確認（中身・条件・土台） ─────────────────────────────── */
-interface Target { source: Source; repo_id: string; revision: string; name: string; page_url?: string }
+interface Target {
+  source: Source; repo_id: string; revision: string; name: string; page_url?: string;
+  /** 検索の行で分かっていた商用利用。版を指定した確認の応答にはこの項目が無い（配布元が版の応答に載せない）ので、同じ model の値として引き継ぐ。 */
+  commercial_use?: Commercial;
+}
 function resolutionUse(resolution: Resolution): { state: string; detail?: string } {
   const base = resolution.base_model || t("mimp.family.unknown");
   if (!resolution.usable_for_generation || !resolution.base_available) return { state: "stored" };
   if (resolution.asset_kind === "lora") {
     if (resolution.base_requirement === "satisfied") return { state: "ready" };
-    if (resolution.base_requirement === "dependency" && resolution.dependency) {
-      return { state: "needs_base", detail: t("mimp.use.dependency", { base, name: resolution.dependency.display_name, size: formatBytes(resolution.dependency.total_bytes) }) };
-    }
+    if (resolution.base_requirement === "dependency" && resolution.dependency) return { state: "needs_base" };
     if (resolution.base_requirement === "manual") return { state: "manual_base" };
     if (resolution.base_requirement === "none") return { state: "stored" };
     return { state: "needs_base", detail: t("mimp.use.missing", { base }) };
@@ -331,9 +347,10 @@ function ConfirmSheet({ target, onClose }: { target: Target | null; onClose: () 
     finally { setBusy(false); void refresh(); void legacy.loadModelManagement().catch(() => {}); }
   };
   const use = resolution ? resolutionUse(resolution) : null;
+  const commercial: Commercial = resolution && resolution.commercial_use !== "check" ? resolution.commercial_use : target.commercial_use ?? resolution?.commercial_use ?? "check";
   const total = resolution ? resolution.total_bytes + (dependency?.total_bytes ?? 0) : 0;
   const needsKey = failure && KEY_CODES.has(failure.code ?? "");
-  const pageUrl = target.page_url || (target.source === "civitai" ? `https://civitai.com/models/${target.repo_id.split("/")[1]}` : `https://huggingface.co/${target.repo_id}`);
+  const pageUrl = target.page_url || sourcePage(target.source, resolution?.repo_id ?? target.repo_id);
   return (
     <Sheet open onClose={onClose} title={t("mimp.confirm.title")}
       footer={<>
@@ -355,7 +372,7 @@ function ConfirmSheet({ target, onClose }: { target: Target | null; onClose: () 
               [t("mimp.fact.kind"), kindName(resolution.asset_kind)],
               [t("mimp.fact.base"), resolution.base_model || t("mimp.family.unknown")],
               [t("mimp.fact.size"), formatBytes(total)],
-              [t("mimp.fact.commercial"), <CommercialBadge value={resolution.commercial_use} license={resolution.license} />],
+              [t("mimp.fact.commercial"), <CommercialBadge value={commercial} license={resolution.license} />],
             ]} />
             <UsabilityLine state={use.state} base={resolution.base_model} detail={use.detail} />
             {dependency && (
@@ -365,7 +382,7 @@ function ConfirmSheet({ target, onClose }: { target: Target | null; onClose: () 
             )}
             <Triggers words={resolution.trigger_words} />
             {resolution.trigger_words.length > 0 && <p className="fk-hint">{t("mimp.triggers.hint")}</p>}
-            {resolution.commercial_use !== "allowed" && <Notice tone="warn">{t(`mimp.commercial.${resolution.commercial_use}.note`)}</Notice>}
+            {commercial !== "allowed" && <Notice tone="warn">{t(`mimp.commercial.${commercial}.note`)}</Notice>}
             {!resolution.within_download_cap && <Notice tone="danger">{t("mimp.error.custom_model_too_large")}</Notice>}
             <ExpertOnly mark>
               <div className="mimp-detail" data-mimp-detail>
@@ -400,8 +417,10 @@ export function looksLikeLocator(text: string): boolean {
 function CandidateCard({ candidate, source, onImport }: { candidate: Candidate; source: Source; onImport: (candidate: Candidate) => void }) {
   const state = store.use((value) => value);
   const [imageFailed, setImageFailed] = useState(false);
-  const item = state.items.find((entry) => entry.model_id === candidate.repo_id);
-  const operation = latestOp(state.ops, candidate.repo_id, "install");
+  // 同じ model の版がいくつか入っていることもある。入っている版があれば「取り込み済み」、進んでいる版があればその進み具合を出す。
+  const mine = state.items.filter((entry) => sameModel(candidate.repo_id, entry.model_id));
+  const item = mine.find((entry) => entry.installed) ?? mine[0];
+  const operation = state.ops.find((entry) => entry.action === "install" && sameModel(candidate.repo_id, entry.model_id));
   const installed = item ? item.installed : candidate.catalog_state === "installed";
   const listed = item ? !item.installed : candidate.catalog_state === "listed";
   const image = candidate.preview_images[0];
@@ -434,6 +453,8 @@ function CandidateCard({ candidate, source, onImport }: { candidate: Candidate; 
     </li>
   );
 }
+/** 候補を一度に並べる数。 */
+const PAGE = 12;
 function Find() {
   const [source, setSource] = useState<Source>("civitai");
   const [kind, setKind] = useState<Kind>("checkpoint");
@@ -445,6 +466,7 @@ function Find() {
   const [busy, setBusy] = useState(false);
   const [failure, setFailure] = useState<Failure | null>(null);
   const [target, setTarget] = useState<Target | null>(null);
+  const [limit, setLimit] = useState(PAGE);
   const sequence = useRef(0);
   const run = async (overrides: { source?: Source; kind?: Kind; family?: string; sort?: string; mature?: boolean } = {}) => {
     const use = { source, kind, family, sort, mature, ...overrides };
@@ -461,7 +483,7 @@ function Find() {
         source: use.source, model_type: use.kind, query: text, sort: use.sort,
         ...(use.source === "civitai" && use.family ? { base_model: use.family } : {}), ...(use.mature ? { include_mature: true } : {}),
       });
-      if (mine === sequence.current) setRows(found.items ?? []);
+      if (mine === sequence.current) { setRows(found.items ?? []); setLimit(PAGE); }
     } catch (error) { if (mine === sequence.current) setFailure(error as Failure); }
     finally { if (mine === sequence.current) setBusy(false); }
   };
@@ -495,7 +517,7 @@ function Find() {
         {source === "civitai" && (
           <Field label={t("mimp.family")} htmlFor="mimp-family">
             <Select id="mimp-family" value={family} onChange={(value) => { setFamily(value); again({ family: value }); }}
-              options={[{ value: "", label: t("mimp.family.any") }, ...FAMILIES.map((value) => ({ value, label: value }))]} />
+              options={[{ value: "", label: t("mimp.family.any") }, ...FAMILIES.map(([value, label]) => ({ value, label }))]} />
           </Field>
         )}
         <Field label={t("mimp.sort")} htmlFor="mimp-sort">
@@ -519,11 +541,14 @@ function Find() {
             {t("mimp.count", { n: shown.length })}{hidden > 0 ? ` ${t("mimp.hidden", { n: hidden })}` : ""}
           </p>
           <ul className="mimp-grid" data-mimp-results aria-busy={busy}>
-            {shown.map((row) => (
+            {shown.slice(0, limit).map((row) => (
               <CandidateCard key={row.repo_id} candidate={row} source={source}
-                onImport={(candidate) => setTarget({ source, repo_id: candidate.repo_id, revision: candidate.revision || "main", name: candidate.display_name, page_url: candidate.page_url })} />
+                onImport={(candidate) => setTarget({ source, repo_id: candidate.repo_id, revision: candidate.revision || "main", name: candidate.display_name, page_url: candidate.page_url, commercial_use: candidate.commercial_use })} />
             ))}
           </ul>
+          {shown.length > limit && (
+            <Button block onClick={() => setLimit(limit + PAGE)} data-mimp-more>{t("mimp.more", { n: shown.length - limit })}</Button>
+          )}
         </>
       )}
 

@@ -437,8 +437,10 @@ Additive fields (2026-12-14). `search` also accepts `base_model` (Civitai `baseM
 (`ready` / `needs_base` / `manual_base` / `stored` / `check`). `resolve` also returns `source`,
 `display_name`, `commercial_use`, `base_model`, `trigger_words` and, for a LoRA, `base_requirement`
 (`satisfied` / `dependency` / `manual` / `none` / `missing`). `locate` reads a pasted Civitai model or
-version URL, a number, `civitai/<id>`, a Hugging Face URL or `author/name`; it only asks the source when
-just a version id is known, and fetches nothing else. `list` items: `model_id`, `display_name`, `kind`,
+version URL, a number, `civitai/<id>`, `civitai/<id>@<version>`, a Hugging Face URL or `author/name`; it
+only asks the source when just a version id is known, and fetches nothing else. When the version is known
+the `repo_id` it returns is versioned (`civitai/<model>@<version>`, the id the entry gets once added);
+search rows keep the unversioned `civitai/<model>`, so match them by that prefix. `list` items: `model_id`, `display_name`, `kind`,
 `base_model`, `family`, `trigger_words`, `installed`, `usable` (`ready` / `needs_check` / `needs_base` /
 `stored` / `not_installed`), `size_bytes`, `source`, `license`, `can_evaluate`, `license_acceptance_id`
 and, for a LoRA, `fits` (installed bases it can be laid on) and `default_weight`. No key value is

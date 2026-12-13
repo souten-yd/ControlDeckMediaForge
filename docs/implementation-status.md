@@ -20519,9 +20519,32 @@ Z-Image Base は Turbo と同じクラスなので既定 9 歩・CFG なしが�
 * `./mf.sh tests run --suite backend`: 関門の振り分けは「期限切れの隔離 2 件」だけで判定は不合格（#32 `test_blender_publication_lock`・#33 `tests/model-animation.test.mjs`。
   どちらもこの変更より前からの隔離で、この変更が触るところではない。新しい失敗の振り分けは無かった）。
 
-NOT TESTED: 実際の Civitai / Hugging Face への検索・解決・ダウンロード（鍵つきの 401 → 成功を含む）、ControlDeck の枠の中
+main（#702 CLI・#703 版つき ID）へ載せ直したあと（2026-12-14・同じ日の 2 回目）:
+
+* 版つき ID: `models.custom.locate` は版が分かるとき `civitai/<model>@<version>` を返す（版つきの URL・版だけの URL・
+  版の番号・`civitai/<m>@<v>`）。検索の行は版なしのままなので、画面は「同じ model」を前方一致（`<id>` か `<id>@…`）で突き合わせる
+  （取り込み済みの印・進み具合）。配布元のページへのリンクは版つきなら `?modelVersionId=` を付ける。上限の文言から 32 GB を外した（64GB・環境変数で変わる）。
+* gated の承諾の符号を install へ渡す直しに試験を足した（`test_accepting_a_gated_repository_starts_its_download`。
+  直しを外すと gated の側だけ `model_gated` で落ちることを確かめた）。
+* 本物の Civitai（鍵なし・隔離した 19147・取り込みはしない）で画面を通して分かり、直したこと:
+  - 土台の系統: `SD 3.5` は 0 件（配布元に無い名前は失敗ではなく 0 件が返る）。外して、結果が返ることを確かめた名前
+    `ZImageTurbo`・`ZImageBase`・`Flux.2 Klein 4B`・`Flux.2 Klein 9B`・`Qwen`・`Anima` を足した（`SD 1.5`・`SDXL 1.0`・`Pony`・
+    `Illustrious`・`NoobAI`・`Flux.1 D`・`Flux.1 S` は 28〜30 件返る）。
+  - 商用利用: カードで「非商用」のもの（Pixel Art XL）が、確認のシートでは「商用は条件を確認」になっていた。版を指定した
+    確認の応答には商用の項目が無いため。カードで分かっていた値を確認へ引き継ぐ。
+  - 候補 30 枚を一度に並べると 320px で約 2 万 px になる。12 枚ずつにし「さらに表示（残り n 件）」で足す。
+  - 確認のシートで土台を一緒に取り込む話が 2 度出ていた。名前と量は知らせ 1 つにまとめた。
+* 観測: LoRA「pixel art」30 件（商用可 20・非商用 10、土台が要る 23・保存だけ 7）、作例の画像は見える所へ送ると 12/12 枚が表示、
+  はみ出し 0（1280・320）。絞り込みは SDXL 1.0 30 件・ZImageTurbo 30 件・Flux.2 Klein 9B 3 件（言葉つき）。確認のシート:
+  LoRA は土台（epiCRealism XL 6.5 GB）を一緒に落とす量と非商用を出し、承諾まで「同意して取り込む」は押せない。
+  URL（`civitai.com/models/112902/…`）は検索せず確認へ進み、リンクは `?modelVersionId=354657`。外への要求は
+  `image.civitai.com`・`blobs-b2.civitai.com`（作例の画像）だけ、取り込み・削除の要求は 0、終わったあとの一覧は空。
+* 関門: `node frontend/build.mjs --check` 合格。関係の pytest（上の 7 本 + `tests/test_models_import_cli.py`）: 321 件すべて合格。
+  `scripts/model_import_ui_e2e.mjs`: 合格 248 / 不合格 0。`scripts/ui_e2e.mjs`: 合格 181 / 不合格 0。
+  `./mf.sh tests run --suite backend`: 判定は不合格だが、振り分けは前と同じ「期限切れの隔離 2 件」（#32・#33）だけ。
+
+NOT TESTED: 実際のダウンロード（鍵つきの 401 → 成功を含む）と、本物の Hugging Face への検索・解決、ControlDeck の枠の中
 （/ws の RPC・sandbox の iframe）での表示と、枠の中で配布元の作例画像・「配布元のページ」のリンクが開くか、
-Civitai の `baseModels` に渡す系統名（SD 1.5 / SDXL 1.0 / Pony / Illustrious / NoobAI / SD 3.5 / Flux.1 D / Flux.1 S）が
-いまの配布元の表と一致するか、gated の Hugging Face repository の取り込み（上の直しは試験を足していない）、
+同じ model の別の版を 2 つ入れたときの「入っているもの」の見え方（名前が同じ 2 行になる）、
 `models.evaluate` を画面のボタンから始める道（単体表示では出さない）、iOS の実機。
 Hugging Face からの LoRA・VAE・embedding は backend が未対応のまま（画面は選べないことと理由を出す）。
