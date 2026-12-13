@@ -204,10 +204,11 @@
 .sf-point-row b { font-size: 13px; }
 .sf-point-row span { font-size: 12px; color: var(--fk-muted); font-variant-numeric: tabular-nums; }
 .sf .fk-icon-btn { flex: none; width: 44px; height: 44px; }
-/* 狭い画面では帯を薄くする（まとめは 1 行・ボタンは幅いっぱい）。 */
+/* 狭い画面では帯を 1 行にする（まとめは省略して 2 行まで・ボタンは右）。設計の画面を帯で隠さない。 */
 @media (max-width: 479px) {
-  .sf-bar { padding: 8px; gap: 6px; }
-  .sf-summary { flex-basis: 100%; padding: 0 4px; font-size: 12px; gap: 0 8px; }
-  .sf-bar .fk-row { flex: 1 1 100%; margin: 0; }
-  .sf-bar .fk-row .fk-btn { flex: 1 1 0; padding: 0 8px; }
+  .sf-bar { flex-wrap: nowrap; padding: 6px 6px 6px 10px; gap: 8px; bottom: calc(var(--fk-tabbar) + var(--fk-safe-bottom) + 4px); }
+  .sf-summary { flex: 1 1 auto; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; font-size: 12px; line-height: 1.4; }
+  .sf-summary > * + *::before { content: " · "; }
+  .sf-bar .fk-row { flex: none; margin: 0; flex-wrap: nowrap; }
+  .sf-bar .fk-row .fk-btn { padding: 0 12px; }
 }
