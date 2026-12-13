@@ -56,6 +56,14 @@ SPILL_TOLERANCE = 120
 # ほとんど抜けないなら、そもそも抜ける背景が無い。「抜けた」と名乗らない。
 MIN_REMOVED = 0.05
 
+# matting の model（BiRefNet の matting 版など）は、背景にもちょうど 0 ではなく
+# 1〜数の値を残す。「ちょうど 0 の画素」で抜けた量を数えると、背景を正しく
+# 抜いていても「抜けなかった」と判定して不透明のまま返していた（難しいロボ
+# 88 枚の実測: HR-matting で 9 枚、lite で 2 枚。黒い装甲とぶれに集中）。
+# この値より薄い alpha は背景とみなして 0 に落とし、抜けた量もそれで数える。
+# 8/255 ≒ 3% は目に見えない靄で、煙やガラスの半透明（実測で 10% 以上）は残る。
+MATTE_FLOOR = 8
+
 # 抜きすぎの検出は、消えた量ではなく残ったもので行う。上限を面積で置いていた
 # ときは、1024x1024 に小さく描かれたスプライトが抜きすぎと区別できなかった
 # （実機: スライムは背景 96.1% で、上限 95% に掛かって拒否された）。被写体が
@@ -366,6 +374,7 @@ def apply_matte(path: Path, mask_path: Path) -> bool:
     if mask.size != image.size:
         return False
     alpha = ImageChops.darker(image.getchannel("A"), mask)
+    alpha = alpha.point(lambda value: 0 if value < MATTE_FLOOR else value)
     alpha = _without_specks(alpha)
     histogram = alpha.histogram()
     if not _subject_survives(alpha, sum(histogram[1:])):

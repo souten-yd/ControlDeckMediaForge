@@ -319,6 +319,32 @@ def test_a_matte_that_removes_nothing_is_refused(tmp_path):
     assert path.read_bytes() == before
 
 
+def test_a_soft_matte_with_a_faint_background_is_still_a_cutout(tmp_path):
+    """matting の model は背景にちょうど 0 でなく薄い値を残す。それでも抜けたと扱う。
+
+    根拠: 難しいロボ 88 枚で HR-matting の 9 枚が「抜けなかった」と判定され、
+    不透明のまま返っていた（後処理が値 0 の画素だけを数えていたため）。
+    """
+    from PIL import Image, ImageChops
+
+    from mediaforge.cutout import apply_matte
+
+    path = tmp_path / "output.png"
+    _subject_on((18, 22, 30)).save(path)
+    mask_path = tmp_path / "matte.png"
+    # 背景に 3/255 の靄、被写体の縁に 40% の半透明の帯を足す。
+    mask = ImageChops.lighter(_mask_for(), Image.new("L", (256, 256), 3))
+    mask.paste(102, (60, 126, 64, 130))
+    mask.save(mask_path)
+
+    assert apply_matte(path, mask_path) is True
+    with Image.open(path) as opened:
+        opened.load()
+        alpha = opened.convert("RGBA").getchannel("A")
+    assert alpha.getpixel((4, 4)) == 0, "背景の靄が残っている"
+    assert alpha.getpixel((128, 128)) == 255, "被写体が半透明になっている"
+
+
 def test_a_matte_of_the_wrong_size_is_refused(tmp_path):
     from PIL import Image
 
