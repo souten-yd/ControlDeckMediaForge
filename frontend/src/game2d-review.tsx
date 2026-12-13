@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { Button, Card, Chips, Field, Notice, Row, Stack, Switch, t } from "@forge/kit";
 
 import { LightEditor, lightSheet, LIGHT_FRAMES, type Lamp } from "./game2d-lights";
-import { actions, count, parseRig, release, renderRig, type Motion, type Rig } from "./game2d-rig.ts";
+import { actions, attacks, walks, count, parseRig, release, renderRig, type Motion, type Rig } from "./game2d-rig.ts";
 import { estimateStep, frameDifference } from "./game2d-difference.ts";
 
 type Strip = { motion?: Motion; stepX?: number; suggested: number | null; changes: number[]; sheet: HTMLCanvasElement; columns: number; width: number; height: number; names: string[] };
@@ -111,7 +111,14 @@ function download(strip: Strip, fps: number, step: number, format: Format) {
     return;
   }
   if (format === "json") {
-    data = new Blob([JSON.stringify({ image: "motion.png", fps, frames, ...(strip.motion ? { motion: strip.motion, loop: strip.motion !== "attack" } : {}), ...(strip.motion === "attack" ? { releaseFrame: release } : {}), ...(step ? { stepX: step } : {}) }, null, 2)], { type: "application/json" });
+    const motion = strip.motion;
+    const metadata = {
+      image: "motion.png", fps, frames,
+      ...(motion ? { motion, loop: !attacks(motion) } : {}),
+      ...(motion && attacks(motion) ? { releaseFrame: release } : {}),
+      ...(step ? { stepX: step } : {}),
+    };
+    data = new Blob([JSON.stringify(metadata, null, 2)], { type: "application/json" });
   } else {
     data = new Blob([flipbook(strip, fps, step)], { type: "text/html;charset=utf-8" });
   }
@@ -206,7 +213,7 @@ function RigEditor({ source }: { source: HTMLCanvasElement }) {
     try {
       const { sheet, width, height } = renderRig(source,rig,motion);
       const names = Array.from({length:count},(_,i) => motion+"-"+String(i).padStart(2,"0")+".png");
-      setResult({ ...analyze(sheet,4,width,height,names), motion, stepX:motion==="walk" ? rig.step : 0 });
+      setResult({ ...analyze(sheet,4,width,height,names), motion, stepX:walks(motion) ? rig.step : 0 });
     } catch { setResult(null); setError(true); }
   }
   return <Stack>

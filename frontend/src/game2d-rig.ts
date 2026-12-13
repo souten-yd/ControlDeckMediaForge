@@ -6,8 +6,14 @@ export type Rig = {
   version: 1; width: number; height: number; margin: number; body: string;
   origin: Point; eye: Point; legs: Leg[]; arms: Arm[]; step: number; lift: number; joint: number;
 };
-export const actions = ["idle", "walk", "attack"] as const;
+export const actions = ["idle", "walk", "attack", "walkAttack"] as const;
 export type Motion = typeof actions[number];
+export function walks(action: Motion) {
+  return action === "walk" || action === "walkAttack";
+}
+export function attacks(action: Motion) {
+  return action === "attack" || action === "walkAttack";
+}
 export const count = 16;
 export const release = 8;
 
@@ -70,15 +76,19 @@ function move(p: Point, a: Point, b: Point, turn: number): Point {
 const smooth = (t: number) => t*t*(3-2*t);
 export function pose(r: Rig, action: Motion, frame: number) {
   const cycle = frame/count, phase = cycle*2*PI;
-  const walking = action === "walk";
-  const attack = action === "attack";
+  const walking = walks(action);
+  const attack = attacks(action);
   const prep = attack ? smooth(Math.min(1,frame/6))*smooth(Math.min(1,Math.max(0,(8-frame)/2))) : 0;
   const recoil = attack && frame >= 7 ? (frame === 7 ? .4 : smooth((15-frame)/7)) : 0;
   const dir = Math.sign(r.step);
   const scale = Math.min(r.width,r.height)/512;
-  const pitch = dir*(prep*.12-recoil*.076)+(attack ? 0 : .016*sin(phase));
+  // Keep the gait unchanged underneath a shorter, upper-body-only action.
+  // The first and last frames must match the same frames in the walk cycle.
+  const sway = action === "attack" ? 0 : .016*sin(phase);
+  const pitch = sway + dir*(prep*.12-recoil*.076)*(walking ? .75 : 1);
   const offset = walking ? 7-6*cos(phase*r.legs.length) : attack ? prep*32-recoil*3 : 3*sin(phase);
-  const root: Point = [r.origin[0]+scale*dir*(recoil*28-prep*17),r.origin[1]+offset*scale];
+  const base: Point = [r.origin[0],r.origin[1]+offset*scale];
+  const root: Point = [base[0]+scale*dir*(recoil*28-prep*17)*(walking ? .36 : 1),base[1]];
   const anchor = (p: Point) => move(p,r.origin,root,pitch);
   const legs = r.legs.map((l,j) => {
     const t = (cycle + j/r.legs.length)%1;
@@ -87,6 +97,8 @@ export function pose(r: Rig, action: Motion, frame: number) {
     const dx = walking ? stride*(smooth(u)-t-(1-1/r.legs.length)/2) : 0;
     const lift = walking && u < 1 ? r.lift*sin(PI*u)**2 : 0;
     const foot: Point = [l.ankle[0]+dx,l.ankle[1]-lift];
+    // Hips ride the torso so the thigh stays on the body; feet keep the gait path and IK re-solves the knee.
+    // During a plain walk root=base and pitch=sway, so this is the same hip as the gait alone.
     const hip = anchor(l.hip);
     // Solve the two links, retaining the bend side. The connector covers piston travel at full reach.
     const a = length(l.hip,l.knee), b = length(l.knee,l.ankle);
@@ -99,7 +111,7 @@ export function pose(r: Rig, action: Motion, frame: number) {
   });
   const arms = r.arms.map((a,j) => {
     const shoulder = anchor(a.shoulder);
-    const swing = (j%2 ? 1 : -1)*(attack ? 0 : walking ? .19 : .032)*sin(phase);
+    const swing = (j%2 ? 1 : -1)*(walking ? .19 : attack ? 0 : .032)*sin(phase);
     const upper = pitch+swing+dir*(prep*.42-recoil*.27);
     const elbow = move(a.elbow,a.shoulder,shoulder,upper);
     return {shoulder,elbow,upper,lower:upper+dir*(-prep*.35+recoil*.65)};
