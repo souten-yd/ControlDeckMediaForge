@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { parseRig, pose, count, actions } from "../frontend/src/game2d-rig.ts";
+import { walks, attacks, release, parseRig, pose, count, actions } from "../frontend/src/game2d-rig.ts";
 
 const mask = "M0 0L10 0L10 10Z";
 const leg = { hip:[34,26], knee:[18,50], ankle:[38,78], upper:mask, lower:mask, foot:mask, behind:false };
@@ -40,9 +40,26 @@ test("idle and attack hold feet still, including the release and recovery", () =
   for (const a of actions) for(let i=0;i<count;i++){
     const p=pose(rig,a,i);
     for(const v of p.legs) {
-      if(a!=="walk") assert.deepEqual(v.foot,leg.ankle);
+      if(!walks(a)) assert.deepEqual(v.foot,leg.ankle);
       assert.ok([...v.knee,v.upper,v.lower].every(Number.isFinite));
     }
   }
   assert.deepEqual(pose(rig,"attack",0),pose(rig,"attack",15));
+});
+
+test("moving attacks preserve the full leg pose and blend at the walk boundaries", () => {
+  assert.ok(attacks("walkAttack") && walks("walkAttack"));
+  for (const n of [2, 4]) for (const step of [-2, 2]) {
+    const r = parse({ ...fixture, step, legs: Array(n).fill(leg) });
+    for (let i = 0; i < count; i++) {
+      const walk = pose(r, "walk", i);
+      const moving = pose(r, "walkAttack", i);
+      assert.deepEqual(moving.legs, walk.legs);
+      if (i === 0 || i === count - 1) assert.deepEqual(moving, walk);
+      if (i === release) {
+        assert.equal(moving.power, 1);
+        assert.notDeepEqual(moving.arms, walk.arms);
+      }
+    }
+  }
 });
