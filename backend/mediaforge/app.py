@@ -8,6 +8,7 @@ import logging
 from io import BytesIO
 import json
 import os
+import secrets as token_source
 import shutil
 import sys
 import time
@@ -104,6 +105,8 @@ from .host.files import GrantContentTooLarge, commit_file, read_grant, require_g
 from .host.jobs import HostExecution, ProgressGate
 from .jobs import JobManager, ProfileResolutionError
 from .m5_companion import profile_documents as m5_profile_documents
+from .local_admin import LOCAL_ADMIN_TOKEN_NAME, LocalAdminToken
+from .model_recommendations import recommendation_for, recommendation_of
 from .model_evaluator import H3ModelEvaluator, unmeasured_lora_bases
 from .model_viewer import ModelViewerError, ModelViewerSession
 from .models.adapters import NATIVE_VULKAN_ADAPTERS, runtime_installed, with_runtime_availability
@@ -472,6 +475,7 @@ def create_app(
         if resolved.model_catalog_manifest is not None
         else None
     )
+    local_admin_token = LocalAdminToken(resolved.data_dir / "secrets" / LOCAL_ADMIN_TOKEN_NAME)
     dependency_tasks: set[asyncio.Task[None]] = set()
 
     def pending_lora_base_ids() -> list[str]:
@@ -573,6 +577,7 @@ def create_app(
         scene_workspace.initialize()
         material_previews.initialize()
         standalone_scene_backups.initialize()
+        local_admin_token.ensure()
         await manager.start()
         sprite_workspace.recover()
         await scene_recipe_jobs.start()
@@ -787,6 +792,14 @@ def create_app(
             "installed": item.installed,
             "healthy": with_runtime_availability((item,), vulkan_root=resolved.native_vulkan_runtime_root)[0].healthy,
             "measured_vram_bytes": item.measured_vram_bytes,
+            # 評価（実測）前でも使えるか。healthy とは別の条件（貸し借り・VRAM の見積もりは
+            # healthy を読むので意味を変えない）。画面は「評価前（未計測）」と出す。
+            "usable_unevaluated": item.usable_unevaluated,
+            # おすすめの印・理由・商用可否（台帳 → 評価に合格、の順。商用可否は別の欄）。
+            "recommendation": recommendation_of(item),
+            "evaluation": "unmeasured" if item.usable_unevaluated else (
+                "measured" if item.measurement_confidence == "measured" else "unknown"
+            ),
             "measured_runtime_sec": item.measured_runtime_sec,
             "measurement_confidence": item.measurement_confidence,
             # LoRA は「使えるモデル」ではない。画面が本体と混ぜて出さないよう、
@@ -905,15 +918,13 @@ def create_app(
         except ModelRegistryError:
             return {"state": "unavailable", "reason": "model_registry_invalid", "local_only": True}
         if any(
-            item.state.value == "available" and item.installed and item.healthy
-            and capability in item.capabilities
+            item.installed and item.selectable and capability in item.capabilities
             for item in models
         ):
             confidence = next(
                 item.measurement_confidence
                 for item in models
-                if item.state.value == "available" and item.installed and item.healthy
-                and capability in item.capabilities
+                if item.installed and item.selectable and capability in item.capabilities
             )
             return {"state": "available", "implementation": "local", "confidence": confidence, "local_only": True}
         if any(item.state.value == "available" and capability in item.capabilities for item in models):
@@ -1195,6 +1206,100 @@ def create_app(
             "fallback": "none",
         }
 
+    def require_local_admin(request: Request) -> None:
+        """同じ機械・同じ利用者の CLI だけが通れる口の門。
+
+        ControlDeck の中継も 127.0.0.1 から来るので、接続元が loopback なだけでは
+        足りない。data dir の secrets/ にある 0600 の鍵ファイルを読めること
+        （= このサービスを動かしている利用者であること）を要る。
+        既存の Host 認証は触らない・弱めない。
+        """
+        client = request.client.host if request.client else ""
+        host_name = urlsplit(f"//{request.headers.get('host', '')}").hostname
+        authorization = request.headers.get("authorization", "")
+        presented = authorization[7:].strip() if authorization.lower().startswith("bearer ") else ""
+        if (
+            client not in {"127.0.0.1", "::1", "localhost", "testclient"}
+            or host_name not in {"127.0.0.1", "::1", "localhost", "testserver"}
+            or not local_admin_token.matches(presented)
+        ):
+            raise HTTPException(status_code=403, detail={"code": "local_admin_required"})
+
+    @app.post("/local/v1/models/evaluate", include_in_schema=False)
+    async def local_model_evaluate(request: Request) -> dict[str, Any]:
+        """`./mf.sh models evaluate` が稼働中のサーバーへ評価を頼む口。
+
+        評価の実行はサーバー自身の評価部品（画面の「評価」と同じ）が行う。CLI 側で別
+        process が data dir を開くと、起動時の整理（実行中 job の失敗化）が走るため。
+        Host の貸し出し（lease）を要る評価（動画・H3）はこの口では受けない。画面から行う。
+        """
+        require_local_admin(request)
+        if model_evaluations is None:
+            raise HTTPException(status_code=503, detail={"code": "model_runtime_unavailable"})
+        try:
+            payload = await request.json()
+        except ValueError:
+            payload = None
+        if not isinstance(payload, dict) or set(payload) != {"model_id"} or not isinstance(payload["model_id"], str):
+            raise HTTPException(status_code=422, detail={"code": "invalid_request"})
+        model_id = payload["model_id"]
+        check = getattr(model_evaluations, "evaluates_without_host_lease", None)
+        if check is None or not check(model_id):
+            raise HTTPException(status_code=422, detail={
+                "code": "local_evaluation_unsupported",
+                "message": "この評価は ControlDeck の GPU 貸し出しを要る（または評価できない）ため、画面の「評価」から行ってください",
+            })
+        identity = HostIdentity(
+            authorization="", addon_id="media-forge", subject="local-cli", expires_at=0,
+            granted_capabilities=frozenset({"jobs.write", "resources.acquire"}),
+        )
+        try:
+            operation = model_evaluations.evaluate(model_id, identity)
+        except ModelOperationError as exc:
+            raise HTTPException(status_code=422, detail={"code": exc.code, "message": str(exc)[:300]}) from exc
+        session_events.publish("model_operations")
+        return {"operation": operation.model_dump(mode="json")}
+
+    @app.post("/local/v1/models/import", include_in_schema=False)
+    async def local_model_import(request: Request) -> dict[str, Any]:
+        """`./mf.sh models import --accept-license` が稼働中のサーバーへ取り込みを頼む口。
+
+        resolve・一覧への登録・取得の開始を、サーバー自身の部品（画面の RPC と同じ
+        CustomModelCatalog / ModelOperationManager / Store）で行う。CLI が別 process で
+        Store を開くと、起動時の整理が稼働中の job を失敗にするため。取得の終わりは待たず、
+        operation の id を返す（CLI は /local/v1/models/operations/{id} で追う）。
+        """
+        require_local_admin(request)
+        try:
+            payload = await request.json()
+        except ValueError:
+            payload = None
+        if (
+            not isinstance(payload, dict)
+            or set(payload) - {"ref", "name"} or not isinstance(payload.get("ref"), str)
+            or not isinstance(payload.get("name", ""), str)
+        ):
+            raise HTTPException(status_code=422, detail={"code": "invalid_request"})
+        from .models_import_cli import Importer
+
+        importer = Importer(
+            resolved, custom=custom_models, store=store, operations=model_operations,
+        ) if model_operations is not None else None
+        if importer is None:
+            raise HTTPException(status_code=503, detail={"code": "model_runtime_unavailable"})
+        outcome = await importer.begin_one(payload["ref"], accept=True, name=str(payload.get("name", "")))
+        session_events.publish("model_catalog")
+        return {"outcome": outcome.document()}
+
+    @app.get("/local/v1/models/operations/{operation_id}", include_in_schema=False)
+    async def local_model_operation(operation_id: str, request: Request) -> dict[str, Any]:
+        require_local_admin(request)
+        try:
+            operation = store.get_model_operation(operation_id)
+        except (KeyError, ValueError) as exc:
+            raise HTTPException(status_code=404, detail={"code": "model_operation_not_found"}) from exc
+        return {"operation": operation.model_dump(mode="json")}
+
     @app.post("/test/health")
     async def set_health(update: HealthUpdate) -> dict[str, Any]:
         if os.environ.get("MEDIA_FORGE_ENABLE_TEST_ENDPOINTS") != "1":
@@ -1271,7 +1376,7 @@ def create_app(
         return {
             normalize_base_model(item.base_model)
             for item in models
-            if item.installed and item.healthy and not item.is_lora and item.base_model
+            if item.installed and item.selectable and not item.is_lora and item.base_model
         } - {""}
 
     def annotate_candidates(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -1305,6 +1410,10 @@ def create_app(
                     else "listed" if _has(listed, row["repo_id"]) else None
                 ),
                 "usability": candidate_usability(row, families),
+                "recommendation": recommendation_for(
+                    str(row["repo_id"]),
+                    license_commercial_use=str(row.get("commercial_use") or "check"),
+                ),
             }
             for row in rows
         ]
@@ -1529,7 +1638,8 @@ def create_app(
 
         状態はここで決める。画面で組み立てると、同じ判断が 2 か所に分かれる。
           ready       そのまま使える
-          needs_check 入っているが、使う前に評価（1 回走らせて測る）が要る
+          ready_unevaluated 使える。評価（実測）はまだで、安全側の見積もりで走る
+          needs_check 入っているが、使えない（healthy でも評価前でもない）
           needs_base  LoRA。載せる土台がまだ手元に無い（系統は製品が扱える）
           stored      保存だけ。いまの製品では動かせない
           not_installed 一覧にはあるが、まだ落としていない（取り込みの失敗・取り消し）
@@ -1553,7 +1663,7 @@ def create_app(
         bases: dict[str, list[str]] = {}
         for item in models:
             family = normalize_base_model(item.base_model)
-            if family and item.installed and item.healthy and item.asset_kind == "model":
+            if family and item.installed and item.selectable and item.asset_kind == "model":
                 bases.setdefault(family, []).append(names.get(item.model_id, item.model_id))
         can_evaluate = set(
             model_evaluations.available_model_ids() if model_evaluations is not None else []
@@ -1576,6 +1686,9 @@ def create_app(
                 )
             elif item.state.value == "available" and item.healthy:
                 usable = "ready"
+            elif item.usable_unevaluated:
+                # 評価前でも使える。評価は計測と品質の確認で、通らなくても止めない。
+                usable = "ready_unevaluated"
             else:
                 usable = "needs_check"
             catalog = entry.get("catalog") if isinstance(entry.get("catalog"), dict) else {}
@@ -1589,6 +1702,10 @@ def create_app(
                 "trigger_words": list(item.trigger_words),
                 "installed": item.installed,
                 "usable": usable,
+                "recommendation": recommendation_of(item),
+                "evaluation": "unmeasured" if item.usable_unevaluated else (
+                    "measured" if item.measurement_confidence == "measured" else "unknown"
+                ),
                 "size_bytes": int(catalog.get("approx_download_bytes") or 0),
                 "source": str(source.get("kind") or ""),
                 "license": item.license,
@@ -1647,7 +1764,7 @@ def create_app(
             return fallback
         usable = [
             item for item in models
-            if item.state.value == "available" and item.installed and item.healthy
+            if item.installed and item.selectable
             and "image.text_to_image" in item.capabilities
         ]
         if not usable:

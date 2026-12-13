@@ -1,6 +1,6 @@
 """Civitai / Hugging Face のモデル・LoRA を取り込むコマンド（サーバー不要）。
 
-  ./mf.sh models import REF [REF ...] [--accept-license] [--data-dir DIR] [--json] [--name NAME]
+  ./mf.sh models import REF [REF ...] [--accept-license] [--data-dir DIR] [--json] [--name NAME] [--url URL] [--direct]
 
 REF は次のどれか。
   civitai/<model_id>             最新の版            civitai/<model_id>@<version_id>   版を指定
@@ -9,7 +9,9 @@ REF は次のどれか。
 
 既定は dry-run（解決した名前・系統・ライセンス・大きさを表示するだけで何も書かない）。
 `--accept-license` を付けたときだけ、表示したライセンス文字列をそのまま承諾として渡して、
-一覧へ登録して重みを取得する。手順は画面の RPC（models.custom.resolve → add → models.install）と
+一覧へ登録して重みを取得する。取り込みは稼働中のサーバーへ頼む（POST /local/v1/models/import。別 process が
+data dir の Store を開くと、起動時の整理が稼働中の job を失敗にするため）。サーバーが応答しない隔離 data dir
+だけ --direct で別 process に取り込める（応答するなら断る）。手順は画面の RPC（models.custom.resolve → add → models.install）と
 同じ部品を使う。鍵は CredentialStore（環境変数が先・無ければ secrets/）から読み、値は出力しない。
 """
 
@@ -21,6 +23,7 @@ import json
 import os
 import re
 import sys
+import time
 from functools import cached_property
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -31,6 +34,8 @@ import httpx
 
 from .config import Settings
 from .credentials import CredentialStore
+from .local_admin import read_local_admin_token
+from .local_client import BackendError, LocalServerClient, default_url, is_loopback, server_is_alive
 from .custom_models import MAX_CUSTOM_MODELS, MAX_DOWNLOAD_BYTES, CustomModelCatalog, CustomModelError, CustomModelResolution
 from .model_manager import ModelOperationManager
 from .models import (
@@ -39,6 +44,7 @@ from .models import (
     ModelRegistry,
     ModelRegistryError,
 )
+from .model_recommendations import recommendation_for
 from .models.generation_defaults import normalize_base_model
 from .store import Store
 
@@ -121,6 +127,11 @@ def _summary(resolution: CustomModelResolution) -> dict[str, Any]:
         "within_download_cap": resolution.within_download_cap,
         "usable_for_generation": resolution.usable_for_generation,
         "warnings": list(resolution.warnings),
+        # おすすめの印（台帳）。商用可否は別の欄として必ず付ける。
+        "recommendation": recommendation_for(
+            resolution.repo_id, license_commercial_use=str(resolution.commercial_use or "check")
+        ),
+        "commercial_use": str(resolution.commercial_use or "check"),
     }
 
 
@@ -132,18 +143,27 @@ class Importer:
         transport: httpx.AsyncBaseTransport | None = None,
         poll_sec: float = 0.5,
         progress: Any = None,
+        custom: CustomModelCatalog | None = None,
+        store: Store | None = None,
+        operations: ModelOperationManager | None = None,
     ):
+        """custom / store / operations は、稼働中のサーバーが自分の部品を渡すときだけ使う。
+        サーバーの中で動かすと、別 process で Store を開かずに済む（起動時の整理が走らない）。"""
         self.settings = settings
         self.poll_sec = poll_sec
         self.progress = progress or (lambda _text: None)
         self.credentials = CredentialStore(settings.data_dir / "secrets")
-        self.custom = CustomModelCatalog(
+        self.custom = custom or CustomModelCatalog(
             settings.data_dir / "custom-models.json",
             transport=transport,
             max_download_bytes=MAX_DOWNLOAD_BYTES,
             credentials=self.credentials,
         )
         self.transport = transport
+        if store is not None:
+            self.__dict__["store"] = store
+        if operations is not None:
+            self.__dict__["operations"] = operations
 
     # 取り込むときだけ作る（dry-run は data dir に何も書かない）。
     @cached_property
@@ -176,6 +196,10 @@ class Importer:
             extra_models=extra_models, extra_catalog=extra_catalog, measurements=measurements,
         ).all())
 
+    def models(self) -> list[Any]:
+        """導入状態を含む一覧（読むだけ。`models evaluate` も同じ判断を使う）。"""
+        return self._models()
+
     def installed_families(self) -> set[str]:
         try:
             models = self._models()
@@ -184,7 +208,7 @@ class Importer:
         return {
             normalize_base_model(item.base_model)
             for item in models
-            if item.installed and item.healthy and not item.is_lora and item.base_model
+            if item.installed and item.selectable and not item.is_lora and item.base_model
         } - {""}
 
     def is_installed(self, model_id: str) -> bool:
@@ -194,19 +218,26 @@ class Importer:
             return False
 
     async def import_one(self, text: str, *, accept: bool, name: str = "") -> Outcome:
+        return await self._guarded(text, accept=accept, name=name, wait=True)
+
+    async def begin_one(self, text: str, *, accept: bool, name: str = "") -> Outcome:
+        """取得を始めるところまで。終わりは待たない（status=started の detail.operation_id を呼び側が追う）。"""
+        return await self._guarded(text, accept=accept, name=name, wait=False)
+
+    async def _guarded(self, text: str, *, accept: bool, name: str, wait: bool) -> Outcome:
         try:
             ref = parse_ref(text)
         except RefError as exc:
             return Outcome(text, "failed", code="ref_invalid", message=str(exc))
         try:
-            return await self._import(text, ref, accept=accept, name=name)
+            return await self._import(text, ref, accept=accept, name=name, wait=wait)
         except (CustomModelError, ModelOperationError) as exc:
             return Outcome(text, "failed", ref.repo_id, code=getattr(exc, "code", "error"), message=str(exc)[:300])
         except (httpx.HTTPError, OSError, ValueError, ModelRegistryError) as exc:
             # 例外の文には鍵が入り得る経路が無いが、長さは切る。
             return Outcome(text, "failed", ref.repo_id, code="import_failed", message=str(exc)[:300])
 
-    async def _import(self, text: str, ref: Ref, *, accept: bool, name: str) -> Outcome:
+    async def _import(self, text: str, ref: Ref, *, accept: bool, name: str, wait: bool = True) -> Outcome:
         resolution = await self.custom.resolve_source(ref.source, ref.repo_id, ref.revision)
         detail = _summary(resolution)
         if resolution.runtime_adapter == "lora.diffusers":
@@ -259,6 +290,9 @@ class Importer:
             if exc.code == "model_already_installed":
                 return Outcome(text, "already_installed", resolution.repo_id, detail)
             raise
+        if not wait:
+            detail["operation_id"] = operation.id
+            return Outcome(text, "started", resolution.repo_id, detail)
         last = None
         while True:
             current = self.store.get_model_operation(operation.id)
@@ -297,7 +331,21 @@ def build_settings(data_dir: str | None) -> Settings:
 async def run(
     refs: list[str], *, accept: bool, settings: Settings, name: str = "",
     transport: httpx.AsyncBaseTransport | None = None, poll_sec: float = 0.5, progress: Any = None,
+    url: str | None = None, direct: bool = False,
+    server_transport: httpx.AsyncBaseTransport | None = None, timeout_sec: float = 3600.0,
 ) -> list[Outcome]:
+    """dry-run は data dir を開かずに調べるだけ。取り込み（accept）は、稼働中のサーバーへ頼む
+    （別 process が Store を開くと、起動時の整理が稼働中の job を失敗にするため）。
+    --direct は、サーバーが応答しない隔離 data dir 専用（応答するなら断る）。"""
+    if accept and not direct:
+        return await _run_on_server(
+            refs, settings=settings, name=name, url=url or default_url(), poll_sec=poll_sec,
+            progress=progress or (lambda _text: None), transport=server_transport, timeout_sec=timeout_sec,
+        )
+    if accept and direct and await server_is_alive(url or default_url(), server_transport):
+        return [Outcome(text, "failed", code="server_running",
+                        message="サーバーが応答しています。--direct は稼働中の data dir に使えません（--direct を外してください）")
+                for text in refs]
     importer = Importer(settings, transport=transport, poll_sec=poll_sec, progress=progress)
     results: list[Outcome] = []
     for text in refs:
@@ -307,6 +355,77 @@ async def run(
         except Exception as exc:  # noqa: BLE001 - 件ごとの隔離境界
             results.append(Outcome(text, "failed", code="unexpected", message=type(exc).__name__))
     return results
+
+
+_OUTCOME_KEYS = {"ref", "status", "repo_id", "code", "message"}
+
+
+def _outcome_from(document: dict[str, Any]) -> Outcome:
+    return Outcome(
+        str(document.get("ref", "")), str(document.get("status", "failed")), str(document.get("repo_id", "")),
+        {key: value for key, value in document.items() if key not in _OUTCOME_KEYS},
+        str(document.get("code", "")), str(document.get("message", "")),
+    )
+
+
+async def _run_on_server(
+    refs: list[str], *, settings: Settings, name: str, url: str, poll_sec: float, progress: Any,
+    transport: httpx.AsyncBaseTransport | None, timeout_sec: float,
+) -> list[Outcome]:
+    token = read_local_admin_token(settings.data_dir)
+    if not token:
+        return [Outcome(text, "failed", code="local_admin_token_missing",
+                        message="サーバーの鍵ファイルを読めません（サーバーが未起動・別の利用者・別の data dir）。"
+                                "サーバーを止めた隔離 data dir なら --direct を使えます")
+                for text in refs]
+    server = LocalServerClient(url, token, transport=transport)
+    results: list[Outcome] = []
+    try:
+        for text in refs:
+            try:
+                answer = await server.call("POST", "/local/v1/models/import", json={"ref": text, "name": name})
+                outcome = _outcome_from(answer["outcome"])
+                if outcome.status == "started":
+                    outcome = await _follow(server, outcome, poll_sec=poll_sec, progress=progress, timeout_sec=timeout_sec)
+                results.append(outcome)
+            except BackendError as exc:
+                results.append(Outcome(text, "failed", code=exc.code, message=str(exc)))
+                if exc.code in {"server_unreachable", "local_admin_denied"}:
+                    # 残りも同じ理由で落ちる。
+                    results.extend(Outcome(rest, "failed", code=exc.code, message=str(exc))
+                                   for rest in refs[len(results):])
+                    break
+    finally:
+        await server.close()
+    return results
+
+
+async def _follow(server: LocalServerClient, outcome: Outcome, *, poll_sec: float, progress: Any,
+                  timeout_sec: float) -> Outcome:
+    operation_id = str(outcome.detail.get("operation_id", ""))
+    deadline = time.monotonic() + timeout_sec
+    last = None
+    while True:
+        current = (await server.call("GET", f"/local/v1/models/operations/{operation_id}"))["operation"]
+        observed = (current["state"], current["bytes_done"])
+        if observed != last:
+            progress(f"{outcome.repo_id} {current['state']} {current['bytes_done']}/{current['bytes_total']}")
+            last = observed
+        if current["state"] in {"ready", "failed", "canceled"}:
+            break
+        if time.monotonic() > deadline:
+            return Outcome(outcome.ref, "failed", outcome.repo_id, outcome.detail, "import_wait_timeout",
+                           f"{timeout_sec:.0f} 秒待ちましたが終わっていません（サーバー側では続いています）")
+        await asyncio.sleep(poll_sec)
+    outcome.detail["operation_state"] = current["state"]
+    if current["state"] != "ready":
+        return Outcome(outcome.ref, "failed", outcome.repo_id, outcome.detail,
+                       str(current.get("error_code") or "model_download_failed"),
+                       str(current.get("error_message") or "")[:300])
+    return Outcome(outcome.ref, "imported", outcome.repo_id, outcome.detail)
+
+
+_COMMERCIAL_TEXT = {"allowed": "生成画像の商用可", "not_allowed": "非商用", "check": "要確認（配布元の条件を確かめる）"}
 
 
 def _gib(size: int) -> str:
@@ -325,6 +444,11 @@ def _text(outcome: Outcome) -> str:
             f"  大きさ: {_gib(int(detail.get('total_bytes', 0)))}"
         )
         lines.append(f"  ライセンス: {detail.get('license')}")
+        recommendation = detail.get("recommendation") or {}
+        if recommendation.get("level") in {"recommended", "not_recommended"}:
+            mark = "おすすめ" if recommendation["level"] == "recommended" else "おすすめしない"
+            lines.append(f"  {mark}: {recommendation.get('reason')}")
+        lines.append(f"  商用: {_COMMERCIAL_TEXT.get(detail.get('commercial_use'), '要確認')}")
         lines.append(f"  {detail.get('license_notice')}")
         for warning in detail.get("warnings", []):
             lines.append(f"  注意: {warning}")
@@ -338,7 +462,7 @@ def _text(outcome: Outcome) -> str:
 
 
 def main(argv: list[str] | None = None, *, transport: httpx.AsyncBaseTransport | None = None,
-         poll_sec: float = 0.5) -> int:
+         poll_sec: float = 0.5, server_transport: httpx.AsyncBaseTransport | None = None) -> int:
     parser = argparse.ArgumentParser(prog="mf.sh models import", description="Civitai / Hugging Face のモデル・LoRA を取り込む")
     parser.add_argument("refs", nargs="+", help="civitai/<id>[@<version>]・URL・<owner>/<repo>[@<rev>]")
     parser.add_argument("--accept-license", action="store_true",
@@ -346,7 +470,13 @@ def main(argv: list[str] | None = None, *, transport: httpx.AsyncBaseTransport |
     parser.add_argument("--data-dir", default=None, help="data dir（既定は serve と同じ解決）")
     parser.add_argument("--json", action="store_true", dest="as_json", help="機械向けの出力")
     parser.add_argument("--name", default="", help="表示名（参照が 1 件のときだけ）")
+    parser.add_argument("--url", default=default_url(), help="稼働中のサーバー（loopback のみ。取り込みはここへ頼む）")
+    parser.add_argument("--direct", action="store_true",
+                        help="サーバーを介さず別 process で取り込む（サーバーが止まっている隔離 data dir 用）")
+    parser.add_argument("--timeout", type=float, default=3600.0, help="1 件あたりの待ち時間（秒）")
     args = parser.parse_args(argv)
+    if not is_loopback(args.url):
+        parser.error("--url は loopback（127.0.0.1・localhost）だけです")
     if args.name and len(args.refs) != 1:
         parser.error("--name は参照が 1 件のときだけ使えます")
     settings = build_settings(args.data_dir)
@@ -354,6 +484,7 @@ def main(argv: list[str] | None = None, *, transport: httpx.AsyncBaseTransport |
     results = asyncio.run(run(
         args.refs, accept=args.accept_license, settings=settings, name=args.name,
         transport=transport, poll_sec=poll_sec, progress=progress,
+        url=args.url, direct=args.direct, server_transport=server_transport, timeout_sec=args.timeout,
     ))
     failed = sum(1 for item in results if item.status == "failed")
     skipped = sum(1 for item in results if item.status == "skipped")

@@ -12,6 +12,7 @@ from urllib.parse import quote
 
 import httpx
 
+from .model_recommendations import recommendation_of
 from .credentials import CredentialStore, token_for
 from .custom_models import MAX_DOWNLOAD_BYTES, CustomModelCatalog
 from .models import (
@@ -603,6 +604,8 @@ class ModelOperationManager:
             "capabilities": list(model.capabilities),
             "weights_hash": model.weights_hash,
             "measurement_confidence": model.measurement_confidence,
+            "usable_unevaluated": model.usable_unevaluated,
+            "recommendation": recommendation_of(model),
             "measured_vram_bytes": model.measured_vram_bytes,
             "measured_runtime_sec": model.measured_runtime_sec,
         }

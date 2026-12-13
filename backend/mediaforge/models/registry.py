@@ -61,6 +61,15 @@ _DOMAINS = {"general", "anime", "illustration", "photoreal", "game2d", "poster",
 _MEDIA_TYPES = {"image", "video", "audio_video"}
 
 
+# 実測の無い取り込みモデルの見積もり（ModelDescriptor.with_safe_estimates）。
+# 重みの合計の 6 割 + 活性化の分。cpu_offload では実際の山はもっと低いので、多めに申告する。
+UNEVALUATED_MIN_PEAK_BYTES = 6 * 1024**3
+UNEVALUATED_PEAK_RATIO = 0.6
+UNEVALUATED_ACTIVATION_BYTES = 3 * 1024**3
+UNEVALUATED_HEADROOM_BYTES = 1024**3
+UNEVALUATED_RUNTIME_SEC = 120.0
+
+
 class ModelRegistryError(RuntimeError):
     pass
 
@@ -194,6 +203,52 @@ class ModelDescriptor:
             return None
         return max(self.execution_peak_vram_bytes or 0, self.cold_load_peak_vram_bytes or 0) + (
             self.headroom_vram_bytes or 0
+        )
+
+    @property
+    def usable_unevaluated(self) -> bool:
+        """評価（実測）の前でも、生成に使ってよい取り込みモデルか。
+
+        `healthy`（= 導入済みで state が available）とは別の条件にしてある。healthy は
+        貸し借り・VRAM の見積もりなど他の判断が「実測がある」前提で読むので、意味を変えない。
+        利用者が自分で取り込んだ（family=custom）diffusers 系の画像モデル・LoRA で、重みが揃って
+        いて、まだ実測が無いものだけ。出荷 manifest の experimental は対象にしない。
+        """
+        return (
+            self.state == ModelState.EXPERIMENTAL
+            and self.installed
+            and self.local_path is not None
+            and self.family == "custom"
+            and self.measurement_confidence != "measured"
+            and (self.runtime_adapter.startswith("diffusers.") or self.runtime_adapter == "lora.diffusers")
+        )
+
+    @property
+    def selectable(self) -> bool:
+        """生成の選択肢に出してよいか（実測済みで健全、または評価前でも使ってよい）。"""
+        return (self.state == ModelState.AVAILABLE and self.healthy) or self.usable_unevaluated
+
+    def with_safe_estimates(self) -> "ModelDescriptor":
+        """実測が無いモデルに、安全側の見積もりを与えた写しを返す（実測済みはそのまま）。
+
+        見積もりが無いと貸し借り（Host lease）の申告ができず、足りない量で走ると OOM になる。
+        重みの合計から多めに見積もり（確保が多いぶんには LLM が退くだけ）、置き場は GPU に
+        全部載せずに必要な部品だけ載せる cpu_offload にする。confidence は low のままで、
+        評価（`./mf.sh models evaluate`）で実測に置き換わる。
+        """
+        if not self.usable_unevaluated or self.measured_vram_bytes is not None:
+            return self
+        total = sum(item.size_bytes for item in self.weights)
+        peak = max(UNEVALUATED_MIN_PEAK_BYTES, int(total * UNEVALUATED_PEAK_RATIO) + UNEVALUATED_ACTIVATION_BYTES)
+        return replace(
+            self,
+            resident_vram_bytes=0,
+            execution_peak_vram_bytes=peak,
+            cold_load_peak_vram_bytes=peak,
+            headroom_vram_bytes=UNEVALUATED_HEADROOM_BYTES,
+            measured_runtime_sec=UNEVALUATED_RUNTIME_SEC,
+            measurement_confidence="low",
+            device_mode="cpu_offload" if self.device_mode == "full_device" else self.device_mode,
         )
 
     @property

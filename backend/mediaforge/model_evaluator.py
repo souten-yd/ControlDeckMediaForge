@@ -281,6 +281,14 @@ class H3ModelEvaluator:
             found.append(model.model_id)
         return found
 
+    def evaluates_without_host_lease(self, model_id: str) -> bool:
+        """Host の貸し出しを取らず、普段の画像ワーカーで測れるモデルか（評価できるものに限る）。
+
+        ローカルの CLI が稼働中のサーバーへ頼める評価は、この種類だけ。動画・H3 の評価は
+        ControlDeck の lease と短命の資格が要るので、画面から行う。
+        """
+        return model_id in {model.model_id for model in self._image_candidates()}
+
     @staticmethod
     def _runs_as_image_evaluation(model: ModelDescriptor) -> bool:
         """普段の生成ワーカーで測るモデルか。

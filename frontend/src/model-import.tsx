@@ -20,7 +20,9 @@ type Source = "civitai" | "huggingface";
 type Kind = "checkpoint" | "lora" | "vae" | "embedding";
 type Commercial = "allowed" | "not_allowed" | "check";
 
+interface Recommendation { level: "recommended" | "not_recommended" | "none"; source: string; reason: string; commercial_use: Commercial }
 interface Candidate {
+  recommendation?: Recommendation;
   repo_id: string; display_name: string; author: string; weight_bytes: number; revision: string; base_model: string;
   model_type: string; trigger_words: string[]; nsfw: boolean; commercial_use: Commercial; preview_images: string[];
   page_url: string; license: string; usability: string; catalog_state: "installed" | "listed" | null;
@@ -36,8 +38,9 @@ interface Operation {
   error_code: string | null; cancel_requested: boolean;
 }
 interface LibraryItem {
+  recommendation?: Recommendation;
   model_id: string; display_name: string; kind: string; base_model: string; family: string; trigger_words: string[];
-  installed: boolean; usable: "ready" | "needs_check" | "needs_base" | "stored" | "not_installed"; size_bytes: number;
+  installed: boolean; usable: "ready" | "ready_unevaluated" | "needs_check" | "needs_base" | "stored" | "not_installed"; size_bytes: number;
   source: string; license: string; can_evaluate: boolean; license_acceptance_id: string | null; fits?: string[]; default_weight?: number;
 }
 interface Failure { code?: string; message?: string }
@@ -183,6 +186,21 @@ function KeyField({ source, onSaved, prompt }: { source: Source; onSaved?: () =>
 }
 
 /* ── 印 ───────────────────────────────────────────────────────────────── */
+/** おすすめの印と理由。商用可否は別の欄（CommercialBadge）として並べる。非商用を「おすすめ」だけで出さない。 */
+function RecommendationLine({ value }: { value?: Recommendation }) {
+  if (!value || value.level === "none") return null;
+  const good = value.level === "recommended";
+  return (
+    <p className="mimp-recommendation" data-mimp-recommendation={value.level}>
+      <Badge tone={good ? "ok" : "warn"}>{t(good ? "mimp.reco.recommended" : "mimp.reco.not_recommended")}</Badge>
+      <span>{value.reason}</span>
+    </p>
+  );
+}
+/** 商用可否。おすすめ（台帳）の値が分かっていればそれを、なければ配布元の表記を使う。 */
+function effectiveCommercial(value: Commercial, recommendation?: Recommendation): Commercial {
+  return recommendation && recommendation.commercial_use !== "check" ? recommendation.commercial_use : value;
+}
 function CommercialBadge({ value, license }: { value: Commercial; license?: string }) {
   const name = license && !/[぀-ヿ㐀-鿿]/.test(license) && license !== "unknown" ? license : "";
   const label = t(`mimp.commercial.${value}`);
@@ -194,11 +212,11 @@ function CommercialBadge({ value, license }: { value: Commercial; license?: stri
     </span>
   );
 }
-const HAVE_KEYS = new Set(["ready", "needs_base", "stored"]);
-const USABILITY_TONE: Record<string, "ok" | "warn" | undefined> = { ready: "ok", needs_base: "warn", manual_base: "warn", needs_check: "warn", not_installed: "warn" };
+const HAVE_KEYS = new Set(["ready", "ready_unevaluated", "needs_base", "stored"]);
+const USABILITY_TONE: Record<string, "ok" | "warn" | undefined> = { ready: "ok", ready_unevaluated: "ok", needs_base: "warn", manual_base: "warn", needs_check: "warn", not_installed: "warn" };
 /** have: もう入っているものの行（「取り込めば…」ではなく、いまどうなっているかを言う）。 */
 function UsabilityLine({ state, base, detail, have }: { state: string; base?: string; detail?: string; have?: boolean }) {
-  const key = ["ready", "needs_base", "manual_base", "stored", "check", "needs_check", "not_installed"].includes(state) ? state : "check";
+  const key = ["ready", "ready_unevaluated", "needs_base", "manual_base", "stored", "check", "needs_check", "not_installed"].includes(state) ? state : "check";
   return (
     <p className="mimp-usability" data-mimp-usability={key}>
       <Badge tone={USABILITY_TONE[key]}>{t(`mimp.use.${key}`)}</Badge>
@@ -439,8 +457,9 @@ function CandidateCard({ candidate, source, onImport }: { candidate: Candidate; 
           {candidate.base_model && <span data-mimp-base><Badge>{candidate.base_model}</Badge></span>}
           {candidate.weight_bytes > 0 && <span data-mimp-size><Badge>{formatBytes(candidate.weight_bytes)}</Badge></span>}
           {candidate.nsfw && <Badge tone="warn">{t("mimp.mature")}</Badge>}
-          <CommercialBadge value={candidate.commercial_use} license={source === "huggingface" ? candidate.license : undefined} />
+          <CommercialBadge value={effectiveCommercial(candidate.commercial_use, candidate.recommendation)} license={source === "huggingface" ? candidate.license : undefined} />
         </p>
+        <RecommendationLine value={candidate.recommendation} />
         <UsabilityLine state={candidate.usability} base={candidate.base_model} />
         <Triggers words={candidate.trigger_words} />
         <div className="mimp-card-action">
@@ -593,6 +612,10 @@ function InstalledRow({ item, operation }: { item: LibraryItem; operation?: Oper
             {[item.base_model || t("mimp.family.unknown"), item.size_bytes ? formatBytes(item.size_bytes) : "", sourceName(item.source)].filter(Boolean).join(" · ")}
           </span>
         </div>
+        {item.recommendation && (
+          <p className="mimp-badges"><CommercialBadge value={item.recommendation.commercial_use} /></p>
+        )}
+        <RecommendationLine value={item.recommendation} />
         <UsabilityLine state={item.usable} base={item.base_model} have />
         {item.kind === "lora" && (
           <p className="fk-hint" data-mimp-fits>
@@ -605,7 +628,7 @@ function InstalledRow({ item, operation }: { item: LibraryItem; operation?: Oper
       </div>
       {!working && (
         <div className="mimp-installed-side">
-          {item.usable === "needs_check" && item.can_evaluate && !standalone
+          {(item.usable === "needs_check" || item.usable === "ready_unevaluated") && item.can_evaluate && !standalone
             && <Button onClick={() => void evaluateItem(item)} data-mimp-evaluate>{t("mimp.evaluate")}</Button>}
           <Button variant="ghost" icon="trash" onClick={() => void removeItem(item)} data-mimp-remove aria-label={t("mimp.remove.label", { name: item.display_name })}>{t("fk.delete")}</Button>
         </div>

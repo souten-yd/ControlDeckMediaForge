@@ -585,6 +585,7 @@ async function standaloneCall(method, params) {
       reference_roles: model.reference_roles || [],
       supports_reference_strength: model.supports_reference_strength || false,
       recommended_profiles: model.recommended_profiles || [], gated: model.gated || false,
+      usable_unevaluated: model.usable_unevaluated === true, recommendation: model.recommendation || null,
       license: model.license, license_notice: model.license_notice || model.license,
       runtime_adapter: model.runtime_adapter,
       hardware_backends: model.hardware_backends || [], capabilities: model.capabilities,
@@ -1697,7 +1698,8 @@ function renderLoraPicker() {
     box.dataset.loraId = lora.model_id;
     box.checked = (state.selectedLoras || []).some((item) => item.model_id === lora.model_id);
     const name = document.createElement("span");
-    name.textContent = lora.display_name || lora.model_id;
+    name.textContent = modelChoiceLabel(lora);
+    if (lora.recommendation?.reason) name.title = lora.recommendation.reason;
     label.append(box, name);
     const base = document.createElement("span");
     base.className = "tag base";
@@ -3302,7 +3304,7 @@ function manualModelSettings() {
    使われるモデルの設定と食い違う。 */
 function currentModelSettings() {
   const usable = state.modelCatalog.filter(
-    (model) => model.installed && model.healthy && model.generation && (model.kind || "model") === "model"
+    (model) => model.installed && modelSelectable(model) && model.generation && (model.kind || "model") === "model"
   );
   const chosen = state.modelChoice === "manual"
     ? byId("model-choice-model")?.value
@@ -3319,7 +3321,7 @@ function renderModelSettings() {
   if (!settings) return;
 
   const usable = state.modelCatalog.filter(
-    (model) => model.installed && model.healthy && model.generation && (model.kind || "model") === "model"
+    (model) => model.installed && modelSelectable(model) && model.generation && (model.kind || "model") === "model"
   );
   const owner = usable.find((model) => model.generation === settings);
   byId("model-settings-model").textContent = owner
@@ -3813,7 +3815,7 @@ function imageBaseModels() {
   const wanted = state.createMedia === "video" ? "video" : "image";
   const needed = requiredCapability();
   return state.modelCatalog.filter(
-    (model) => model.installed && model.healthy && (model.kind || "model") === "model"
+    (model) => model.installed && modelSelectable(model) && (model.kind || "model") === "model"
       // 走らせる worker が無いものは、選べても作れない。
       && model.has_runtime !== false
       && isBaseModel(model)
@@ -4039,7 +4041,7 @@ function renderModelChoice() {
   select.replaceChildren(auto, ...usableModels.map((model) => {
     const option = document.createElement("option");
     option.value = model.model_id;
-    option.textContent = model.display_name || model.model_id;
+    option.textContent = modelChoiceLabel(model);
     return option;
   }));
   select.value = usableModels.some((model) => model.model_id === previous) ? previous : "";
@@ -4055,8 +4057,8 @@ function renderModelChoice() {
   }
   note.textContent = select.value
     ? L("指定したモデルだけを使います。")
-    : L("評価済みの {0} 件から自動で選びます。", [usableModels.length])
-      + L("自分で追加したモデルは既定の順位で後ろに回るので、使いたいときは指定してください。");
+    : L("評価済みの {0} 件から自動で選びます。", [usableModels.filter((model) => !model.usable_unevaluated).length])
+      + L("自分で追加したモデルは評価が済むまで自動では選ばれにくいので、使いたいときは指定してください（評価前でも使えます）。");
 }
 
 /* standalone には push が無いので、そこだけ従来どおり問い合わせる。
@@ -10057,7 +10059,50 @@ function formatBytes(value) {
 }
 
 function modelRecommended(model) {
+  // 台帳（比較評価）の判定が先。なければ従来の規則（実測済みで使える）。
+  const level = model.recommendation?.level;
+  if (level === "recommended") return true;
+  if (level === "not_recommended") return false;
   return model.state === "available" && model.measurement_confidence === "measured" && !model.gated;
+}
+
+/* 使ってよいか。healthy（実測済みで健全）とは別の条件で、評価前の取り込みモデルも含む。 */
+function modelSelectable(model) {
+  return model.healthy === true || model.usable_unevaluated === true;
+}
+
+const COMMERCIAL_TEXT = {allowed: "生成画像の商用可", not_allowed: "非商用", check: "商用は条件を確認"};
+/* おすすめの印と理由。商用可否はおすすめとは別の欄として必ず並べる。 */
+function recommendationNode(model) {
+  const info = model.recommendation;
+  const holder = document.createElement("div");
+  holder.className = "model-recommendation";
+  const commercial = document.createElement("span");
+  commercial.className = "tag";
+  commercial.dataset.commercial = info?.commercial_use || "check";
+  commercial.textContent = L(COMMERCIAL_TEXT[info?.commercial_use] || COMMERCIAL_TEXT.check);
+  if (info && (info.level === "recommended" || info.level === "not_recommended")) {
+    const mark = document.createElement("span");
+    mark.className = "tag";
+    mark.dataset.recommendation = info.level;
+    mark.textContent = info.level === "recommended" ? L("おすすめ") : L("おすすめしない");
+    const reason = document.createElement("span");
+    reason.className = "s";
+    reason.textContent = info.reason;
+    holder.append(mark, commercial, reason);
+  } else {
+    holder.append(commercial);
+  }
+  return holder;
+}
+function modelChoiceLabel(model) {
+  const name = model.display_name || model.model_id;
+  const marks = [
+    model.recommendation?.level === "recommended" ? L("おすすめ") : "",
+    model.usable_unevaluated ? L("評価前") : "",
+    model.recommendation?.level === "recommended" && model.recommendation.commercial_use === "not_allowed" ? L("非商用") : "",
+  ].filter(Boolean);
+  return marks.length ? `${name} [${marks.join(" / ")}]` : name;
 }
 
 function latestModelOperation(modelId) {
@@ -10134,6 +10179,7 @@ function runnabilityCell(model) {
    検索結果と同じ表の言葉づかいに揃える。 */
 function modelStateLabel(model) {
   if (!model.installed) return L("未導入");
+  if (model.usable_unevaluated) return L("導入済み・利用可（評価前）");
   return model.healthy ? L("導入済み・利用可") : L("導入済み・利用不可");
 }
 
@@ -10240,6 +10286,7 @@ function modelTableRow(model) {
   const title = document.createElement("div");
   title.textContent = model.display_name || model.model_id;
   name.append(title);
+  name.append(recommendationNode(model));
   for (const label of [
     ...model.media_types.map((item) => MEDIA_TYPE_LABEL[item] || item),
     ...model.domains.map((item) => DOMAIN_LABEL[item] || item),
@@ -10490,11 +10537,11 @@ function renderAdvancedModelChoices() {
   if (!select) return;
   const previous = select.value;
   const usableModels = state.modelCatalog.filter(
-    (model) => model.installed && model.healthy && (model.kind || "model") === "model");
+    (model) => model.installed && modelSelectable(model) && (model.kind || "model") === "model");
   select.replaceChildren(...usableModels.map((model) => {
     const option = document.createElement("option");
     option.value = model.model_id;
-    option.textContent = model.display_name || model.model_id;
+    option.textContent = modelChoiceLabel(model);
     return option;
   }));
   if (usableModels.some((model) => model.model_id === previous)) select.value = previous;

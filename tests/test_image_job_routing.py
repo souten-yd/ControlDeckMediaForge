@@ -550,3 +550,47 @@ def test_small_generation_lease_cannot_carry_into_reference_edit(tmp_path):
     assert manager._warm_worker is None
     request = manager._resource_request(job, target, model, 1)
     assert request["vram"]["minimum_bytes"] == 12 * 1024**3 + model.headroom_vram_bytes
+
+
+def experimental_manager(tmp_path: Path):
+    """評価前（experimental・未計測）で導入済みの自作モデルを持つ JobManager。"""
+    store = Store(tmp_path / "data")
+    store.initialize()
+    model_store = tmp_path / "models"
+    registry, catalog = installed_custom_model(model_store, "owner/model", "d" * 40)
+    registry["state"] = "experimental"
+    registry["measurement_confidence"] = "low"
+    registry.pop("measurements")
+    manager = JobManager(
+        store,
+        model_manifest=Path(__file__).parents[1] / "worker_packs/image/models.json",
+        model_catalog_manifest=Path(__file__).parents[1] / "worker_packs/image/catalog.json",
+        hf_home=tmp_path / "hf",
+        model_store_root=model_store,
+        extra_manifests=lambda: ([registry], [catalog], {}),
+    )
+    return store, manager
+
+
+def test_an_unevaluated_import_is_used_when_named(tmp_path: Path):
+    """評価に合格しなくても、名指しされたら断らない（安全側の見積もりで走る）。"""
+    store, manager = experimental_manager(tmp_path)
+    job = store.create_job(JobRequest(
+        operation="image.generate", intent="test", model_policy="manual", model_id="owner/model"))
+
+    selected = manager._select_real_model(job)
+
+    assert selected.model_id == "owner/model"
+    assert selected.device_mode == "cpu_offload"
+    assert selected.measurement_confidence == "low"
+    assert manager._route_summary(job.id)["unevaluated"] is True
+
+
+def test_an_unevaluated_import_is_used_by_auto_when_nothing_else_is_evaluated(tmp_path: Path):
+    store, manager = experimental_manager(tmp_path)
+    job = store.create_job(JobRequest(operation="image.generate", intent="test"))
+
+    selected = manager._select_real_model(job)
+
+    assert selected.model_id == "owner/model"
+    assert manager._route_summary(job.id)["unevaluated"] is True

@@ -25,6 +25,8 @@ class ModelRoute:
     domain: str
     domain_matched: bool
     candidate_count: int
+    # 評価（実測）の前のモデルを選んだ。自動では評価済みが無い系統でだけ起きる。
+    unevaluated: bool = False
 
 
 def route_model(
@@ -74,13 +76,17 @@ def route(
     if policy == "manual":
         if model_id is None:
             raise ModelRouteError("manual_model_required", "manual routing requires a model ID")
+        # 利用者・agent・CLI が名指ししたものは、評価前でも断らない
+        # （実測が無いときは安全側の見積もりで申告する）。
+        candidates = [
+            item.with_safe_estimates() for item in candidates
+            if item.model_id == model_id and (
+                (item.state == ModelState.AVAILABLE and item.healthy) or item.usable_unevaluated
+            )
+        ]
         candidates = [
             item for item in candidates
-            if item.model_id == model_id
-            and item.state == ModelState.AVAILABLE
-            and item.healthy
-            and item.measured_vram_bytes is not None
-            and item.measured_vram_bytes <= free_vram_bytes
+            if item.measured_vram_bytes is not None and item.measured_vram_bytes <= free_vram_bytes
         ]
         if not candidates:
             raise ModelRouteError("model_unavailable", "the requested local model is unavailable")
@@ -91,18 +97,30 @@ def route(
             domain=requested_domain,
             domain_matched=requested_domain in candidates[0].domains,
             candidate_count=1,
+            unevaluated=candidates[0].usable_unevaluated,
         )
     else:
         if policy not in {"auto", "fast", "balanced", "quality", "low_vram"}:
             raise ModelRouteError("invalid_model_policy", "the model policy is unsupported")
-        candidates = [
+        evaluated = [
             item for item in candidates
             if item.state == ModelState.AVAILABLE and item.healthy and not item.manual_only
+            and item.measured_vram_bytes is not None and item.measured_vram_bytes <= free_vram_bytes
         ]
-        candidates = [
-            item for item in candidates
-            if item.measured_vram_bytes is not None and item.measured_vram_bytes <= free_vram_bytes
-        ]
+        unevaluated = False
+        if evaluated:
+            candidates = evaluated
+        else:
+            # 評価済みが 1 つも無いときだけ、評価前の取り込みモデルを使う。
+            candidates = [
+                estimated for estimated in (
+                    item.with_safe_estimates() for item in candidates
+                    if item.usable_unevaluated and not item.manual_only
+                )
+                if estimated.measured_vram_bytes is not None
+                and estimated.measured_vram_bytes <= free_vram_bytes
+            ]
+            unevaluated = True
         if not candidates:
             raise ModelRouteError("capability_unavailable", "no measured local model satisfies the capability")
         # シーン（domain）に合うものを先に絞る。合うものが 1 件も無ければ
@@ -119,4 +137,5 @@ def route(
             domain=requested_domain,
             domain_matched=domain_matched,
             candidate_count=len(candidates),
+            unevaluated=unevaluated,
         )

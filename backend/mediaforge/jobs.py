@@ -717,12 +717,12 @@ class JobManager:
             )
         capability = self._model_capability(job)
         available = any(
-            item.state.value == "available"
+            item.state.value == "available" or item.usable_unevaluated
             for item in models
             if capability in item.capabilities
         )
         if not available and job.request.model_policy != "manual":
-            if any(item.state.value == "available" for item in models):
+            if any(item.state.value == "available" or item.usable_unevaluated for item in models):
                 raise WorkerFailure(
                     "capability_unavailable",
                     f"no installed model provides {capability}",
@@ -741,7 +741,7 @@ class JobManager:
                 # 実機ではこれが理由の分からない worker_crash に見えていた。
                 raise WorkerFailure(
                     "lora_base_unavailable",
-                    "選んだ LoRA に互換する評価済みの土台がありません",
+                    "選んだ LoRA に互換する土台（導入済みのモデル本体）がありません",
                 )
             return None
         try:
@@ -763,7 +763,7 @@ class JobManager:
                 "capability_unavailable", "model_unavailable"
             } else exc.code
             message = (
-                "選んだ LoRA に互換する評価済みの土台がありません"
+                "選んだ LoRA に互換する土台（導入済みのモデル本体）がありません"
                 if code == "lora_base_unavailable" else str(exc)
             )
             raise WorkerFailure(code, message) from exc
@@ -776,6 +776,8 @@ class JobManager:
             "domain": decision.domain,
             "domain_matched": decision.domain_matched,
             "candidate_count": decision.candidate_count,
+            # 評価（実測）前のモデルを使った。見積もりは安全側の仮の値。
+            **({"unevaluated": True} if decision.unevaluated else {}),
         }
 
     @staticmethod

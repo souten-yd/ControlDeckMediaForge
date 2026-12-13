@@ -344,21 +344,32 @@ model_catalog_manifest() {
 list_models() {
   ensure_env "$VENV" "$REPO_ROOT/requirements.txt" "core"
   PYTHONPATH="$REPO_ROOT/backend${PYTHONPATH:+:$PYTHONPATH}" "$VENV/bin/python" - \
-    "$(model_registry_manifest)" "$(model_catalog_manifest)" "$HF_HOME" "$(model_store_root)" <<'PY'
+    "$(model_registry_manifest)" "$(model_catalog_manifest)" "$HF_HOME" "$(model_store_root)" "$(media_data_dir)" <<'PY'
 import sys
 from pathlib import Path
 
+from mediaforge.custom_models import CustomModelCatalog
+from mediaforge.model_recommendations import recommendation_of
 from mediaforge.models import ModelRegistry
 
+# 取り込んだモデル・LoRA も同じ一覧に出す（画面と同じ重ね方）。
+extra_models, extra_catalog, measurements = CustomModelCatalog(Path(sys.argv[5]) / "custom-models.json").overlay()
 for model in ModelRegistry.load(
     Path(sys.argv[1]), catalog_manifest=Path(sys.argv[2]), hf_home=Path(sys.argv[3]),
     model_store_root=Path(sys.argv[4]),
+    extra_models=extra_models, extra_catalog=extra_catalog, measurements=measurements,
 ).all():
+    recommendation = recommendation_of(model)
+    evaluation = "unmeasured" if model.usable_unevaluated else (
+        "measured" if model.measurement_confidence == "measured" else "unknown")
     print(
         f"{model.model_id}\tname={model.display_name}\tdomains={','.join(model.domains)}"
         f"\townership={model.ownership}\tremovable={'yes' if model.removable else 'no'}"
         f"\tstate={model.state}\tinstalled={'yes' if model.installed else 'no'}"
         f"\thealthy={'yes' if model.healthy else 'no'}\trevision={model.revision}"
+        f"\tevaluation={evaluation}\trecommend={recommendation['level']}"
+        f"\tcommercial={recommendation['commercial_use']}"
+        + (f"\treason={recommendation['reason']}" if recommendation["reason"] else "")
     )
 PY
 }
@@ -645,7 +656,8 @@ Usage:
   ./mf.sh model download flux2-klein-4b
   ./mf.sh model download minimax-h3-gguf --accept-license
   ./mf.sh model remove flux2-klein-4b
-  ./mf.sh models import <civitai/ID[@VER]|URL|owner/repo[@rev]>... [--accept-license] [--data-dir DIR] [--json]
+  ./mf.sh models import <civitai/ID[@VER]|URL|owner/repo[@rev]>... [--accept-license] [--data-dir DIR] [--json] [--url URL] [--direct]
+  ./mf.sh models evaluate <model_id>... [--url URL] [--data-dir DIR] [--timeout SEC] [--direct] [--json]
   ./mf.sh ui-build [--check]
   ./mf.sh bundle build <version> <output-dir>
   ./mf.sh sprite postprocess|model|grid|palettes ...   (pixel-art post-processing, no GPU; --help)
@@ -718,14 +730,18 @@ main() {
       ;;
     # Civitai / Hugging Face のモデル・LoRA の取り込み（サーバー不要。既定は dry-run）。
     models)
-      [ "${2:-}" = import ] || { usage; exit 2; }
+      case "${2:-}" in
+        import) models_module=models_import_cli ;;
+        evaluate) models_module=models_evaluate_cli ;;
+        *) usage; exit 2 ;;
+      esac
       shift 2
-      [ "$#" -ge 1 ] || die "models import requires at least one reference"
+      [ "$#" -ge 1 ] || die "models $( [ "$models_module" = models_import_cli ] && echo import || echo evaluate ) requires at least one argument"
       export_cache_paths yes
       ensure_env "$VENV" "$REPO_ROOT/requirements.txt" "core"
       export MEDIA_FORGE_DATA_DIR="${MEDIA_FORGE_DATA_DIR:-$(media_data_dir)}"
       export MEDIA_FORGE_MODEL_STORE_ROOT="${MEDIA_FORGE_MODEL_STORE_ROOT:-$(model_store_root)}"
-      PYTHONPATH="$REPO_ROOT/backend${PYTHONPATH:+:$PYTHONPATH}" exec "$VENV/bin/python" -m mediaforge.models_import_cli "$@"
+      PYTHONPATH="$REPO_ROOT/backend${PYTHONPATH:+:$PYTHONPATH}" exec "$VENV/bin/python" -m "mediaforge.$models_module" "$@"
       ;;
     model)
       export_cache_paths yes
