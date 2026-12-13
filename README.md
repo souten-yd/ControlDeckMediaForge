@@ -54,6 +54,31 @@ be fetched to the shared Hugging Face cache with
 `./mf.sh model download flux2-klein-4b`. The command pins the repository revision
 and excludes the redundant single-file checkpoint.
 
+### Importing Civitai / Hugging Face models and LoRAs (CLI)
+
+`./mf.sh models import <ref>...` does what the Settings screen does
+(resolve, register in `custom-models.json`, download), without the server or a
+ControlDeck login. A `<ref>` is `civitai/<model_id>`, `civitai/<model_id>@<version_id>`,
+a Civitai URL (`https://civitai.com/models/<id>?modelVersionId=<v>` or `.../models/<id>/<slug>`),
+or a Hugging Face `owner/repo[@rev]`.
+
+```bash
+./mf.sh models import civitai/4384                      # dry-run: shows name/family/license/size, writes nothing
+./mf.sh models import civitai/4384@128713 owner/repo --accept-license
+./mf.sh models import https://civitai.com/models/4384?modelVersionId=128713 --accept-license --json
+./mf.sh models import civitai/4384 --accept-license --data-dir /tmp/mf-test   # isolated data dir
+```
+
+- Without `--accept-license` nothing is written. With it, the license string shown is passed
+  back verbatim as the acceptance, then the weights are fetched by the same installer as the screen.
+- A LoRA whose base checkpoint is not installed is skipped with the reason (install the base first);
+  a LoRA for a family with no base yet is saved and marked as such. Already-installed models are skipped.
+- One failing reference does not stop the rest; the last line is the count of succeeded / skipped /
+  failed (exit code 1 if any failed). `--json` prints the same as one document.
+- Tokens come from the `CredentialStore` (`CIVITAI_TOKEN` / `HF_TOKEN` env first, then
+  `<data_dir>/secrets/`); their values are never printed. `--data-dir` defaults to the same resolution as
+  `./mf.sh serve`; when given, the model store is `<data-dir>/models`.
+
 G8 uses a separately provisioned, revision-pinned Blender runtime. It is never
 installed into the core venv or ControlDeck. Build it explicitly with
 `./mf.sh blender build`; inspect it without changing state with

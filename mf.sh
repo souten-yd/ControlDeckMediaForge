@@ -645,6 +645,7 @@ Usage:
   ./mf.sh model download flux2-klein-4b
   ./mf.sh model download minimax-h3-gguf --accept-license
   ./mf.sh model remove flux2-klein-4b
+  ./mf.sh models import <civitai/ID[@VER]|URL|owner/repo[@rev]>... [--accept-license] [--data-dir DIR] [--json]
   ./mf.sh ui-build [--check]
   ./mf.sh bundle build <version> <output-dir>
   ./mf.sh sprite postprocess|model|grid|palettes ...   (pixel-art post-processing, no GPU; --help)
@@ -714,6 +715,17 @@ main() {
         build|status) [ "$#" -eq 2 ] || die "sam3 ${2:-action} takes no arguments"; sam3_runtime "$2" ;;
         *) usage; exit 2 ;;
       esac
+      ;;
+    # Civitai / Hugging Face のモデル・LoRA の取り込み（サーバー不要。既定は dry-run）。
+    models)
+      [ "${2:-}" = import ] || { usage; exit 2; }
+      shift 2
+      [ "$#" -ge 1 ] || die "models import requires at least one reference"
+      export_cache_paths yes
+      ensure_env "$VENV" "$REPO_ROOT/requirements.txt" "core"
+      export MEDIA_FORGE_DATA_DIR="${MEDIA_FORGE_DATA_DIR:-$(media_data_dir)}"
+      export MEDIA_FORGE_MODEL_STORE_ROOT="${MEDIA_FORGE_MODEL_STORE_ROOT:-$(model_store_root)}"
+      PYTHONPATH="$REPO_ROOT/backend${PYTHONPATH:+:$PYTHONPATH}" exec "$VENV/bin/python" -m mediaforge.models_import_cli "$@"
       ;;
     model)
       export_cache_paths yes

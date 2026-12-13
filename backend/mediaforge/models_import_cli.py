@@ -1,0 +1,370 @@
+"""Civitai / Hugging Face のモデル・LoRA を取り込むコマンド（サーバー不要）。
+
+  ./mf.sh models import REF [REF ...] [--accept-license] [--data-dir DIR] [--json] [--name NAME]
+
+REF は次のどれか。
+  civitai/<model_id>             最新の版            civitai/<model_id>@<version_id>   版を指定
+  https://civitai.com/models/<id>[/<slug>][?modelVersionId=<v>]
+  <owner>/<repo>[@<rev>]         Hugging Face（https://huggingface.co/<owner>/<repo> も可）
+
+既定は dry-run（解決した名前・系統・ライセンス・大きさを表示するだけで何も書かない）。
+`--accept-license` を付けたときだけ、表示したライセンス文字列をそのまま承諾として渡して、
+一覧へ登録して重みを取得する。手順は画面の RPC（models.custom.resolve → add → models.install）と
+同じ部品を使う。鍵は CredentialStore（環境変数が先・無ければ secrets/）から読み、値は出力しない。
+"""
+
+from __future__ import annotations
+
+import argparse
+import asyncio
+import json
+import os
+import re
+import sys
+from functools import cached_property
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any
+from urllib.parse import parse_qs, urlparse
+
+import httpx
+
+from .config import Settings
+from .credentials import CredentialStore
+from .custom_models import MAX_CUSTOM_MODELS, CustomModelCatalog, CustomModelError, CustomModelResolution
+from .model_manager import ModelOperationManager
+from .models import (
+    TERMINAL_MODEL_OPERATION_STATES,
+    ModelOperationError,
+    ModelRegistry,
+    ModelRegistryError,
+)
+from .models.generation_defaults import normalize_base_model
+from .store import Store
+
+_HF_REF = re.compile(r"^([A-Za-z0-9][A-Za-z0-9._-]{0,95}/[A-Za-z0-9][A-Za-z0-9._-]{0,95})(?:@([A-Za-z0-9._/-]{1,128}))?$")
+_CIVITAI_REF = re.compile(r"^civitai/([0-9]{1,12})(?:@([0-9]{1,12}))?$")
+_CIVITAI_HOSTS = {"civitai.com", "www.civitai.com"}
+_HF_HOSTS = {"huggingface.co", "www.huggingface.co"}
+
+
+class RefError(ValueError):
+    pass
+
+
+@dataclass(frozen=True, slots=True)
+class Ref:
+    source: str  # civitai / huggingface
+    repo_id: str
+    revision: str  # civitai は版の番号（無ければ main）
+
+
+def parse_ref(text: str) -> Ref:
+    """参照の文字列を (配布元, repo_id, revision) にする。形が合わなければ RefError。"""
+    value = (text or "").strip()
+    if not value:
+        raise RefError("参照が空です")
+    if "://" in value:
+        url = urlparse(value)
+        host = (url.hostname or "").lower()
+        parts = [part for part in url.path.split("/") if part]
+        if host in _CIVITAI_HOSTS:
+            if len(parts) >= 2 and parts[0] == "models" and parts[1].isdigit():
+                versions = parse_qs(url.query).get("modelVersionId", [])
+                version = versions[0] if versions and versions[0].isdigit() else ""
+                return Ref("civitai", f"civitai/{int(parts[1])}", version or "main")
+            raise RefError("Civitai の URL は /models/<id> の形で指定してください")
+        if host in _HF_HOSTS:
+            if len(parts) >= 2:
+                revision = parts[3] if len(parts) >= 4 and parts[2] in {"tree", "blob", "resolve"} else "main"
+                return Ref("huggingface", f"{parts[0]}/{parts[1]}", revision)
+            raise RefError("Hugging Face の URL は /<owner>/<repo> の形で指定してください")
+        raise RefError("対応していない配布元の URL です")
+    matched = _CIVITAI_REF.fullmatch(value)
+    if matched:
+        return Ref("civitai", f"civitai/{int(matched.group(1))}", matched.group(2) or "main")
+    matched = _HF_REF.fullmatch(value)
+    if matched and matched.group(1).split("/")[0] != "civitai":
+        return Ref("huggingface", matched.group(1), matched.group(2) or "main")
+    raise RefError("参照の形が正しくありません（civitai/<id>[@<version>]・URL・<owner>/<repo>[@<rev>]）")
+
+
+@dataclass(slots=True)
+class Outcome:
+    ref: str
+    status: str  # previewed / imported / already_installed / skipped / failed
+    repo_id: str = ""
+    detail: dict[str, Any] = field(default_factory=dict)
+    code: str = ""
+    message: str = ""
+
+    def document(self) -> dict[str, Any]:
+        return {
+            "ref": self.ref, "status": self.status, "repo_id": self.repo_id,
+            **({"code": self.code} if self.code else {}),
+            **({"message": self.message} if self.message else {}),
+            **self.detail,
+        }
+
+
+def _summary(resolution: CustomModelResolution) -> dict[str, Any]:
+    base = str(resolution.runtime_options.get("base_model", ""))
+    return {
+        "asset_kind": resolution.asset_kind,
+        "base_model": base,
+        "family": normalize_base_model(base) if base else "",
+        "license": resolution.license,
+        "license_notice": resolution.license_notice,
+        "gated": resolution.gated,
+        "total_bytes": resolution.total_bytes,
+        "revision": resolution.revision,
+        "within_download_cap": resolution.within_download_cap,
+        "usable_for_generation": resolution.usable_for_generation,
+        "warnings": list(resolution.warnings),
+    }
+
+
+class Importer:
+    def __init__(
+        self,
+        settings: Settings,
+        *,
+        transport: httpx.AsyncBaseTransport | None = None,
+        poll_sec: float = 0.5,
+        progress: Any = None,
+    ):
+        self.settings = settings
+        self.poll_sec = poll_sec
+        self.progress = progress or (lambda _text: None)
+        self.credentials = CredentialStore(settings.data_dir / "secrets")
+        self.custom = CustomModelCatalog(
+            settings.data_dir / "custom-models.json",
+            transport=transport,
+            max_download_bytes=32_000_000_000,
+            credentials=self.credentials,
+        )
+        self.transport = transport
+
+    # 取り込むときだけ作る（dry-run は data dir に何も書かない）。
+    @cached_property
+    def store(self) -> Store:
+        store = Store(self.settings.data_dir)
+        store.initialize()
+        return store
+
+    @cached_property
+    def operations(self) -> ModelOperationManager:
+        return ModelOperationManager(
+            self.store,
+            model_manifest=self.settings.model_manifest,
+            catalog_manifest=self.settings.model_catalog_manifest,
+            model_store_root=self.settings.model_store_root,
+            hf_home=self.settings.hf_home,
+            transport=self.transport,
+            custom_models=self.custom,
+            credentials=self.credentials,
+        )
+
+    # 画面の installed_families と同じ判断（導入済みで壊れていない checkpoint の系統）。
+    def _models(self) -> list[Any]:
+        extra_models, extra_catalog, measurements = self.custom.overlay()
+        return list(ModelRegistry.load(
+            self.settings.model_manifest,
+            hf_home=self.settings.hf_home,
+            catalog_manifest=self.settings.model_catalog_manifest,
+            model_store_root=self.settings.model_store_root,
+            extra_models=extra_models, extra_catalog=extra_catalog, measurements=measurements,
+        ).all())
+
+    def installed_families(self) -> set[str]:
+        try:
+            models = self._models()
+        except ModelRegistryError:
+            return set()
+        return {
+            normalize_base_model(item.base_model)
+            for item in models
+            if item.installed and item.healthy and not item.is_lora and item.base_model
+        } - {""}
+
+    def is_installed(self, model_id: str) -> bool:
+        try:
+            return any(item.model_id == model_id and item.installed for item in self._models())
+        except ModelRegistryError:
+            return False
+
+    async def import_one(self, text: str, *, accept: bool, name: str = "") -> Outcome:
+        try:
+            ref = parse_ref(text)
+        except RefError as exc:
+            return Outcome(text, "failed", code="ref_invalid", message=str(exc))
+        try:
+            return await self._import(text, ref, accept=accept, name=name)
+        except (CustomModelError, ModelOperationError) as exc:
+            return Outcome(text, "failed", ref.repo_id, code=getattr(exc, "code", "error"), message=str(exc)[:300])
+        except (httpx.HTTPError, OSError, ValueError, ModelRegistryError) as exc:
+            # 例外の文には鍵が入り得る経路が無いが、長さは切る。
+            return Outcome(text, "failed", ref.repo_id, code="import_failed", message=str(exc)[:300])
+
+    async def _import(self, text: str, ref: Ref, *, accept: bool, name: str) -> Outcome:
+        resolution = await self.custom.resolve_source(ref.source, ref.repo_id, ref.revision)
+        detail = _summary(resolution)
+        if resolution.runtime_adapter == "lora.diffusers":
+            report = await self.custom.lora_base_requirement(
+                str(resolution.runtime_options.get("base_model", "")), self.installed_families()
+            )
+            detail["base_satisfied"] = bool(report["satisfied"])
+            if report.get("no_base_yet") or report.get("manual_base"):
+                detail["base_note"] = str(report.get("message") or "")
+            elif not report["satisfied"]:
+                candidate = report.get("candidate") if isinstance(report.get("candidate"), dict) else None
+                detail["base_required"] = str((candidate or {}).get("repo_id") or "")
+                return Outcome(
+                    text, "skipped", resolution.repo_id, detail, "lora_base_required",
+                    f"この LoRA の土台（{detail['base_model']}）が未導入です。"
+                    "先に土台を取り込んでから、もう一度実行してください"
+                    + (f"（候補 {detail['base_required']}）" if detail["base_required"] else ""),
+                )
+        if not resolution.within_download_cap:
+            return Outcome(text, "failed", resolution.repo_id, detail, "custom_model_too_large",
+                           "取り込み上限を超えています")
+        if not accept:
+            return Outcome(text, "previewed", resolution.repo_id, detail)
+        if self.is_installed(resolution.repo_id):
+            return Outcome(text, "already_installed", resolution.repo_id, detail)
+        if len(self.custom.entries()) >= MAX_CUSTOM_MODELS and not any(
+            item.get("registry", {}).get("model_id") == resolution.repo_id for item in self.custom.entries()
+        ):
+            return Outcome(text, "failed", resolution.repo_id, detail, "custom_model_limit",
+                           "追加できるモデルの数を超えています")
+        # 表示したライセンス文字列をそのまま承諾として渡す。
+        entries = self.custom.add_bundle(((resolution, name, resolution.license),))
+        model_id = entries[0]["registry"]["model_id"]
+        try:
+            catalog = self.operations.catalog()
+        except ModelRegistryError:
+            self.custom.remove(model_id)
+            raise
+        item = next((row for row in catalog["items"] if row["model_id"] == model_id), None)
+        acceptance = item.get("license_acceptance_id") if isinstance(item, dict) else None
+        try:
+            operation = self.operations.install(model_id, license_acceptance=acceptance)
+        except ModelOperationError as exc:
+            if exc.code == "model_already_installed":
+                return Outcome(text, "already_installed", resolution.repo_id, detail)
+            raise
+        last = None
+        while True:
+            current = self.store.get_model_operation(operation.id)
+            observed = (current.state, current.bytes_done)
+            if observed != last:
+                self.progress(f"{resolution.repo_id} {current.state.value} {current.bytes_done}/{current.bytes_total}")
+                last = observed
+            if current.state in TERMINAL_MODEL_OPERATION_STATES:
+                break
+            await asyncio.sleep(self.poll_sec)
+        detail["operation_state"] = current.state.value
+        if current.state.value != "ready":
+            return Outcome(text, "failed", resolution.repo_id, detail,
+                           current.error_code or "model_download_failed", (current.error_message or "")[:300])
+        return Outcome(text, "imported", resolution.repo_id, detail)
+
+
+def build_settings(data_dir: str | None) -> Settings:
+    """--data-dir が無ければ、serve と同じ解決（MEDIA_FORGE_DATA_DIR → 既定）。
+    --data-dir を指定したときは、モデルの置き場も その下の models にする（隔離のため）。"""
+    if data_dir:
+        previous = {key: os.environ.get(key) for key in ("MEDIA_FORGE_DATA_DIR", "MEDIA_FORGE_MODEL_STORE_ROOT")}
+        os.environ["MEDIA_FORGE_DATA_DIR"] = str(Path(data_dir).expanduser())
+        os.environ.pop("MEDIA_FORGE_MODEL_STORE_ROOT", None)
+        try:
+            return Settings.from_env()
+        finally:
+            for key, old in previous.items():
+                if old is None:
+                    os.environ.pop(key, None)
+                else:
+                    os.environ[key] = old
+    return Settings.from_env()
+
+
+async def run(
+    refs: list[str], *, accept: bool, settings: Settings, name: str = "",
+    transport: httpx.AsyncBaseTransport | None = None, poll_sec: float = 0.5, progress: Any = None,
+) -> list[Outcome]:
+    importer = Importer(settings, transport=transport, poll_sec=poll_sec, progress=progress)
+    results: list[Outcome] = []
+    for text in refs:
+        # 1 件の失敗で残りを止めない。
+        try:
+            results.append(await importer.import_one(text, accept=accept, name=name))
+        except Exception as exc:  # noqa: BLE001 - 件ごとの隔離境界
+            results.append(Outcome(text, "failed", code="unexpected", message=type(exc).__name__))
+    return results
+
+
+def _gib(size: int) -> str:
+    return f"{size / 1024 ** 3:.2f} GiB" if size >= 1024 ** 3 else f"{size / 1024 ** 2:.1f} MiB"
+
+
+def _text(outcome: Outcome) -> str:
+    detail = outcome.detail
+    head = f"[{outcome.status}] {outcome.ref}"
+    lines = [head]
+    if outcome.repo_id:
+        lines.append(f"  id: {outcome.repo_id}")
+    if detail:
+        lines.append(
+            f"  種類: {detail.get('asset_kind')}  系統: {detail.get('base_model') or '-'}"
+            f"  大きさ: {_gib(int(detail.get('total_bytes', 0)))}"
+        )
+        lines.append(f"  ライセンス: {detail.get('license')}")
+        lines.append(f"  {detail.get('license_notice')}")
+        for warning in detail.get("warnings", []):
+            lines.append(f"  注意: {warning}")
+        if detail.get("base_note"):
+            lines.append(f"  土台: {detail['base_note']}")
+    if outcome.status == "previewed":
+        lines.append("  取り込むには --accept-license を付けて実行してください（何も書いていません）")
+    if outcome.message:
+        lines.append(f"  {outcome.code}: {outcome.message}")
+    return "\n".join(lines)
+
+
+def main(argv: list[str] | None = None, *, transport: httpx.AsyncBaseTransport | None = None,
+         poll_sec: float = 0.5) -> int:
+    parser = argparse.ArgumentParser(prog="mf.sh models import", description="Civitai / Hugging Face のモデル・LoRA を取り込む")
+    parser.add_argument("refs", nargs="+", help="civitai/<id>[@<version>]・URL・<owner>/<repo>[@<rev>]")
+    parser.add_argument("--accept-license", action="store_true",
+                        help="表示したライセンスを承諾して取り込む（無ければ表示だけの dry-run）")
+    parser.add_argument("--data-dir", default=None, help="data dir（既定は serve と同じ解決）")
+    parser.add_argument("--json", action="store_true", dest="as_json", help="機械向けの出力")
+    parser.add_argument("--name", default="", help="表示名（参照が 1 件のときだけ）")
+    args = parser.parse_args(argv)
+    if args.name and len(args.refs) != 1:
+        parser.error("--name は参照が 1 件のときだけ使えます")
+    settings = build_settings(args.data_dir)
+    progress = (lambda text: None) if args.as_json else (lambda text: print(f"  ... {text}", file=sys.stderr, flush=True))
+    results = asyncio.run(run(
+        args.refs, accept=args.accept_license, settings=settings, name=args.name,
+        transport=transport, poll_sec=poll_sec, progress=progress,
+    ))
+    failed = sum(1 for item in results if item.status == "failed")
+    skipped = sum(1 for item in results if item.status == "skipped")
+    succeeded = len(results) - failed - skipped
+    if args.as_json:
+        print(json.dumps({
+            "dry_run": not args.accept_license,
+            "results": [item.document() for item in results],
+            "succeeded": succeeded, "skipped": skipped, "failed": failed,
+        }, ensure_ascii=False, indent=2))
+    else:
+        for item in results:
+            print(_text(item))
+        mode = "dry-run" if not args.accept_license else "取り込み"
+        print(f"\n{mode}: 成功 {succeeded} / 飛ばし {skipped} / 失敗 {failed}")
+    return 1 if failed else 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
