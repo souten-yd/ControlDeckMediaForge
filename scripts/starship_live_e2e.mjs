@@ -84,7 +84,7 @@ for (const [tag, viewport] of [["PC", { width: 1280, height: 900 }], ["携帯", 
   await page.mouse.click(box.x + box.width / 2, box.y + box.height * 0.4);
   await page.waitForFunction(() => document.querySelectorAll("[data-sf-row]").length === 1);
   await page.click("[data-sf-save]");
-  await page.waitForFunction(() => document.querySelector("[data-sf-save]")?.disabled === true, null, { timeout: 30000 });
+  await page.waitForFunction(() => document.querySelector("[data-sf-save]")?.disabled === true && /保存済み/.test(document.querySelector("[data-sf-save]").textContent), null, { timeout: 30000 });
   await page.screenshot({ path: join(out, `live-${tag}-取り付け位置.png`), fullPage: false });
   const saved = await api(`api/v1/starship/hardpoints?asset_id=${encodeURIComponent(asset)}`);
   check(`${tag}: 保存した取り付け位置を本物の口で読み戻せる`, saved.status === 200 && saved.body?.hardpoints?.points?.length === 1, JSON.stringify(saved.body)?.slice(0, 300));
