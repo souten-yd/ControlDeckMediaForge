@@ -1,5 +1,13 @@
 # Media Forge implementation status
 
+## 2026-12-13 歩行しながら攻撃（ux1/moving-attack）
+
+- ux1/mechamix-rig（#697）の上に、関節設定の 4 つ目の動作 walkAttack を追加。足先は歩行と同じ軌道、上体は攻撃の動き（胴の前進 0.36 倍・傾き 0.75 倍）。脚の付け根は胴体に乗せ、膝は逆運動学で解き直す。Codex の作りかけ（ffe3a0f）では付け根が歩行の位置に残り、胴体側と最大 11.2 px（白・8 コマ目）・12.9 px（琥珀・6 コマ目）ずれていた。関節の丸（半径 18・13.5 px）に隠れて隙間は見えなかったが、f413cdc で 0 px にした。
+- 実測（白・琥珀の実原画と設定）: 待機・歩行・攻撃の 16 コマの姿勢と 6 種の PNG は修正前とバイト一致。walkAttack の足先は歩行と全コマ一致、接地中の滑り 0 px（白 16・琥珀 48 区間）、最初と最後のコマの画素は歩行と一致。脚の伸びは最大 1.035 倍で、既存の攻撃（1.036 倍）の範囲内。
+- 別データ・別ポート 19148 の Chrome で、白 320 px 幅・琥珀 1280 px 幅の 4 動作の PNG・JSON・HTML を保存。PNG 8 種は単体の確認用画面とバイト一致し、walkAttack の JSON は stepX（白 -6・琥珀 -4）、loop false、releaseFrame 8。scripts/mech_ui_e2e.mjs も 1280・320 の両幅成功。320 px 幅で 4 つの動作ボタンが折り返して収まることを目視。
+- ./mf.sh test は 2608 件成功・29 件スキップ・3 件失敗。失敗は test_model_evaluator の取り消し、test_qwen_image_probe の SIGTERM、test_scene_generation_jobs の lease 喪失で、単独でも落ちる時間待ち・SIGTERM の試験（Python は変更なし）。node frontend/build.mjs --check 合格、Node 試験 7 件成功。
+- NOT TESTED: ゲーム側での歩行との差し替え再生、実機スマホ、ControlDeck 埋め込み、ほかの原画での見え方。
+
 ## 2026-12-13 関節設定からメカの 16 コマを生成（ux1/mechamix-rig）
 
 - #696 から分岐。原画 1 枚と機体ごとの手動設定をブラウザで読み、部品の回転と脚の逆運動学で待機・歩行・攻撃を作る。画像生成モデルやサーバー API の追加なし。手順は docs/game2d-howto.md。
