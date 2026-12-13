@@ -1,5 +1,12 @@
 # Media Forge implementation status
 
+## 2026-12-13 艦船工廠の画面（ux1/starship-ui）
+
+- 「ゲーム素材（2D）」に入口「艦船工廠」を追加。設計（勢力・艦級・視点・追加の指定・枚数）→ 艦隊（艦級ごとの列・進み具合・失敗と作り直し）→ 取り付け位置（置く・ドラッグ・矢印キー・向き / 大きさ / 射界・取り消し・一覧）→ 書き出し。画面は docs/design-starship-foundry.md §4 の口だけを使う（単体表示は HTTP、埋め込みは同じ名前の RPC `starship.*` を呼ぶ作り）。backend・addon.json・schemas は変更なし。
+- 別ポート 19151・別 data dir・Chrome で `CHROME_BIN=/usr/bin/google-chrome node scripts/starship_ui_e2e.mjs` が 129 項目合格（1280 px・320 px の通し、390 px の英語・ダーク、口が無いサーバー）。/api/v1/starship/* と生成の仕事・絵は Playwright の page.route で差し替えた（見本のカタログは tests/fixtures/starship-catalog.json）。fleet・brief・hardpoints・export へ送る中身が §4 の形で、保存した取り付け位置が §5 の検証を通ること、横にはみ出さないこと、押す的が 44 px 以上であることを確かめた。
+- `node frontend/build.mjs --check` 合格、`node frontend/i18n-tool.cjs missing` は `[]`、`node --test tests/starship-logic.test.mjs` 9 件成功。
+- NOT TESTED: 本物の backend（ux1/starship-foundry）との結合、実モデルでの生成、ControlDeck 埋め込み（RPC `starship.*` は backend に未実装）、実機スマホ、`./mf.sh test` の全体実行（Python は変更なし）。
+
 ## 2026-12-13 歩行しながら攻撃（ux1/moving-attack）
 
 - ux1/mechamix-rig（#697）の上に、関節設定の 4 つ目の動作 walkAttack を追加。足先は歩行と同じ軌道、上体は攻撃の動き（胴の前進 0.36 倍・傾き 0.75 倍）。脚の付け根は胴体に乗せ、膝は逆運動学で解き直す。Codex の作りかけ（ffe3a0f）では付け根が歩行の位置に残り、胴体側と最大 11.2 px（白・8 コマ目）・12.9 px（琥珀・6 コマ目）ずれていた。関節の丸（半径 18・13.5 px）に隠れて隙間は見えなかったが、f413cdc で 0 px にした。

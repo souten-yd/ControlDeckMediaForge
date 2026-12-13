@@ -1,0 +1,332 @@
+{
+ "version": 1,
+ "factions": [
+  {
+   "id": "imperial",
+   "label": {
+    "ja": "銀河帝国型",
+    "en": "Imperial"
+   },
+   "doctrine": {
+    "ja": "白銀の装甲・流麗な長船体・高貴な外観",
+    "en": "Silver-white armor, long flowing hulls, a noble look"
+   },
+   "prompt": "sample doctrine text for imperial",
+   "palette": [
+    "#e8e6df",
+    "#c9a64a",
+    "#2b3440"
+   ],
+   "emissive": "#7fd6ff"
+  },
+  {
+   "id": "federation",
+   "label": {
+    "ja": "惑星連邦型",
+    "en": "Federation"
+   },
+   "doctrine": {
+    "ja": "実用本位の箱形・増設しやすい区画・緑灰の塗装",
+    "en": "Practical box hulls, modular bays, grey-green paint"
+   },
+   "prompt": "sample doctrine text for federation",
+   "palette": [
+    "#7d8a78",
+    "#4b5a4e",
+    "#c8cdc0"
+   ],
+   "emissive": "#ffb347"
+  },
+  {
+   "id": "dictatorship",
+   "label": {
+    "ja": "軍事独裁型",
+    "en": "Dictatorship"
+   },
+   "doctrine": {
+    "ja": "黒鉄の楔形・過剰な砲列・威圧する艦首",
+    "en": "Black iron wedges, excessive gun batteries, a menacing prow"
+   },
+   "prompt": "sample doctrine text for dictatorship",
+   "palette": [
+    "#2a2a2e",
+    "#6b1f24",
+    "#8c8c92"
+   ],
+   "emissive": "#ff4a3d"
+  },
+  {
+   "id": "advanced",
+   "label": {
+    "ja": "先進技術文明型",
+    "en": "Advanced"
+   },
+   "doctrine": {
+    "ja": "継ぎ目のない白い曲面・浮遊する環・光る溝",
+    "en": "Seamless white curves, floating rings, glowing channels"
+   },
+   "prompt": "sample doctrine text for advanced",
+   "palette": [
+    "#f4f6f8",
+    "#9fb8c9",
+    "#3d5a73"
+   ],
+   "emissive": "#5ef2ff"
+  },
+  {
+   "id": "bio",
+   "label": {
+    "ja": "生体異星文明型",
+    "en": "Bio-alien"
+   },
+   "doctrine": {
+    "ja": "甲殻と筋のような外皮・非対称・脈打つ発光器官",
+    "en": "Chitin and sinew skin, asymmetry, pulsing light organs"
+   },
+   "prompt": "sample doctrine text for bio",
+   "palette": [
+    "#5b3a52",
+    "#8a5c3e",
+    "#2e4037"
+   ],
+   "emissive": "#b6ff5c"
+  },
+  {
+   "id": "precursor",
+   "label": {
+    "ja": "古代超文明型",
+    "en": "Precursor"
+   },
+   "doctrine": {
+    "ja": "巨石のような一枚岩・幾何学の刻印・金の象嵌",
+    "en": "Monolithic stone-like slabs, geometric engravings, gold inlay"
+   },
+   "prompt": "sample doctrine text for precursor",
+   "palette": [
+    "#3b3a36",
+    "#a88b4a",
+    "#6f6a5e"
+   ],
+   "emissive": "#ffd27a"
+  },
+  {
+   "id": "pirate",
+   "label": {
+    "ja": "宇宙海賊型",
+    "en": "Pirate"
+   },
+   "doctrine": {
+    "ja": "継ぎはぎの船体・後付けの武装・派手な識別塗装",
+    "en": "Patchwork hulls, bolted-on weapons, loud markings"
+   },
+   "prompt": "sample doctrine text for pirate",
+   "palette": [
+    "#7a4b2a",
+    "#b0362a",
+    "#4a4f57"
+   ],
+   "emissive": "#ff8a3d"
+  },
+  {
+   "id": "machine",
+   "label": {
+    "ja": "機械知性文明型",
+    "en": "Machine"
+   },
+   "doctrine": {
+    "ja": "格子と立方体の集合・装飾なし・規則正しい灯火",
+    "en": "Lattices of cubes, no ornament, regular rows of lights"
+   },
+   "prompt": "sample doctrine text for machine",
+   "palette": [
+    "#4d5560",
+    "#22262b",
+    "#9aa3ad"
+   ],
+   "emissive": "#ff3df2"
+  }
+ ],
+ "classes": [
+  {
+   "id": "corvette",
+   "label": {
+    "ja": "コルベット",
+    "en": "Corvette"
+   },
+   "prompt": "sample class text for corvette",
+   "length_m": 120,
+   "hardpoints": {
+    "turret": [
+     1,
+     2
+    ],
+    "engine": [
+     1,
+     2
+    ],
+    "light": [
+     2,
+     4
+    ]
+   }
+  },
+  {
+   "id": "destroyer",
+   "label": {
+    "ja": "駆逐艦",
+    "en": "Destroyer"
+   },
+   "prompt": "sample class text for destroyer",
+   "length_m": 250,
+   "hardpoints": {
+    "turret": [
+     2,
+     4
+    ],
+    "engine": [
+     2,
+     3
+    ],
+    "light": [
+     2,
+     6
+    ]
+   }
+  },
+  {
+   "id": "cruiser",
+   "label": {
+    "ja": "巡洋艦",
+    "en": "Cruiser"
+   },
+   "prompt": "sample class text for cruiser",
+   "length_m": 500,
+   "hardpoints": {
+    "turret": [
+     3,
+     6
+    ],
+    "engine": [
+     2,
+     4
+    ],
+    "light": [
+     4,
+     8
+    ]
+   }
+  },
+  {
+   "id": "battleship",
+   "label": {
+    "ja": "戦艦",
+    "en": "Battleship"
+   },
+   "prompt": "sample class text for battleship",
+   "length_m": 900,
+   "hardpoints": {
+    "turret": [
+     4,
+     8
+    ],
+    "engine": [
+     3,
+     6
+    ],
+    "light": [
+     4,
+     12
+    ]
+   }
+  },
+  {
+   "id": "carrier",
+   "label": {
+    "ja": "空母",
+    "en": "Carrier"
+   },
+   "prompt": "sample class text for carrier",
+   "length_m": 1200,
+   "hardpoints": {
+    "turret": [
+     2,
+     4
+    ],
+    "engine": [
+     3,
+     6
+    ],
+    "light": [
+     6,
+     12
+    ],
+    "hangar": [
+     2,
+     4
+    ]
+   }
+  },
+  {
+   "id": "dreadnought",
+   "label": {
+    "ja": "旗艦",
+    "en": "Dreadnought"
+   },
+   "prompt": "sample class text for dreadnought",
+   "length_m": 2400,
+   "hardpoints": {
+    "turret": [
+     6,
+     12
+    ],
+    "engine": [
+     4,
+     8
+    ],
+    "light": [
+     8,
+     16
+    ],
+    "bridge": [
+     1,
+     1
+    ]
+   }
+  }
+ ],
+ "views": [
+  {
+   "id": "three_quarter",
+   "label": {
+    "ja": "鑑賞用の斜め",
+    "en": "Showcase three-quarter"
+   },
+   "prompt": "sample view text for three_quarter",
+   "width": 1344,
+   "height": 768
+  },
+  {
+   "id": "top_down",
+   "label": {
+    "ja": "艦隊戦用の真上",
+    "en": "Top-down for fleet battles"
+   },
+   "prompt": "sample view text for top_down",
+   "width": 1024,
+   "height": 1024
+  },
+  {
+   "id": "side",
+   "label": {
+    "ja": "横スクロール用の真横",
+    "en": "Side for side-scrollers"
+   },
+   "prompt": "sample view text for side",
+   "width": 1344,
+   "height": 768
+  }
+ ],
+ "common": {
+  "prompt": "original design, full ship visible, plain neutral background, no text, no planets, no other ships"
+ }
+}
