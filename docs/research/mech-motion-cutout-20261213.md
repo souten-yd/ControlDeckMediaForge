@@ -99,3 +99,22 @@ klein 4B で作った難しい実戦画像 10 枚。公開版: https://claude.ai
   - 盾・ガラス・発光・エフェクトの部品（枠 special・発光の多い weapon）は Klein Alpha 4B（plate＝背景の単色）。
   - 細い部品が多い枠（アンテナ・網）は BEN2。
   recipe_table の「切り抜き」の列として持たせ、部品の評価で確かめてから既定にする。
+
+## 部品づくりの LoRA 比較（2026-12-14・lora-bench）
+
+公開: https://claude.ai/artifact/VKbTFRBrecBctPtkprDLah （360 枚・お題 8×seed 3・強さ 0.8・1024²）
+
+- **Klein 4B（LoRA なし・Apache）が部品用の第一候補**: 指示した #00b140 をほぼそのまま出す（近傍 79%。Z-Image・Anima は 0%）→ 背景の単色が正確なので Klein Alpha の plate と色の切り抜きがそのまま効く。
+  部品 1 個（砲塔 1 基・腕 1 本）に従い、5.5 秒/枚（offload 込み）。
+- Z-Image（Apache）は腕・砲塔の指示で全身ロボ・戦車を描きがち。背景は淡い緑で指示の色に届かない。New Mecha（非商用）を足すと部品らしさと生体部品の質感は最良。
+- Anima は背景がくすんだ灰緑・NijiMecha は全てを全身メカにして 62% が画像の端に触れる（部品に不向き）。
+- 効果が見えない: Z-Image の Cyber Hard edge・blueprint Z 版。exoskeleton・Sf vehicle は全身・小型ロボへ寄せて部品には逆効果。
+- 宇宙戦艦はどの組も海上の軍艦に寄る → 艦の指示文に「宇宙・星の背景なし・横から」を強める必要。
+- **機体全体のお題ではどの土台も既存の有名ロボに似たデザインが出る**（目視）。文明の motif を必ず入れ、既存作品に似せない指示を brief に入れる。
+
+recipe_table（初版の決定）:
+| 用途 | 土台 | LoRA | 切り抜き |
+|---|---|---|---|
+| 部品（既定・商用可） | Klein 4B | なし | 単色の色＋HR-matting（直し後）／発光・盾は Klein Alpha |
+| 生体部品・質感重視（試用・非商用） | Z-Image | New Mecha | BEN2 |
+| 機体全体の参照画 | Klein 4B | なし | — |
