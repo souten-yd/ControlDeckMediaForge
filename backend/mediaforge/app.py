@@ -146,6 +146,8 @@ from .sprite_recipes import SpriteRecipeError, run_animate, run_generate, run_va
 from .sam3_server import Sam3Server
 from .sprite_mask import MaskError
 from . import sprite_model
+from . import starship
+from .starship_outputs import export_items as starship_export, save_hardpoints as starship_save_hardpoints
 from . import sprite_runtime
 from .sprite_workspace import SpriteWorkspace, SpriteWorkspaceError
 from . import vfx as sprite_vfx
@@ -3296,6 +3298,136 @@ def create_app(
         """単体表示（ControlDeck を通さない）の 2D ゲーム素材。埋め込みの WebSocket `sprites.<name>` と同じ関数。"""
         reject_host_paths(payload)
         return await sprite_rpc(name, payload)
+
+    # ── 艦船工廠（docs/design-starship-foundry.md）。画面 /api/v1/starship/* と agent /addon/v1/agent/starship/* は同じ本体 ──
+    def starship_input(payload: object) -> dict[str, Any]:
+        value = payload.get("input", payload) if isinstance(payload, dict) else None
+        if isinstance(payload, dict):
+            reject_host_paths(payload)
+        if not isinstance(value, dict):
+            raise HTTPException(status_code=422, detail={"code": "invalid_starship_request"})
+        return value
+
+    def starship_http(exc: starship.StarshipError) -> HTTPException:
+        status = 404 if exc.code == "asset_not_found" else 422
+        return HTTPException(status_code=status, detail={"code": exc.code, "message": str(exc)[:300]})
+
+    async def starship_call(function: Callable[[], Any]) -> Any:
+        try:
+            return await asyncio.to_thread(function)
+        except starship.StarshipError as exc:
+            raise starship_http(exc) from exc
+        except PixelArtError as exc:
+            raise HTTPException(status_code=422, detail={"code": exc.code}) from exc
+
+    def run_starship_catalog() -> dict[str, Any]:
+        try:
+            return starship.catalog()
+        except starship.StarshipError as exc:
+            raise starship_http(exc) from exc
+
+    async def run_starship_brief(payload: object) -> dict[str, Any]:
+        try:
+            request_value = starship.parse_request(starship.BriefRequest, starship_input(payload))
+            return starship.brief(request_value.faction, request_value.ship_class, request_value.view, request_value.extra)
+        except starship.StarshipError as exc:
+            raise starship_http(exc) from exc
+
+    async def run_starship_fleet(payload: object, identity: HostIdentity | None) -> dict[str, Any]:
+        """艦隊を image.generate の job として投入する。画面は投入だけして job の列を返す。
+        agent（identity あり）は generate/batch と同じく Host の lease 付きで 1 件ずつ終わりまで待つ。"""
+        try:
+            value = starship.parse_request(starship.FleetRequest, starship_input(payload))
+            batch_id = f"starship_{uuid.uuid4().hex}"
+            ships = starship.fleet_requests(value.faction, value.classes, value.view, value.count, value.seed,
+                                            value.extra, value.model_id, batch_id=batch_id)
+        except starship.StarshipError as exc:
+            raise starship_http(exc) from exc
+        jobs: list[dict[str, Any]] = []
+        async with manager.keep_worker_warm():
+            for ship in ships:
+                entry: dict[str, Any] = {"ship_class": ship.ship_class, "index": ship.index, "seed": ship.seed}
+                try:
+                    if identity is not None:
+                        job = await submit_hosted(ship.request, identity, workload_class="agent-interactive")
+                        terminal = await wait_for_terminal(job["id"], timeout=resolved.worker_timeout_sec + 60.0)
+                        await manager.wait_cleanup(job["id"])
+                        entry.update(job_id=terminal["id"], status=terminal["status"], asset_ids=terminal.get("asset_ids") or [])
+                        if terminal["status"] != "succeeded":
+                            entry["error"] = {"code": str((terminal.get("error") or {}).get("code") or "media_job_failed")}
+                    else:
+                        require_model_runtime(ship.request)
+                        submitted = manager.submit(apply_asset_brief(ship.request))
+                        entry.update(job_id=submitted.id, status=submitted.status.value)
+                except HTTPException as exc:
+                    detail = exc.detail if isinstance(exc.detail, dict) else {}
+                    entry.update(job_id=None, status="failed", error={"code": str(detail.get("code") or "media_job_failed")})
+                except (AssetBriefError, ProfileResolutionError) as exc:
+                    entry.update(job_id=None, status="failed", error={"code": getattr(exc, "code", "invalid_job_request")})
+                except TimeoutError:
+                    entry.update(status="failed", error={"code": "job_cleanup_timeout"})
+                jobs.append(entry)
+        return {"batch_id": batch_id, "faction": value.faction, "view": value.view, "jobs": jobs}
+
+    async def run_starship_hardpoints(payload: object) -> dict[str, Any]:
+        try:
+            value = starship.parse_request(starship.HardpointsSaveRequest, starship_input(payload))
+        except starship.StarshipError as exc:
+            raise starship_http(exc) from exc
+        return await starship_call(lambda: starship_save_hardpoints(store, value.asset_id, value.doc))
+
+    async def run_starship_export(payload: object) -> dict[str, Any]:
+        try:
+            value = starship.parse_request(starship.ExportRequest, starship_input(payload))
+        except starship.StarshipError as exc:
+            raise starship_http(exc) from exc
+        items = [item.model_dump() for item in value.items]
+        return await starship_call(lambda: starship_export(store, items, value.sizes, value.formats))
+
+    @app.get("/api/v1/starship/catalog")
+    async def api_starship_catalog() -> dict[str, Any]:
+        return run_starship_catalog()
+
+    @app.post("/api/v1/starship/brief")
+    async def api_starship_brief(request: Request) -> dict[str, Any]:
+        return await run_starship_brief(await request.json())
+
+    @app.post("/api/v1/starship/fleet")
+    async def api_starship_fleet(request: Request) -> dict[str, Any]:
+        return await run_starship_fleet(await request.json(), None)
+
+    @app.post("/api/v1/starship/hardpoints")
+    async def api_starship_hardpoints(request: Request) -> dict[str, Any]:
+        return await run_starship_hardpoints(await request.json())
+
+    @app.post("/api/v1/starship/export")
+    async def api_starship_export(request: Request) -> dict[str, Any]:
+        return await run_starship_export(await request.json())
+
+    @app.post("/addon/v1/agent/starship/catalog")
+    async def agent_starship_catalog(request: Request) -> dict[str, Any]:
+        await authorize_host(request)
+        return run_starship_catalog()
+
+    @app.post("/addon/v1/agent/starship/brief")
+    async def agent_starship_brief(request: Request) -> dict[str, Any]:
+        await authorize_host(request)
+        return await run_starship_brief(await request.json())
+
+    @app.post("/addon/v1/agent/starship/fleet")
+    async def agent_starship_fleet(request: Request) -> dict[str, Any]:
+        identity = await authorize_host(request)
+        return await run_starship_fleet(await request.json(), identity)
+
+    @app.post("/addon/v1/agent/starship/hardpoints")
+    async def agent_starship_hardpoints(request: Request) -> dict[str, Any]:
+        await authorize_host(request)
+        return await run_starship_hardpoints(await request.json())
+
+    @app.post("/addon/v1/agent/starship/export")
+    async def agent_starship_export(request: Request) -> dict[str, Any]:
+        await authorize_host(request)
+        return await run_starship_export(await request.json())
 
     @app.get("/api/v1/sprite/runtime")
     async def api_sprite_runtime() -> dict[str, Any]:

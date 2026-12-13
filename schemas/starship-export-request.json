@@ -1,0 +1,59 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://media-forge.local/schemas/starship-export-request.json",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "items"
+  ],
+  "properties": {
+    "items": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 24,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "asset_id"
+        ],
+        "properties": {
+          "asset_id": {
+            "type": "string",
+            "pattern": "^asset_[0-9a-f]{32}$",
+            "description": "A ship image Asset from media.starship.fleet."
+          },
+          "hardpoints": {
+            "type": "object",
+            "description": "Optional mount points: {version:1, width, height, bow:[x,y], points:[{id, kind (turret|missile|engine|light|bridge|hangar|shield), x, y, angle, size, arc}]}. Pixels from the top-left of the image, angle in degrees (0 = right, clockwise), at most 64 points, width and height must equal the image."
+          }
+        }
+      }
+    },
+    "sizes": {
+      "type": "array",
+      "maxItems": 4,
+      "uniqueItems": true,
+      "items": {
+        "type": "integer",
+        "minimum": 8,
+        "maximum": 256
+      },
+      "description": "Pixel-art sprite sizes to add (with formats containing sprite). Default [64]."
+    },
+    "formats": {
+      "type": "array",
+      "maxItems": 3,
+      "uniqueItems": true,
+      "items": {
+        "enum": [
+          "png",
+          "json",
+          "sprite"
+        ]
+      },
+      "description": "png is always the transparent full-size ship. json adds hardpoints.json, sprite adds shrunken sprite_<size>.png. Default [png, json]."
+    }
+  },
+  "description": "Turn chosen ship images into game assets: a transparent PNG (flat background removed), optional hardpoints.json, and optional shrunken sprites, bundled as one PNG Asset plus one zip Asset per ship. Call it after media.starship.fleet with the asset_ids you picked. It does not draw new ships; use media.starship.fleet for that, and media.sprite.postprocess for general pixel-art conversion."
+}

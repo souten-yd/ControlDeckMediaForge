@@ -1,0 +1,324 @@
+{
+  "version": 1,
+  "factions": [
+    {
+      "id": "imperial",
+      "label": {
+        "ja": "銀河帝国型",
+        "en": "Imperial"
+      },
+      "doctrine": {
+        "ja": "白銀の装甲と流麗に伸びた長い船体。高貴で威圧的な外観。",
+        "en": "Silver-white armor over a long, flowing hull. Noble and imposing."
+      },
+      "prompt": "an aristocratic imperial capital ship doctrine: a long, elegant, gently tapering hull with smooth sweeping lines, polished silver-white ceramic armor plates with fine gold trim and engraved crest-like geometric inlays, a tall slender command spire amidships, symmetrical layout, twin rows of long-barreled energy cannons in elegant armored housings, a cluster of large round engines glowing pale ice-blue at the stern, slim blade-like fins, immaculate and ceremonial finish",
+      "palette": [
+        "#e8e6df",
+        "#c9a64a",
+        "#2b3440"
+      ],
+      "emissive": "#7fd6ff"
+    },
+    {
+      "id": "federation",
+      "label": {
+        "ja": "惑星連邦型",
+        "en": "Federation"
+      },
+      "doctrine": {
+        "ja": "調和を重んじる探査・外交の艦。丸みのある船体と明るい発光部。",
+        "en": "Exploration and diplomacy craft with rounded, harmonious hulls and bright glowing panels."
+      },
+      "prompt": "a peaceful multi-world coalition exploration fleet doctrine: a clean rounded teardrop hull made of stacked smooth segments, pearl-white and pale-grey panels with soft blue-grey accent bands, a large glowing sensor array at the bow, two slim engine pods carried on short swept struts, wide observation windows, small compact turrets set flush into the hull, a laboratory-like module amidships, calm and optimistic industrial design, warm white running lights",
+      "palette": [
+        "#d9dde3",
+        "#8fa6c0",
+        "#3d5a80"
+      ],
+      "emissive": "#9fd8ff"
+    },
+    {
+      "id": "dictatorship",
+      "label": {
+        "ja": "軍事独裁型",
+        "en": "Military dictatorship"
+      },
+      "doctrine": {
+        "ja": "威圧と力の誇示。角張った暗色の船体と赤い灯火。",
+        "en": "Intimidation and displays of force. Angular dark hulls with red lights."
+      },
+      "prompt": "a brutalist militarized regime doctrine: a heavy wedge-shaped angular hull in matte black-iron and dark olive armor, stark symmetrical slab geometry, huge forward-facing gun batteries and rows of oversized turrets, blocky command tower with a tiny armored bridge, rivets, heavy bolted plates, riveted red stripe markings, dull red running lights and red glowing engine exhausts, utilitarian and menacing, no decoration beyond bold painted insignia stripes",
+      "palette": [
+        "#2a2d2f",
+        "#5a6148",
+        "#a02a2a"
+      ],
+      "emissive": "#ff4a3a"
+    },
+    {
+      "id": "advanced",
+      "label": {
+        "ja": "先進技術文明型",
+        "en": "Advanced technology civilization"
+      },
+      "doctrine": {
+        "ja": "継ぎ目のない曲面と浮遊する構造。清潔で未来的。",
+        "en": "Seamless curved surfaces and floating structure. Clean and futuristic."
+      },
+      "prompt": "a highly advanced post-scarcity civilization doctrine: a seamless smooth hull of white composite and brushed titanium, organic aerodynamic curves with no visible rivets, floating detached hull segments joined by faint light beams, recessed hidden weapon emplacements that open as thin glowing slits, ring-shaped drive halos at the stern glowing cyan and violet, minimal clean surface, graceful asymmetry, precise engineering",
+      "palette": [
+        "#f2f4f7",
+        "#a9b4c2",
+        "#5b3fd1"
+      ],
+      "emissive": "#7a6bff"
+    },
+    {
+      "id": "bio",
+      "label": {
+        "ja": "生体異星文明型",
+        "en": "Bio-organic alien civilization"
+      },
+      "doctrine": {
+        "ja": "殻と骨格で育てた船。非対称で湿った質感と脈打つ光。",
+        "en": "Grown from shell and bone. Asymmetric, wet textures and pulsing light."
+      },
+      "prompt": "a living bio-engineered alien fleet doctrine: a grown organic hull shaped like a chitinous shell with ribbed bone arches and sinuous tendril-like appendages, asymmetric body, mottled bruise-purple and bone-ivory surface with wet sheen, thorn-like spines, bulbous weapon sacs and glands instead of turrets, membranous sail-like fins, veined bioluminescent patches glowing toxic green and magenta, drive organs at the rear pulsing with soft light",
+      "palette": [
+        "#cfc3a8",
+        "#5b3a6b",
+        "#3fbf7f"
+      ],
+      "emissive": "#5dffa0"
+    },
+    {
+      "id": "precursor",
+      "label": {
+        "ja": "古代超文明型",
+        "en": "Precursor ancient civilization"
+      },
+      "doctrine": {
+        "ja": "失われた超文明の遺物。幾何学的な巨大構造と古びた金属。",
+        "en": "Relics of a lost super-civilization. Monumental geometry and ancient weathered metal."
+      },
+      "prompt": "an ancient vanished super-civilization doctrine: a monumental geometric hull of weathered dark bronze and green-black stone-like alloy, perfect symmetrical prisms, rings and obelisks, deep engraved glyph-like patterns, hovering detached fragments, no conventional turrets but a single great focusing aperture, mineral crust and age wear with faint gold-green light flowing through fine seams, silent and enigmatic, cathedral-like scale",
+      "palette": [
+        "#3c4a3f",
+        "#b08a3c",
+        "#1d2623"
+      ],
+      "emissive": "#e8c86a"
+    },
+    {
+      "id": "pirate",
+      "label": {
+        "ja": "宇宙海賊型",
+        "en": "Space pirates"
+      },
+      "doctrine": {
+        "ja": "寄せ集めの改造船。継ぎはぎの装甲と派手な塗装。",
+        "en": "Scavenged and modified ships. Patchwork armor and flashy paint."
+      },
+      "prompt": "a ragged space pirate fleet doctrine: a scavenged hull built from mismatched salvaged sections welded together, asymmetric patchwork armor plates in different colors, exposed pipes and cables, bolted-on extra gun turrets and missile racks of different makes, grappling hooks and boarding claws, scorched hull with hand-painted skull-like emblems and bright warning-color stripes, oversized mismatched engines venting orange flame, cobbled and menacing",
+      "palette": [
+        "#6b5a45",
+        "#c8502a",
+        "#d6b23a"
+      ],
+      "emissive": "#ff9a3a"
+    },
+    {
+      "id": "machine",
+      "label": {
+        "ja": "機械知性文明型",
+        "en": "Machine intelligence civilization"
+      },
+      "doctrine": {
+        "ja": "人の居場所を持たない設計。モジュール構造と冷たい光。",
+        "en": "Designed with no place for crews. Modular structure and cold light."
+      },
+      "prompt": "a crewless machine intelligence doctrine: a modular lattice hull built from repeating identical cubic and cylindrical units, brushed gunmetal and matte graphite panels, no windows or bridge, exposed truss frameworks with sensor arrays and a single large central optical core, weapon pods arranged on rotating rings in strict radial symmetry, thin cooling fins, cold white and electric blue light lines tracing the modules, efficient and inhuman",
+      "palette": [
+        "#4a5058",
+        "#9aa3ad",
+        "#2fa4ff"
+      ],
+      "emissive": "#6fd0ff"
+    }
+  ],
+  "classes": [
+    {
+      "id": "corvette",
+      "label": {
+        "ja": "コルベット",
+        "en": "Corvette"
+      },
+      "prompt": "a small fast corvette, short compact hull about 60 meters long, two or three small turrets, a single bridge window, one or two engines, agile proportions",
+      "length_m": 60,
+      "hardpoints": {
+        "turret": [
+          1,
+          3
+        ],
+        "engine": [
+          1,
+          2
+        ],
+        "light": [
+          2,
+          6
+        ]
+      }
+    },
+    {
+      "id": "destroyer",
+      "label": {
+        "ja": "駆逐艦",
+        "en": "Destroyer"
+      },
+      "prompt": "a destroyer escort, slim hull about 150 meters long with a sharp bow, four to six turrets in forward and aft groups, a small raised bridge, two or three engines, ready-for-action proportions",
+      "length_m": 150,
+      "hardpoints": {
+        "turret": [
+          3,
+          6
+        ],
+        "engine": [
+          2,
+          4
+        ],
+        "light": [
+          3,
+          8
+        ]
+      }
+    },
+    {
+      "id": "cruiser",
+      "label": {
+        "ja": "巡洋艦",
+        "en": "Cruiser"
+      },
+      "prompt": "a line cruiser, balanced hull about 350 meters long, a prominent bridge tower, six to ten turrets along the dorsal and flanks, a small hangar bay, three or four engines",
+      "length_m": 350,
+      "hardpoints": {
+        "turret": [
+          5,
+          10
+        ],
+        "engine": [
+          3,
+          5
+        ],
+        "light": [
+          4,
+          10
+        ]
+      }
+    },
+    {
+      "id": "battleship",
+      "label": {
+        "ja": "戦艦",
+        "en": "Battleship"
+      },
+      "prompt": "a battleship, massive hull about 900 meters long, heavily armored with thick layered plating, four to eight enormous main cannons in large turrets plus secondary batteries, a fortified command tower, three to six large engines",
+      "length_m": 900,
+      "hardpoints": {
+        "turret": [
+          4,
+          8
+        ],
+        "engine": [
+          3,
+          6
+        ],
+        "light": [
+          4,
+          12
+        ]
+      }
+    },
+    {
+      "id": "carrier",
+      "label": {
+        "ja": "空母",
+        "en": "Carrier"
+      },
+      "prompt": "a fleet carrier, wide flat-decked hull about 1100 meters long with a long open launch deck and a large hangar mouth, many small defensive turrets, a command island offset to one side, several fighter craft parked on the deck, four to six engines",
+      "length_m": 1100,
+      "hardpoints": {
+        "turret": [
+          4,
+          12
+        ],
+        "engine": [
+          4,
+          6
+        ],
+        "light": [
+          6,
+          16
+        ]
+      }
+    },
+    {
+      "id": "dreadnought",
+      "label": {
+        "ja": "旗艦（超弩級）",
+        "en": "Flagship dreadnought"
+      },
+      "prompt": "the fleet flagship dreadnought, gigantic hull about 2500 meters long, towering command citadel, an overwhelming array of heavy turrets and a single enormous spinal main weapon, layered armor, many large engines, a presence of absolute command",
+      "length_m": 2500,
+      "hardpoints": {
+        "turret": [
+          8,
+          16
+        ],
+        "engine": [
+          5,
+          9
+        ],
+        "light": [
+          8,
+          24
+        ]
+      }
+    }
+  ],
+  "views": [
+    {
+      "id": "three_quarter",
+      "label": {
+        "ja": "斜め（鑑賞用）",
+        "en": "Three-quarter (showcase)"
+      },
+      "prompt": "three-quarter front view from slightly above, dynamic angle, the whole ship fully visible with a little margin on all sides, strong rim lighting",
+      "width": 1344,
+      "height": 768
+    },
+    {
+      "id": "top_down",
+      "label": {
+        "ja": "真上（艦隊戦用）",
+        "en": "Top-down (fleet battle)"
+      },
+      "prompt": "strict top-down orthographic view looking straight down on the ship, the bow pointing to the top of the image, perfectly vertical centerline, the whole ship fully visible with margin, flat even lighting",
+      "width": 768,
+      "height": 1344
+    },
+    {
+      "id": "side",
+      "label": {
+        "ja": "真横（横スクロール用）",
+        "en": "Side (side-scroller)"
+      },
+      "prompt": "strict side elevation view, the bow pointing to the right of the image, horizontal centerline, the whole ship fully visible with margin, flat even lighting",
+      "width": 1344,
+      "height": 768
+    }
+  ],
+  "common": {
+    "prompt": "Original spaceship design, high-quality game concept art, highly detailed, crisp panel lines, believable scale and engineering, full ship visible, one ship only, plain neutral dark grey background, no text, no logo, no planets, no other ships, no people"
+  }
+}

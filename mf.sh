@@ -648,6 +648,7 @@ Usage:
   ./mf.sh ui-build [--check]
   ./mf.sh bundle build <version> <output-dir>
   ./mf.sh sprite postprocess|model|grid|palettes ...   (pixel-art post-processing, no GPU; --help)
+  ./mf.sh starship catalog|brief|hardpoints validate ...   (starship catalog and hardpoints, no GPU; --help)
   ./mf.sh test
   ./mf.sh tests run|report|failures|catalog ...   (test harness: ledger, cordon; see testharness.toml)
 EOF
@@ -674,6 +675,12 @@ main() {
       shift
       [ -x "$VENV/bin/python" ] || die "先に ./mf.sh test などで .venv を作ってください"
       PYTHONPATH="$REPO_ROOT/backend${PYTHONPATH:+:$PYTHONPATH}" exec "$VENV/bin/python" -m mediaforge.sprite_cli "$@"
+      ;;
+    # 艦船工廠の決定論の部分（カタログ・指示文・取り付け位置の検証）。生成は MCP の media.starship.fleet / 画面から。
+    starship)
+      shift
+      [ -x "$VENV/bin/python" ] || die "先に ./mf.sh test などで .venv を作ってください"
+      PYTHONPATH="$REPO_ROOT/backend${PYTHONPATH:+:$PYTHONPATH}" exec "$VENV/bin/python" -m mediaforge.starship_cli "$@"
       ;;
     test) [ "$#" -eq 1 ] || die "test takes no arguments"; export_cache_paths yes; ensure_env "$VENV" "$REPO_ROOT/requirements.txt" "core"; "$VENV/bin/python" -m pytest ;;
     env)
