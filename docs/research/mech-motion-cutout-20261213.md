@@ -84,3 +84,18 @@ klein 4B で作った難しい実戦画像 10 枚。公開版: https://claude.ai
 - 時間（2048）: BiRefNet 系 0.55 秒・5.1GB（今回の測り方）、BEN2 0.17 秒・1.8GB、lite 9.6 秒（CPU）。
 - 方針の見直し: 既定は **BEN2**（速く軽く、難しい素材の多くで最良）、ガラス・同色・黒装甲には **BiRefNet_HR 2048** を併用する案が有力。
   発光・盾・煙を残すには透過抽出（Klein Alpha）を測ってから決める。apply_matte の判定は採用の前に直す。
+
+## Klein Alpha（Extract-4B）と、後処理の直しの後（2026-12-14）
+
+- Klein Alpha 4B（composite と plate の 2 枚から RGBA を出す。512²・6 歩・guidance 4・約 6 秒・VRAM 9.1GiB）を diffusers だけへ移植。
+  base（FLUX.2-klein-base-4B）・RGBA VAE・Extract-4B LoRA はすべて Apache 2.0（商用可）。9B は非商用で未実施。
+- 難しいロボ 88 枚（最終出力の SAD・小さいほど良い）:
+  Klein 4B **38.1**・HR-matting 2048（#701 の後処理の直しの後）41.7・BiRefNet_HR 43.2・BEN2 43.4・lite 67.8。
+- 強み: ガラス・盾の半透明（SAD 14.8 対 BEN2 43.8・HR 36.9）、炎・光帯（9.2）。目視でも盾が自然な半透明の面として残る（BEN2 は汚れ、HR は輪郭だけ）。
+- 弱み: 細い部品（アンテナ・隙間の残り 0.30〜0.38、BEN2 は 0.80〜0.87）。768² にしても良くならない（学習が 512）。煙は全方法が残せない。
+- plate が要る: 単色背景で生成すれば plate はその単色で正確。模様のある背景では plate が合わず崩れる。
+- **方針（決定）**: 部品は単色背景で生成し、
+  - 既定の切り抜きは HR-matting 2048（直し後）または BEN2（軽い）。
+  - 盾・ガラス・発光・エフェクトの部品（枠 special・発光の多い weapon）は Klein Alpha 4B（plate＝背景の単色）。
+  - 細い部品が多い枠（アンテナ・網）は BEN2。
+  recipe_table の「切り抜き」の列として持たせ、部品の評価で確かめてから既定にする。
