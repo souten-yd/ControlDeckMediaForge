@@ -2,9 +2,10 @@ import { useEffect, useRef, useState } from "react";
 import { Button, Card, Chips, Field, Notice, Row, Stack, Switch, t } from "@forge/kit";
 
 import { LightEditor, lightSheet, LIGHT_FRAMES, type Lamp } from "./game2d-lights";
+import { actions, count, parseRig, release, renderRig, type Motion, type Rig } from "./game2d-rig.ts";
 import { estimateStep, frameDifference } from "./game2d-difference.ts";
 
-type Strip = { suggested: number | null; changes: number[]; sheet: HTMLCanvasElement; columns: number; width: number; height: number; names: string[] };
+type Strip = { motion?: Motion; stepX?: number; suggested: number | null; changes: number[]; sheet: HTMLCanvasElement; columns: number; width: number; height: number; names: string[] };
 const MAX_FRAMES = 16;
 const MAX_SIDE = 1024;
 
@@ -110,7 +111,7 @@ function download(strip: Strip, fps: number, step: number, format: Format) {
     return;
   }
   if (format === "json") {
-    data = new Blob([JSON.stringify({ image: "motion.png", fps, frames, ...(step ? { stepX: step } : {}) }, null, 2)], { type: "application/json" });
+    data = new Blob([JSON.stringify({ image: "motion.png", fps, frames, ...(strip.motion ? { motion: strip.motion, loop: strip.motion !== "attack" } : {}), ...(strip.motion === "attack" ? { releaseFrame: release } : {}), ...(step ? { stepX: step } : {}) }, null, 2)], { type: "application/json" });
   } else {
     data = new Blob([flipbook(strip, fps, step)], { type: "text/html;charset=utf-8" });
   }
@@ -123,11 +124,11 @@ function download(strip: Strip, fps: number, step: number, format: Format) {
 function ReviewPlayer({ strip, idle = false }: { strip: Strip; idle?: boolean }) {
   const { sheet, width, height, names, columns } = strip;
   const canvas = useRef<HTMLCanvasElement>(null);
-  const [playing, setPlaying] = useState(idle);
+  const [playing, setPlaying] = useState(idle || !!strip.motion);
   const [overlay, setOverlay] = useState(false);
-  const [step, setStep] = useState(0);
-  const [fps, setFps] = useState(6);
-  const [index, setIndex] = useState(idle ? 0 : 1);
+  const [step, setStep] = useState(strip.stepX ?? 0);
+  const [fps, setFps] = useState(strip.motion ? 12 : 6);
+  const [index, setIndex] = useState(idle || strip.motion ? 0 : 1);
   useEffect(() => {
     if (!playing) return;
     const timer = setInterval(() => setIndex(i => (i + 1) % names.length), 1000 / fps);
@@ -183,9 +184,52 @@ function ReviewPlayer({ strip, idle = false }: { strip: Strip; idle?: boolean })
   );
 }
 
+function RigEditor({ source }: { source: HTMLCanvasElement }) {
+  const [rig, setRig] = useState<Rig | null>(null);
+  const [result, setResult] = useState<Strip | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState(false);
+  async function read(file: File) {
+    setBusy(true);
+    setError(false);
+    setRig(null);
+    setResult(null);
+    try {
+      if (file.size > 256 * 1024) throw Error("size");
+      setRig(parseRig(await file.text(),source.width,source.height));
+    } catch { setError(true); }
+    finally { setBusy(false); }
+  }
+  function generate(motion: Motion) {
+    if (!rig) return;
+    setError(false);
+    try {
+      const { sheet, width, height } = renderRig(source,rig,motion);
+      const names = Array.from({length:count},(_,i) => motion+"-"+String(i).padStart(2,"0")+".png");
+      setResult({ ...analyze(sheet,4,width,height,names), motion, stepX:motion==="walk" ? rig.step : 0 });
+    } catch { setResult(null); setError(true); }
+  }
+  return <Stack>
+    <Field label={t("mech.rig")} htmlFor="review-rig" hint={t("mech.rigHint")}>
+      <input id="review-rig" type="file" accept=".json" disabled={busy} style={{maxWidth:"100%"}}
+        onChange={e => {
+          const file = e.target.files?.[0];
+          e.target.value = "";
+          if (file) void read(file);
+        }} />
+    </Field>
+    {error && <Notice tone="warn"><span data-rig-error>{t("mech.rigError")}</span></Notice>}
+    {rig && <Row wrap>{actions.map(motion =>
+      <Button key={motion} data-rig-motion={motion} onClick={() => generate(motion)}>{t(`mech.rig.${motion}`)}</Button>
+    )}</Row>}
+    {result && <ReviewPlayer key={result.motion} strip={result} />}
+  </Stack>;
+}
+
 export function ReviewFrames() {
   const [strip, setStrip] = useState<Strip | null>(null);
   const [idle, setIdle] = useState<Strip | null>(null);
+  const [rigMode,setRigMode] = useState(false);
   function bake(lamps: Lamp[]) {
     if (!strip) return;
     try {
@@ -219,7 +263,8 @@ export function ReviewFrames() {
       {failed && <Notice tone="warn"><span data-review-error>{t("mech.failed")}</span></Notice>}
       {strip && strip.names.length > 1 && <ReviewPlayer strip={strip} />}
       {strip && strip.names.length === 1 && <>
-        <div hidden={!!idle}><LightEditor source={strip.sheet} bake={bake} /></div>
+        <Switch label={t("mech.rigMode")} checked={rigMode} onChange={value => { setIdle(null); setRigMode(value); }} />
+        {rigMode ? <RigEditor source={strip.sheet} /> : <div hidden={!!idle}><LightEditor source={strip.sheet} bake={bake} /></div>}
         {idle && <>
           <Button onClick={() => setIdle(null)}>{t("mech.adjust")}</Button>
           <ReviewPlayer strip={idle} idle />
