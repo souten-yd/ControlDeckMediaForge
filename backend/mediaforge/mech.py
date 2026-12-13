@@ -32,6 +32,8 @@ MAX_ITEMS = 12
 MAX_COUNT = 3
 #: 部品 1 個を生成する画像の大きさ（既存の size envelope の内。生成後に節ごとの大きさへ揃える）。
 GENERATION_SIZE = (768, 768)
+#: 節の向き（orient）ごとの生成の大きさ。縦長の手足は縦長の絵へ、横長の武器は横長の絵へ頼む（上限はモデルの limits で縮める・fit_generation）。
+ORIENT_SIZE = {"vertical": (576, 1024), "horizontal": (1024, 576)}
 FAR_SHADE = 0.62
 
 
@@ -164,6 +166,8 @@ class TemplateSegment(_Strict):
     height: int = Field(ge=8, le=1024)
     attach: str | None = None
     points: list[dict[str, Any]] = Field(max_length=64)
+    prompt: str | None = Field(default=None, min_length=10, max_length=900)  # 節 1 枚を別に生成するときの指示（無ければ部品の prompt）
+    orient: Literal["vertical", "horizontal"] | None = None  # 生成後に主軸をこの向きへ回して揃える（手足の節は縦・武器は横）
 
 
 class PartTemplate(_Strict):
@@ -173,6 +177,7 @@ class PartTemplate(_Strict):
     family: str = Field(pattern=ID)
     label: Label
     prompt: str = Field(min_length=10, max_length=600)
+    translucent: Literal[True] | None = None  # 発光・半透明の部品。背景を色で抜くと縁が荒れるので、Klein Alpha の経路の候補（印だけ・今は使わない）
     segments: list[TemplateSegment] = Field(min_length=1, max_length=4)
 
 
@@ -409,13 +414,15 @@ def parse_request(model: type[BaseModel], value: Any) -> Any:
     return _validated(model, value)
 
 
-def _prompt(cat: dict[str, Any], civilization: dict[str, Any], template: dict[str, Any], extra: str) -> tuple[str, str]:
-    """(部品 1 個の指示文, 生成の組の id)。文明の motifs を使う（mech_prompt は機体全体の文で、部品の文には入れない）。"""
+def _prompt(cat: dict[str, Any], civilization: dict[str, Any], template: dict[str, Any], extra: str, segment: dict[str, Any] | None = None) -> tuple[str, str]:
+    """(部品の指示文, 生成の組の id)。文明の motifs を使う（mech_prompt は機体全体の文で、部品の文には入れない）。
+    segment を渡すと、その節 1 枚だけを描く指示（節の prompt）になる。{projectile} は文明ごとの架空の射出機構の言葉。"""
     recipe_id = recipe_for(cat, template["slot"], template["family"])
     recipe = next(item for item in cat["recipes"] if item["id"] == recipe_id)
     family = next(item for item in cat["families"] if item["id"] == template["family"])
     text = cat["templates"][recipe["template"]]
-    for key, value in (("{motifs}", civilization["motifs"]), ("{part}", template["prompt"]), ("{family}", family["prompt"]), ("{common}", cat["common"]["prompt"])):
+    part = ((segment or {}).get("prompt") or template["prompt"]).replace("{projectile}", civilization.get("projectile") or "an invented electromagnetic accelerator")
+    for key, value in (("{motifs}", civilization["motifs"]), ("{part}", part), ("{family}", family["prompt"]), ("{common}", cat["common"]["prompt"])):
         text = text.replace(key, value)
     if not text.endswith("."):
         text += "."
@@ -424,14 +431,30 @@ def _prompt(cat: dict[str, Any], civilization: dict[str, Any], template: dict[st
     return text, recipe_id
 
 
-def brief(civilization: str, template: str, extra: str = "") -> dict[str, Any]:
-    """文明と部品の型から、部品 1 個の指示文・生成の大きさ・生成の組を組む（決定論）。mech_prompt は機体全体の参照画用に別に返す。"""
+def fit_generation(width: int, height: int, envelope: dict[str, Any] | None) -> tuple[int, int]:
+    """生成の大きさをモデルの limits（max_width / max_height / max_pixels・無ければ max_side）へ収める。縦横比は保ち、決め打ちの数字は使わない。"""
+    return starship.fit_size(width, height, envelope)
+
+
+def segment_size(segment: dict[str, Any], envelope: dict[str, Any] | None = None) -> tuple[int, int]:
+    width, height = ORIENT_SIZE.get(segment.get("orient") or "", GENERATION_SIZE)
+    return fit_generation(width, height, envelope)
+
+
+def brief(civilization: str, template: str, extra: str = "", envelope: dict[str, Any] | None = None) -> dict[str, Any]:
+    """文明と部品の型から、部品の指示文・生成の大きさ・生成の組を組む（決定論）。mech_prompt は機体全体の参照画用に別に返す。
+    segments は節ごとの指示と大きさ（節は別々に生成する。1 節の部品は部品の指示と同じ）。"""
     request = _validated(BriefRequest, {"civilization": civilization, "template": template, "extra": extra})
     cat = _catalog_dict()
     civ = _civilization(request.civilization)
     part = _template(cat, request.template)
     prompt, recipe = _prompt(cat, civ, part, request.extra)
-    return {"prompt": prompt, "width": GENERATION_SIZE[0], "height": GENERATION_SIZE[1], "recipe": recipe, "mech_prompt": civ["mech_prompt"]}
+    segments = []
+    for segment in part["segments"]:
+        text, _ = _prompt(cat, civ, part, request.extra, segment)
+        width, height = segment_size(segment, envelope)
+        segments.append({"id": segment["id"], "prompt": text, "width": width, "height": height})
+    return {"prompt": prompt, "width": GENERATION_SIZE[0], "height": GENERATION_SIZE[1], "recipe": recipe, "mech_prompt": civ["mech_prompt"], "segments": segments}
 
 
 # ── 部品の生成の要求 ──────────────────────────────────────────────────────
@@ -449,16 +472,28 @@ class PartsRequest(_Strict):
 
 
 @dataclass(frozen=True)
+class SegmentJob:
+    segment: str
+    request: JobRequest
+
+
+@dataclass(frozen=True)
 class PartJob:
+    """部品 1 個 = 節の数だけの image.generate の job（手足は節ごとに別々に作る）。"""
     part_id: str
     template: str
     index: int
     seed: int
-    request: JobRequest
+    jobs: list[SegmentJob]
 
 
 def _recipe_base(cat: dict[str, Any], recipe_id: str) -> str | None:
     return next(item for item in cat["recipes"] if item["id"] == recipe_id).get("base") or None
+
+
+def default_model_id() -> str | None:
+    """生成の組が使う土台のモデル（呼び手が決めないとき）。大きさの上限を引くのに使う。"""
+    return _recipe_base(_catalog_dict(), recipe_for(_catalog_dict(), "*", "*"))
 
 
 def new_part_id() -> str:
@@ -466,34 +501,40 @@ def new_part_id() -> str:
 
 
 def part_requests(civilization: str, items: list[dict[str, Any]], seed: int | None = None, extra: str = "",
-                  model_id: str | None = None, batch_id: str | None = None) -> list[PartJob]:
-    """部品 1 個 = image.generate の job 1 件。seed は通し番号 i で seed+i（決定論）。背景は単色で頼み、抜くのは既存の後処理（alpha_intent required）。"""
+                  model_id: str | None = None, batch_id: str | None = None, envelope: dict[str, Any] | None = None) -> list[PartJob]:
+    """部品 1 個 = 節ごとの image.generate の job（1 節の部品は 1 件）。seed は部品の通し番号 i で seed+i、節 k は seed+i+1000k（決定論）。
+    背景は単色で頼み、抜くのは既存の後処理（alpha_intent required）。大きさは節の向きで決め、envelope（モデルの limits）に収める。"""
     value = _validated(PartsRequest, {"civilization": civilization, "items": items, "seed": seed, "extra": extra, "model_id": model_id})
     cat = _catalog_dict()
     civ = _civilization(value.civilization)
     base_seed = value.seed if value.seed is not None else random.randrange(0, 2**31 - 1000)
-    jobs: list[PartJob] = []
+    parts: list[PartJob] = []
     for item in value.items:
         template = _template(cat, item.template)
-        text, recipe = _prompt(cat, civ, template, value.extra)
         for index in range(item.count):
             part_id = new_part_id()
-            item_seed = base_seed + len(jobs)
-            # model_id を呼び手が決めないときは recipe の base を使う。記録するだけで
-            # 別のモデルが選ばれると、台帳の「Klein 4B」と実物が食い違う。未導入なら
-            # manual routing が model_unavailable で止まる（黙って別モデルへ落とさない）。
-            model_id = value.model_id or _recipe_base(cat, recipe)
-            policy: dict[str, Any] = ({"model_policy": "manual", "model_id": model_id} if model_id else {"model_policy": "auto"})
-            request = JobRequest.model_validate({
-                "operation": "image.generate", "intent": text, **policy,
-                "constraints": {"width": GENERATION_SIZE[0], "height": GENERATION_SIZE[1], "seed": item_seed,
-                                "asset_brief": {"role": "general", "alpha_intent": "required"},
-                                "mech": {"civilization": civ["id"], "template": template["id"], "slot": template["slot"], "family": template["family"],
-                                         "recipe": recipe, "part_id": part_id, "index": index, **({"variant": template["variant"]} if template.get("variant") else {}),
-                                         **({"batch_id": batch_id} if batch_id else {})}},
-            })
-            jobs.append(PartJob(part_id, template["id"], index, item_seed, request))
-    return jobs
+            item_seed = base_seed + len(parts)
+            jobs: list[SegmentJob] = []
+            for position, segment in enumerate(template["segments"]):
+                text, recipe = _prompt(cat, civ, template, value.extra, segment)
+                # model_id を呼び手が決めないときは recipe の base を使う。記録するだけで
+                # 別のモデルが選ばれると、台帳の「Klein 4B」と実物が食い違う。未導入なら
+                # manual routing が model_unavailable で止まる（黙って別モデルへ落とさない）。
+                model = value.model_id or _recipe_base(cat, recipe)
+                policy: dict[str, Any] = ({"model_policy": "manual", "model_id": model} if model else {"model_policy": "auto"})
+                width, height = segment_size(segment, envelope)
+                request = JobRequest.model_validate({
+                    "operation": "image.generate", "intent": text, **policy,
+                    "constraints": {"width": width, "height": height, "seed": item_seed + 1000 * position,
+                                    "asset_brief": {"role": "general", "alpha_intent": "required"},
+                                    "mech": {"civilization": civ["id"], "template": template["id"], "slot": template["slot"], "family": template["family"],
+                                             "recipe": recipe, "part_id": part_id, "index": index, "segment": segment["id"], "segment_index": position,
+                                             **({"variant": template["variant"]} if template.get("variant") else {}),
+                                             **({"batch_id": batch_id} if batch_id else {})}},
+                })
+                jobs.append(SegmentJob(segment["id"], request))
+            parts.append(PartJob(part_id, template["id"], index, item_seed, jobs))
+    return parts
 
 
 # ── 設計図 ────────────────────────────────────────────────────────────────

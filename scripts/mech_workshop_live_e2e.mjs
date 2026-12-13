@@ -26,7 +26,10 @@ for (const model of manifest.models) { model.state = "experimental"; model.measu
 writeFileSync(join(data, "models.json"), JSON.stringify(manifest));
 const env = { ...process.env, MEDIA_FORGE_MODEL_MANIFEST: join(data, "models.json"), MEDIA_FORGE_DATA_DIR: join(data, "data"), MEDIA_FORGE_MODEL_STORE_ROOT: join(data, "models"), HF_HOME: join(data, "hf"), MEDIA_FORGE_CONTROLDECK_URL: "http://127.0.0.1:9", PYTHONPATH: "backend:." };
 delete env.CONTROL_DECK_CONFIG; delete env.CONTROL_DECK_REPO;
-const server = spawn(join(root, ".venv/bin/python"), ["-m", "mediaforge", "--port", port], { cwd: root, env, stdio: ["ignore", "ignore", "pipe"] });
+// 目録の生成の組の土台（Klein 4B）はこの偽の環境に入っていない。manual 指定は model_unavailable で止まるのが本番の決まりなので、
+// この通し試験だけ土台なし（auto）にして偽の生成器へ回す（tests/test_mech_api.py の autouse と同じ）。
+const launcher = "import sys, runpy; from mediaforge import mech; mech._recipe_base = lambda cat, recipe_id: None; sys.argv = ['mediaforge', '--port', sys.argv[1]]; runpy.run_module('mediaforge', run_name='__main__')";
+const server = spawn(join(root, ".venv/bin/python"), ["-c", launcher, port], { cwd: root, env, stdio: ["ignore", "ignore", "pipe"] });
 let log = "";
 server.stderr.on("data", (chunk) => { log = (log + chunk).slice(-6000); });
 process.on("exit", () => { if (server.exitCode === null) server.kill("SIGKILL"); });

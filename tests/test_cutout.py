@@ -287,6 +287,52 @@ def test_a_matte_over_a_flat_background_leaves_no_colour_cast(tmp_path):
     assert len(pink) * 100 / len(kept) < 1.0, f"桃色が {len(pink)}/{len(kept)} 残っている"
 
 
+def test_a_matte_over_a_green_background_is_despilled_not_unmixed_and_never_turns_pink_or_purple(tmp_path):
+    """緑（#00b140）の背景は、混ぜ戻しでなく「緑の成分を max(赤, 青) まで下げる」despill で縁を直す。
+
+    混ぜ戻し（c = a*f + (1-a)*b を f へ戻す）は、緑を引いた分だけ赤と青が相対的に持ち上がり、白い機体の縁が桃色・紫に寄った（実機）。
+    白系の被写体は縁が緑と混ざりやすく、いちばん目立つ。縁の帯の外（被写体の内側）は触らない。
+    """
+    from PIL import Image, ImageDraw, ImageFilter
+
+    from mediaforge.cutout import apply_matte
+
+    green = (0, 177, 64)
+    image = Image.new("RGB", (256, 256), green)
+    ImageDraw.Draw(image).ellipse((58, 58, 198, 198), fill=(238, 238, 244))  # 白い機体
+    path = tmp_path / "output.png"
+    image.filter(ImageFilter.GaussianBlur(2)).convert("RGBA").save(path)
+    mask_path = tmp_path / "matte.png"
+    _mask_for().save(mask_path)  # 硬い縁の形（半径 70）
+
+    assert apply_matte(path, mask_path) is True
+    with Image.open(path) as opened:
+        opened.load()
+        result = opened.convert("RGBA")
+    kept = [p[:3] for p in result.getdata() if p[3] > 0]
+    assert kept
+    leaning_green = [c for c in kept if c[1] > max(c[0], c[2]) + 8]
+    assert not leaning_green, f"緑が縁に残っている: {len(leaning_green)}"
+    pink = [c for c in kept if min(c[0], c[2]) > c[1] + 10]  # 赤と青がともに緑より強い = 桃色・紫
+    assert not pink, f"縁が桃色・紫に寄った: {len(pink)}"
+    assert result.getpixel((128, 128))[:3] == (238, 238, 244)  # 内側は動かない
+
+
+def test_despill_limits_green_to_the_larger_of_red_and_blue_only_near_the_edge():
+    from PIL import Image
+
+    from mediaforge.cutout import _despill_green
+
+    image = Image.new("RGB", (40, 40), (60, 200, 90))
+    alpha = Image.new("L", (40, 40), 255)
+    for x in range(0, 10):
+        for y in range(40):
+            alpha.putpixel((x, y), 0)
+    out = _despill_green(image, alpha)
+    assert out.getpixel((10, 20)) == (60, 90, 90)  # 縁の帯: 緑は max(赤 60, 青 90) = 90 まで
+    assert out.getpixel((30, 20)) == (60, 200, 90)  # 帯の外は緑の被写体のまま
+
+
 def test_a_matte_that_keeps_nothing_is_refused(tmp_path):
     """抜きすぎたものを「透過あり」として通さない。検査が理由を名指しできる
     ように、触らずに False を返す。"""

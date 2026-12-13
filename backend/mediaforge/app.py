@@ -1366,6 +1366,19 @@ def create_app(
             "envelope_source": "measured",
         }
 
+    def generation_envelope(model_id: str | None = None) -> dict[str, Any]:
+        """生成の大きさの上限。model_id があればそのモデルの limits（max_width / max_height / max_pixels）、無ければ入っているモデル全部で通る範囲。
+        目録の大きさ（艦の views・メカの節）をこの範囲へ縦横比のまま収めるのに使う。"""
+        base = size_envelope()
+        if model_id:
+            try:
+                item = next((model for model in load_all_models() if model.model_id == model_id), None)
+            except ModelRegistryError:
+                item = None
+            if item is not None:
+                return {**base, "max_width": item.max_width, "max_height": item.max_height, "max_pixels": item.max_pixels}
+        return base
+
     def size_presets(envelope: dict[str, Any]) -> list[dict[str, Any]]:
         """Presets are clamped into the envelope instead of being hardcoded."""
         multiple = int(envelope["multiple_of"])
@@ -3331,7 +3344,8 @@ def create_app(
     async def run_starship_brief(payload: object) -> dict[str, Any]:
         try:
             request_value = starship.parse_request(starship.BriefRequest, starship_input(payload))
-            return starship.brief(request_value.faction, request_value.ship_class, request_value.view, request_value.extra, request_value.type)
+            return starship.brief(request_value.faction, request_value.ship_class, request_value.view, request_value.extra, request_value.type,
+                                  envelope=generation_envelope(None))
         except starship.StarshipError as exc:
             raise starship_http(exc) from exc
 
@@ -3342,7 +3356,8 @@ def create_app(
             value = starship.parse_request(starship.FleetRequest, starship_input(payload))
             batch_id = f"starship_{uuid.uuid4().hex}"
             ships = starship.fleet_requests(value.faction, value.classes, value.view, value.count, value.seed,
-                                            value.extra, value.model_id, batch_id=batch_id, type=value.type)
+                                            value.extra, value.model_id, batch_id=batch_id, type=value.type,
+                                            envelope=generation_envelope(value.model_id))
         except starship.StarshipError as exc:
             raise starship_http(exc) from exc
         jobs: list[dict[str, Any]] = []
@@ -3490,7 +3505,7 @@ def create_app(
     async def run_mech_brief(payload: object) -> dict[str, Any]:
         try:
             value = mech.parse_request(mech.BriefRequest, mech_input(payload))
-            return mech.brief(value.civilization, value.template, value.extra)
+            return mech.brief(value.civilization, value.template, value.extra, envelope=generation_envelope(mech.default_model_id()))
         except mech.MechError as exc:
             raise mech_http(exc) from exc
 
@@ -3500,37 +3515,52 @@ def create_app(
         try:
             value = mech.parse_request(mech.PartsRequest, mech_input(payload))
             batch_id = f"mech_{uuid.uuid4().hex}"
-            pieces = mech.part_requests(value.civilization, [item.model_dump() for item in value.items], value.seed, value.extra, value.model_id, batch_id=batch_id)
+            pieces = mech.part_requests(value.civilization, [item.model_dump() for item in value.items], value.seed, value.extra, value.model_id, batch_id=batch_id,
+                                          envelope=generation_envelope(value.model_id or mech.default_model_id()))
         except mech.MechError as exc:
             raise mech_http(exc) from exc
         jobs: list[dict[str, Any]] = []
         async with manager.keep_worker_warm():
             for piece in pieces:
+                # 部品 1 個 = 節ごとの job。応答は部品 1 個につき 1 行（job_id は先頭の節・job_ids は全部の節）。
                 entry: dict[str, Any] = {"part_id": piece.part_id, "template": piece.template, "index": piece.index, "seed": piece.seed}
+                job_ids: list[str] = []
+                statuses: list[str] = []
+                asset_ids: list[str] = []
                 try:
-                    if identity is not None:
-                        job = await submit_hosted(piece.request, identity, workload_class="agent-interactive" if wait else "interactive")
-                        if not wait:  # 埋め込みの画面（/ws）: 投入だけして返す。進みは jobs.get
-                            entry.update(job_id=job["id"], status=job.get("status", "queued"))
-                            jobs.append(entry)
-                            continue
-                        terminal = await wait_for_terminal(job["id"], timeout=resolved.worker_timeout_sec + 60.0)
-                        await manager.wait_cleanup(job["id"])
-                        entry.update(job_id=terminal["id"], status=terminal["status"], asset_ids=terminal.get("asset_ids") or [])
-                        if terminal["status"] != "succeeded":
-                            entry["error"] = {"code": str((terminal.get("error") or {}).get("code") or "media_job_failed")}
+                    for segment_job in piece.jobs:
+                        request = segment_job.request
+                        if identity is not None:
+                            job = await submit_hosted(request, identity, workload_class="agent-interactive" if wait else "interactive")
+                            job_ids.append(job["id"])
+                            if not wait:  # 埋め込みの画面（/ws）: 投入だけして返す。進みは jobs.get
+                                statuses.append(job.get("status", "queued"))
+                                continue
+                            terminal = await wait_for_terminal(job["id"], timeout=resolved.worker_timeout_sec + 60.0)
+                            await manager.wait_cleanup(job["id"])
+                            statuses.append(terminal["status"])
+                            asset_ids.extend(terminal.get("asset_ids") or [])
+                            if terminal["status"] != "succeeded":
+                                entry["error"] = {"code": str((terminal.get("error") or {}).get("code") or "media_job_failed")}
+                                break
                         else:
+                            require_model_runtime(request)
+                            submitted = manager.submit(apply_asset_brief(request))
+                            job_ids.append(submitted.id)
+                            statuses.append(submitted.status.value)
+                    entry.update(job_id=job_ids[0] if job_ids else None, job_ids=job_ids)
+                    failed = [status for status in statuses if status in ("failed", "canceled")]
+                    entry["status"] = failed[0] if failed else ("succeeded" if wait and identity is not None and len(statuses) == len(piece.jobs) else (statuses[0] if statuses else "queued"))
+                    if identity is not None and wait:
+                        entry["asset_ids"] = asset_ids
+                        if entry["status"] == "succeeded":
                             record = await mech_call(lambda part_id=piece.part_id: mech_outputs.load_part(store, part_id))
                             entry.update(state=record["state"], segments=[{"id": s["id"], "asset_id": s["asset_id"]} for s in record["segments"]])
-                    else:
-                        require_model_runtime(piece.request)
-                        submitted = manager.submit(apply_asset_brief(piece.request))
-                        entry.update(job_id=submitted.id, status=submitted.status.value)
                 except HTTPException as exc:
                     detail = exc.detail if isinstance(exc.detail, dict) else {}
-                    entry.update(job_id=None, status="failed", error={"code": str(detail.get("code") or "media_job_failed")})
+                    entry.update(job_id=job_ids[0] if job_ids else None, job_ids=job_ids, status="failed", error={"code": str(detail.get("code") or "media_job_failed")})
                 except (AssetBriefError, ProfileResolutionError) as exc:
-                    entry.update(job_id=None, status="failed", error={"code": getattr(exc, "code", "invalid_job_request")})
+                    entry.update(job_id=job_ids[0] if job_ids else None, job_ids=job_ids, status="failed", error={"code": getattr(exc, "code", "invalid_job_request")})
                 except TimeoutError:
                     entry.update(status="failed", error={"code": "job_cleanup_timeout"})
                 jobs.append(entry)

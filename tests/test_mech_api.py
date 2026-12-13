@@ -12,7 +12,7 @@ from pathlib import Path
 from PIL import Image
 
 from conftest import wait_terminal
-from mediaforge import mech
+from mediaforge import mech, mech_outputs
 from test_host_execution import host_client
 
 import pytest
@@ -38,7 +38,8 @@ def make_parts(client, civilization, templates, **extra):
     assert response.status_code == 200, response.text
     records = {}
     for entry in response.json()["jobs"]:
-        assert wait_terminal(client, entry["job_id"], timeout=20)["status"] == "succeeded"
+        for job_id in entry["job_ids"]:  # 部品 1 個 = 節ごとの job。全部の終わりを待つ
+            assert wait_terminal(client, job_id, timeout=20)["status"] == "succeeded"
         got = client.get("/api/v1/mech/part", params={"part_id": entry["part_id"]})
         assert got.status_code == 200, got.text
         records[entry["template"]] = got.json()
@@ -114,7 +115,9 @@ def test_parts_submit_one_image_job_per_part_and_become_segment_assets_in_the_in
     assert body["batch_id"].startswith("mech_")
     assert [(j["template"], j["index"], j["seed"]) for j in body["jobs"]] == [("leg_biped_standard", 0, 7), ("leg_biped_standard", 1, 8), ("head_simple", 0, 9)]
     first = body["jobs"][0]
-    assert wait_terminal(client, first["job_id"], timeout=20)["status"] == "succeeded"
+    assert len(first["job_ids"]) == 3 and first["job_id"] == first["job_ids"][0] and len(body["jobs"][2]["job_ids"]) == 1  # 脚は 3 節・頭は 1 節
+    for job_id in first["job_ids"]:
+        assert wait_terminal(client, job_id, timeout=20)["status"] == "succeeded"
     request = client.get(f"/api/v1/jobs/{first['job_id']}").json()["request"]
     assert request["operation"] == "image.generate" and request["constraints"]["mech"]["part_id"] == first["part_id"]
     assert request["constraints"]["mech"]["batch_id"] == body["batch_id"] and "machine" in request["intent"].lower()
@@ -123,20 +126,24 @@ def test_parts_submit_one_image_job_per_part_and_become_segment_assets_in_the_in
     assert (record["slot"], record["variant"], record["family"], record["seed"], record["job_id"]) == ("leg", "biped", "standard", 7, first["job_id"])
     spec = next(p for p in mech.raw_catalog()["parts"] if p["id"] == "leg_biped_standard")
     assert [s["id"] for s in record["segments"]] == ["upper", "lower", "foot"] and [s.get("attach") for s in record["segments"]] == [None, "knee", "ankle"]
-    source = client.get(f"/api/v1/jobs/{first['job_id']}").json()["asset_ids"][0]
-    for segment, template in zip(record["segments"], spec["segments"]):
+    assert record["job_ids"] == first["job_ids"]
+    for segment, template, job_id in zip(record["segments"], spec["segments"], first["job_ids"]):
+        source = client.get(f"/api/v1/jobs/{job_id}").json()["asset_ids"][0]  # 節ごとに別の生成画像が親
         image = Image.open(io.BytesIO(client.get(f"/api/v1/assets/{segment['asset_id']}/content").content))
         assert image.size == (template["width"], template["height"]) == (segment["hardpoints"]["width"], segment["hardpoints"]["height"]) and image.mode == "RGBA"
         assert client.get(f"/api/v1/assets/{segment['asset_id']}").json()["parent_asset_ids"] == [source]
         provenance = client.get(f"/api/v1/assets/{segment['asset_id']}/provenance").json()
         assert provenance["operation"] == "mech.part" and provenance["parent_asset_ids"] == [source]
-        assert segment["hardpoints"] == mech.validate_segment_doc(mech.segment_doc(template))  # 目録の初期値のまま
+        # 継ぎ手は実画像の alpha から置いた値（目録の点と同じ id・向き。位置は不透明な画素の上）
+        assert [(p["id"], p.get("angle")) for p in segment["hardpoints"]["points"]] == [(p["id"], p.get("angle")) for p in template["points"]]
+        assert all(image.getpixel((p["x"], p["y"]))[3] > 8 for p in segment["hardpoints"]["points"])
     # 同じ部品の 2 回目の取り出しは新しい素材を作らない
     again = client.get("/api/v1/mech/part", params={"part_id": first["part_id"]}).json()
     assert again == record
     # 在庫（できた部品だけ・新しい順）。残りの job の終わりを待ってから取る
     for entry in body["jobs"][1:]:
-        wait_terminal(client, entry["job_id"], timeout=20)
+        for job_id in entry["job_ids"]:
+            wait_terminal(client, job_id, timeout=20)
         client.get("/api/v1/mech/part", params={"part_id": entry["part_id"]})
     stock = client.get("/api/v1/mech/inventory").json()["parts"]
     assert {p["part_id"] for p in stock} == {j["part_id"] for j in body["jobs"]}
@@ -157,7 +164,7 @@ def test_a_part_whose_job_is_still_running_is_generating_and_a_failed_one_is_fai
     # 待っている仕事は generating（記録はまだ無く、在庫にも出ない）
     waiting = mech.part_requests("bio", [{"template": "head_simple"}])[0]
     store = client.app.state.store
-    store.create_job(waiting.request)
+    store.create_job(waiting.jobs[0].request)
     record = client.get("/api/v1/mech/part", params={"part_id": waiting.part_id}).json()
     assert record["state"] == "generating" and record["segments"] == [] and record["template"] == "head_simple"
     assert client.get("/api/v1/mech/inventory").json() == {"parts": []}
@@ -171,7 +178,7 @@ def test_the_agent_parts_wait_for_each_job_with_a_host_lease_and_return_the_made
         jobs = response.json()["jobs"]
         assert [j["status"] for j in jobs] == ["succeeded", "succeeded"] and [j["state"] for j in jobs] == ["ready", "ready"]
         assert [len(j["segments"]) for j in jobs] == [1, 2] and all(j["asset_ids"] for j in jobs)
-        assert len(state["resource_requests"]) == 2  # 1 件ずつ、Host の lease を取って直列に走る
+        assert len(state["resource_requests"]) == 3  # 節ごとに 1 件ずつ（頭 1 + 腕 2）、Host の lease を取って直列に走る
         assert [p["template"] for p in client.get("/api/v1/mech/inventory").json()["parts"]] == ["arm_standard", "head_standard"]
 
 
@@ -279,7 +286,11 @@ def test_export_makes_a_bundle_with_parts_rig_layers_and_sheets(client):
     sheet = Image.open(io.BytesIO(bundle.read("sheet_walk.png")))
     atlas = json.loads(bundle.read("sheet.json"))
     cell = atlas["actions"]["walk"]
-    assert sheet.size == (cell["width"] * 4, cell["height"] * 4) == (2560, 2560) and sheet.getchannel("A").getbbox()
+    source = atlas["crop"]["source"]
+    assert sheet.size == (cell["width"] * 4, cell["height"] * 4) and sheet.getchannel("A").getbbox()
+    assert (source["width"], source["height"]) == (640, 640) and cell["width"] < source["width"] and cell["height"] < source["height"]  # 元のコマより詰まる
+    assert mech_outputs.occupancy(sheet, cell["width"], cell["height"]) >= 0.7  # 機体がコマの 7〜8 割を占める
+    assert all(atlas["actions"][name]["width"] == cell["width"] and atlas["actions"][name]["height"] == cell["height"] for name in atlas["actions"])  # 全動作で同じ枠
     small = Image.open(io.BytesIO(bundle.read("sheet_walk_64.png")))
     assert small.width // 4 == cell["sizes"]["64"]["width"] <= 64
     assert [r["action"] for r in atlas["report"]] == ["idle", "walk"]

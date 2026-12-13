@@ -1031,6 +1031,15 @@ class Store:
                 f"SELECT * FROM jobs WHERE json_extract(request_json, '$.constraints.{group}.{key}') = ? ORDER BY created_at DESC LIMIT 1", (value,)).fetchone()
         return self._with_wait(self._job(row)) if row else None
 
+    def jobs_by_constraint(self, group: str, key: str, value: str) -> list[Job]:
+        """job_by_constraint の複数版（古い順）。1 つの部品を節ごとの job で作るメカ工房が、部品の id から全部の節の job を引く。"""
+        if not re.fullmatch(r"[a-z_]{1,40}", group) or not re.fullmatch(r"[a-z_]{1,40}", key):
+            raise ValueError("group and key must be lowercase letters and underscores")
+        with self._connect() as connection:
+            rows = connection.execute(
+                f"SELECT * FROM jobs WHERE json_extract(request_json, '$.constraints.{group}.{key}') = ? ORDER BY created_at ASC, id ASC", (value,)).fetchall()
+        return [self._with_wait(self._job(row)) for row in rows]
+
     def list_assets(self, limit: int = 100) -> list[Asset]:
         with self._connect() as connection:
             rows = connection.execute("SELECT metadata_json FROM assets WHERE id NOT IN (SELECT asset_id FROM library_trash) ORDER BY created_at DESC LIMIT ?", (limit,)).fetchall()

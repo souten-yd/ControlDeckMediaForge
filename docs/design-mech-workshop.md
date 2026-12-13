@@ -238,11 +238,24 @@ localStorage を使わない、320 px で横にはみ出さない、押す的は
    `tests/mech-logic.test.mjs` と同じ値になること（TS で作った結果を fixture にして Python と突き合わせる。艦船工廠の concept_briefs と同じやり方）。
 2. **実装済み** `validate_hardpoints` に socket を足した（§4・既存の試験は変えずに通る）。
 3. **実装済み** `pose()` と `renderRig()` の Python への移植（`mech_rig.py`・Pillow だけ。Chrome との差は試験 `test_mech_render.py` で測る）（書き出しの sheet を backend で描くため）。層ごとの絵で描く。TS の pose の値を fixture にして合わせる。
-4. 生成の後段（背景を抜く → 節に分ける → 大きさを揃える）。背景は既存の後処理（`alpha_intent: required`）、節への分割は **仮の方法**（切り詰めた絵を縦に節の高さの比で分ける。`mech_outputs.split_part`）。**実モデルの絵での評価は未**（mech-flow の D 案の評価が先）。
+4. **実装済み（2026-12-14 改・実モデルの生成で分かった問題 A・B の直し）** 生成は**節ごとに別々**（上腕・前腕・手、大腿・下腿・足を別の部品画像として作る＝節の数だけ image.generate。
+   1 枚を縦に切り分ける仮の分割は廃止）。節の指示文は目録の `segments[].prompt`（手足の節は「真っ直ぐ縦・上が付け根」、武器は「水平・銃口が右」）、向きは `orient`（vertical / horizontal）。
+   生成の大きさは向きで決め（縦長 576×1024・横長 1024×576・ほかは 768²）、モデルの limits（max_width / max_height / max_pixels）へ縦横比のまま縮める（`starship.fit_size`・決め打ちの上限は使わない）。
+   背景は既存の後処理（`alpha_intent: required`）で抜き、そのあと `mech_outputs.prepare_segment`（切り詰め → alpha の主軸（PCA）で縦／横へ回す → 節の大きさへ収める）。
+   **継ぎ手は実画像の alpha から幾何だけで置く**（`mech_fit.place_points`・LLM なし）: 節は主軸の上端の中央を plug・下端の中央を次の節の socket（端から太さの 0.35 倍だけ内側）、
+   胴は首＝上端の中央・肩＝上 2〜3 割・腰＝下端（二脚は左右・四脚の胴長は前後に 2 組）・背中＝左の縁、頭は下端の中央、武器の握りは下端の左寄り（近接は左端の中央・画面で直せる）。
+   ほかの点（光る点）は目録の相対位置を輪郭へ写して不透明な画素へ寄せる。置いた値は部品の hardpoints（`parameters.mech.placed = "auto"`）に保存し、画面の手直しは今までどおり新しい版で重ねる。
+   目録の値は、自動で置けないとき（絵が空など）の既定。motion_report は組んだ実際の継ぎ手から計算する（機体ごとに値が変わる）。
+   応答は部品 1 個につき 1 行（`job_id` は先頭の節・`job_ids` が全部の節）。part.get は全節の job が成功してから登録し、どれかが失敗なら failed・作っている間は generating。
 5. **決めたこと（司令塔・実装済み）**: (a) 戦車・ホバー（脚 0 本）は Rig に入れない（`compatible: false`・書き出しから `rig.json` を外し、設計図・部品・sheet だけ）。(b) 部品の文は `motifs`、`mech_prompt` は全体の参照画と基準画（brief が別に返す）。(c) 部品の絵は canvas 512・縮尺 0.6 のまま。(d) `recipe_table` は `default` の 1 行のまま。
    旧い書き方（参考）: (a) 戦車・ホバーを Rig に入れるか。(b) 文明の `mech_prompt` を部品の文にどう使うか。
    (c) 部品の絵の大きさ（今の目録は canvas 512・縮尺 0.6 を前提にした値。実モデルの出力に合わせて直す）。(d) `recipe_table` の中身（評価の後）。
-6. 目録の継ぎ手の位置は**見本の絵に合わせた仮の値**。実モデルの絵では合わないので、初期値の出し方（重なりの帯から推定・mech-flow §2）を評価する。
+6. 目録の継ぎ手の位置は見本の絵に合わせた仮の値で、実画像には合わなかった。4 の自動配置に置き換えた（目録の値は既定へ下げた）。実モデルの絵での見た目の評価は司令塔が流す。
+7. **背景の後処理（2026-12-14）**: 緑（#00b140 など）の背景は、混ぜ戻しの差し引きをやめ、縁（透明との境から 2 画素）の緑の成分を max(赤, 青) まで下げる despill（`cutout._despill_green`）。
+   白系の縁が桃色・紫に寄る過補正を避ける。指示文の共通部は「床・接地の影・映り込みなし」を強めた。発光・半透明の部品（`translucent: true`）は Klein Alpha の経路の候補としての印だけ（未実装）。
+8. **武器（2026-12-14）**: 「実弾」は実在の銃器に見えるため、指示文では文明ごとの架空の機構（`civilizations.json` の `projectile`・例: レールガン・質量投射器）に言い換え、全武器に「実在の武器に似せない」「水平・銃口が右」を入れた。ラベルは変えない。
+9. **動きのシート（2026-12-14）**: 全動作・全コマの外接矩形の和に余白 12 %（長い辺に対して両側）を付けた枠へ全コマを切り詰める（機体がコマの 7〜8 割）。枠は全動作で共通で、sheet.json の `crop` に元のコマの座標を残す。
+10. **艦の views**: 目録（1344×768 など）はそのまま、投入時にモデルの limits へ縦横比のまま縮める（Klein 4B は 1024²・max_pixels 1,048,576 で全件 resource_limit だった）。
 
 ## 11. 試験と確認
 
@@ -254,7 +267,8 @@ localStorage を使わない、320 px で横にはみ出さない、押す的は
 - backend（2026-12-14）: `tests/test_mech.py`（TS の fixture `tests/fixtures/mech/logic.json` との突き合わせ・目録・指示文・socket・設計図・CLI・契約）、`tests/test_mech_render.py`（Chrome が描いた基準 `tests/fixtures/mech/render/` との画素の差）、
   `tests/test_mech_api.py`（口 3 つの同一性・fake worker での生成 → 在庫 → 継ぎ手の保存 → 組み立て → 書き出し）。fixture は `node scripts/mech_fixture.mjs`、基準画像は `CHROME_BIN=/usr/bin/google-chrome node scripts/mech_render_fixture.mjs` で作り直す（TS を変えたら作り直す。古くなると試験が落ちる）。
 - `scripts/mech_workshop_live_e2e.mjs`（画面 → 本物の backend → 偽の生成器）: 部品の生成・継ぎ手の保存・組み立て・動き・書き出しを 1280 px と 320 px で通す。
-- NOT TESTED: 実モデルでの部品の生成と質（節への分割は仮）、ControlDeck の埋め込み（RPC）での動作（Host stub の WebSocket のみ）、iPhone の実機、スクリーンリーダーでの読み上げ。
+- backend 追加（2026-12-14）: `tests/test_mech_fit.py`（合成の alpha で向きの整え・継ぎ手の位置・動きの目安が機体で変わること・シートの占有率）、`tests/test_cutout.py`（緑の despill）、`tests/test_starship.py`（fleet の寸法）。
+- NOT TESTED: 実モデルでの部品の生成と質（継ぎ手の自動配置の見た目）、ControlDeck の埋め込み（RPC）での動作（Host stub の WebSocket のみ）、iPhone の実機、スクリーンリーダーでの読み上げ。
 
 ## 12. backend の実装メモ（2026-12-14）
 

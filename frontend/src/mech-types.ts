@@ -51,7 +51,7 @@ export interface MechCatalog {
 export interface PartSegment { id: string; asset_id: string; attach?: string; hardpoints: SegmentDoc }
 export interface PartRecord {
   part_id: string; template: string; civilization: string; slot: string; variant?: string; family: string;
-  recipe?: string; seed?: number; state: "generating" | "ready" | "failed"; job_id?: string; segments: PartSegment[]; created_at?: string;
+  recipe?: string; seed?: number; state: "generating" | "ready" | "failed"; job_id?: string; /** 節ごとの生成の仕事（部品 1 個 = 節の数だけ）。無ければ job_id だけ。 */ job_ids?: string[]; segments: PartSegment[]; created_at?: string;
 }
 
 export interface BlueprintMount { part: string | null; /** 付け根の角度の足し引き（度）。 */ angle?: number; scale?: number; behind?: boolean; z?: number }
@@ -59,7 +59,7 @@ export interface BlueprintMount { part: string | null; /** 付け根の角度の
 export interface Blueprint { version: 1; id?: string; name?: string; civilization: string; frame: string; mounts: Record<string, BlueprintMount>; motion: MotionSettings }
 
 export interface PartsRequest { civilization: string; items: { template: string; count: number }[]; seed?: number; extra?: string; model_id?: string }
-export interface PartJob { job_id: string; part_id: string; template: string; index: number; seed?: number }
+export interface PartJob { job_id: string; job_ids?: string[]; part_id: string; template: string; index: number; seed?: number }
 export interface PartsResponse { batch_id: string; jobs: PartJob[] }
 export interface MechBrief { prompt: string; width: number; height: number; recipe?: string }
 export interface AssembleResponse { blueprint: Blueprint; rig?: unknown; problems?: { code: string; mount?: string }[] }

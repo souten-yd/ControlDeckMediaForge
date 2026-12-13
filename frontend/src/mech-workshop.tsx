@@ -15,7 +15,7 @@ import { AssemblyScreen } from "./mech-assembly";
 import { mechClient } from "./mech-client";
 import { assemble, layoutPart, ownMounts, recipeFor, templatesFor, toRig, type Assembly, type Mat } from "./mech-logic.ts";
 import { MotionScreen } from "./mech-motion";
-import { attachPart, chooseCivilization, chooseFrame, frameOf, patchSlot, saveAll, useImages, usePartJobs, workshop, type Screen } from "./mech-store";
+import { attachPart, chooseCivilization, chooseFrame, frameOf, jobIdsOf, patchSlot, saveAll, useImages, usePartJobs, workshop, type Screen } from "./mech-store";
 import type { Frame, FrameMount, MechCatalog, MechClient, PartRecord, PartTemplate } from "./mech-types.ts";
 import { Num, Palette, RadioCards, Steps } from "./starship-foundry";
 import { MAX_EXTRA, parseSeed, pick } from "./starship-logic.ts";
@@ -124,7 +124,9 @@ function Candidate({ client, catalog, record, selected, onPick, onView, onRetry 
   const name = pick(templateOf(catalog, record.template)?.label, locale, record.template);
   const civilization = pick(catalog.civilizations.find((item) => item.id === record.civilization)?.label, locale, record.civilization);
   if (record.state !== "ready") {
-    const job = record.job_id ? client.job(record.job_id) : null;
+    // 節ごとの仕事のうち、失敗したもの → 動いているもの → 先頭、の順に代表を選ぶ（進みの表示）。
+    const views = jobIdsOf(record).map((id) => client.job(id)).filter((view): view is NonNullable<typeof view> => Boolean(view));
+    const job = views.find((view) => view.view.state === "failed" || view.view.state === "canceled") ?? views.find((view) => view.view.state === "running") ?? views.find((view) => view.view.state !== "succeeded") ?? views[0] ?? null;
     const failed = record.state === "failed";
     const status = job?.view.state ?? "queued";
     return (
@@ -568,7 +570,7 @@ export function MechWorkshop({ onClose }: { onClose: () => void }) {
     try {
       const result = await client.parts({ civilization: state.civilization, items: items.map(({ template, count }) => ({ template, count })), ...(typeof seed === "number" ? { seed } : {}), ...(state.extra.trim() ? { extra: state.extra.trim() } : {}) });
       const jobs = [...result.jobs];
-      client.watch(jobs.map((job) => job.job_id));
+      client.watch(jobs.flatMap((job) => job.job_ids?.length ? job.job_ids : [job.job_id]));
       workshop.set((now) => {
         const records = { ...now.parts }, slots = { ...now.slots }, mounts = { ...now.blueprint!.mounts };
         for (const item of items) {
@@ -576,7 +578,7 @@ export function MechWorkshop({ onClose }: { onClose: () => void }) {
           const mine = jobs.filter((job) => job.template === item.template).splice(0, item.count);
           for (const job of mine) {
             jobs.splice(jobs.indexOf(job), 1);
-            records[job.part_id] = { part_id: job.part_id, template: item.template, civilization: state.civilization, slot: template?.slot ?? "", variant: template?.variant, family: template?.family ?? "", seed: job.seed, state: "generating", job_id: job.job_id, segments: [] };
+            records[job.part_id] = { part_id: job.part_id, template: item.template, civilization: state.civilization, slot: template?.slot ?? "", variant: template?.variant, family: template?.family ?? "", seed: job.seed, state: "generating", job_id: job.job_id, ...(job.job_ids?.length ? { job_ids: job.job_ids } : {}), segments: [] };
           }
           if (!mine.length || !slots[item.mount]) continue;
           // 失敗した候補は並びから外す（作り直したものに置き換わる）。

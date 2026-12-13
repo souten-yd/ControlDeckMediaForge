@@ -20,7 +20,8 @@
       "emissive": "#7fd6ff",
       "motifs": "polished silver-white ceramic plates, fine gold trim, engraved geometric inlays, long tapering elegant forms, symmetry, pale ice-blue glow",
       "ship_prompt": "an aristocratic imperial capital ship doctrine: a long, elegant, gently tapering hull with smooth sweeping lines, polished silver-white ceramic armor plates with fine gold trim and engraved crest-like geometric inlays, a tall slender command spire amidships, symmetrical layout, twin rows of long-barreled energy cannons in elegant armored housings, a cluster of large round engines glowing pale ice-blue at the stern, slim blade-like fins, immaculate and ceremonial finish",
-      "mech_prompt": "an aristocratic imperial-doctrine humanoid war machine: tall slender silhouette in polished silver-white ceramic armor with fine gold trim and engraved crest-like geometric inlays, long elegant limbs, a high plumed command crest, symmetrical stance, a slim long-barreled energy rifle, pale ice-blue glowing joints, immaculate ceremonial finish"
+      "mech_prompt": "an aristocratic imperial-doctrine humanoid war machine: tall slender silhouette in polished silver-white ceramic armor with fine gold trim and engraved crest-like geometric inlays, long elegant limbs, a high plumed command crest, symmetrical stance, a slim long-barreled energy rifle, pale ice-blue glowing joints, immaculate ceremonial finish",
+      "projectile": "a gold-bound linear coil accelerator that fires ceramic slugs"
     },
     {
       "id": "federation",
@@ -41,7 +42,8 @@
       "emissive": "#9fd8ff",
       "motifs": "pearl-white and pale-grey rounded panels, soft blue-grey bands, smooth stacked segments, bright glowing sensor panels, warm white lights",
       "ship_prompt": "a peaceful multi-world coalition exploration fleet doctrine: a clean rounded teardrop hull made of stacked smooth segments, pearl-white and pale-grey panels with soft blue-grey accent bands, a large glowing sensor array at the bow, two slim engine pods carried on short swept struts, wide observation windows, small compact turrets set flush into the hull, a laboratory-like module amidships, calm and optimistic industrial design, warm white running lights",
-      "mech_prompt": "a peaceful coalition exploration humanoid mech: rounded friendly proportions of stacked smooth segments in pearl-white and pale-grey panels with soft blue-grey accent bands, a large glowing sensor visor, compact flush tools instead of weapons, utility pods on the back, calm optimistic industrial design, warm white lights"
+      "mech_prompt": "a peaceful coalition exploration humanoid mech: rounded friendly proportions of stacked smooth segments in pearl-white and pale-grey panels with soft blue-grey accent bands, a large glowing sensor visor, compact flush tools instead of weapons, utility pods on the back, calm optimistic industrial design, warm white lights",
+      "projectile": "a compact magnetic mass driver for inert utility slugs"
     },
     {
       "id": "dictatorship",
@@ -62,7 +64,8 @@
       "emissive": "#ff4a3a",
       "motifs": "matte black-iron and dark olive slabs, angular wedges, bolted plates, rivets, painted red stripes, dull red lights",
       "ship_prompt": "a brutalist militarized regime doctrine: a heavy wedge-shaped angular hull in matte black-iron and dark olive armor, stark symmetrical slab geometry, huge forward-facing gun batteries and rows of oversized turrets, blocky command tower with a tiny armored bridge, rivets, heavy bolted plates, riveted red stripe markings, dull red running lights and red glowing engine exhausts, utilitarian and menacing, no decoration beyond bold painted insignia stripes",
-      "mech_prompt": "a brutalist militarized regime heavy mech: a squat angular wedge-shaped body in matte black-iron and dark olive armor, thick slab limbs with heavy bolted plates and rivets, oversized shoulder gun batteries, a tiny armored sensor slit, bold painted red stripe markings, dull red glowing optics, utilitarian and menacing"
+      "mech_prompt": "a brutalist militarized regime heavy mech: a squat angular wedge-shaped body in matte black-iron and dark olive armor, thick slab limbs with heavy bolted plates and rivets, oversized shoulder gun batteries, a tiny armored sensor slit, bold painted red stripe markings, dull red glowing optics, utilitarian and menacing",
+      "projectile": "a crude electromagnetic rail slinger of bolted iron slabs"
     },
     {
       "id": "advanced",
@@ -83,7 +86,8 @@
       "emissive": "#7a6bff",
       "motifs": "seamless white composite and brushed titanium, aerodynamic curves, floating detached segments joined by light, thin glowing slits, cyan and violet halos",
       "ship_prompt": "a highly advanced post-scarcity civilization doctrine: a seamless smooth hull of white composite and brushed titanium, organic aerodynamic curves with no visible rivets, floating detached hull segments joined by faint light beams, recessed hidden weapon emplacements that open as thin glowing slits, ring-shaped drive halos at the stern glowing cyan and violet, minimal clean surface, graceful asymmetry, precise engineering",
-      "mech_prompt": "a highly advanced post-scarcity humanoid frame: a seamless smooth body of white composite and brushed titanium with organic aerodynamic curves and no visible rivets, floating detached armor segments joined by faint light beams, hidden emplacements opening as thin glowing slits, a cyan and violet halo ring behind the shoulders, graceful asymmetry"
+      "mech_prompt": "a highly advanced post-scarcity humanoid frame: a seamless smooth body of white composite and brushed titanium with organic aerodynamic curves and no visible rivets, floating detached armor segments joined by faint light beams, hidden emplacements opening as thin glowing slits, a cyan and violet halo ring behind the shoulders, graceful asymmetry",
+      "projectile": "a floating-ring field accelerator that throws needles of dense matter"
     },
     {
       "id": "bio",
@@ -104,7 +108,8 @@
       "emissive": "#5dffa0",
       "motifs": "living flesh-like armor, chitin plates, wet sheen, veins and pulsing glands, bone-like ribs, bioluminescent glow",
       "ship_prompt": "a living bio-engineered alien fleet doctrine: a grown organic hull shaped like a chitinous shell with ribbed bone arches and sinuous tendril-like appendages, asymmetric body, mottled bruise-purple and bone-ivory surface with wet sheen, thorn-like spines, bulbous weapon sacs and glands instead of turrets, membranous sail-like fins, veined bioluminescent patches glowing toxic green and magenta, drive organs at the rear pulsing with soft light",
-      "mech_prompt": "a bio-organic alien war creature-machine: a grown body of living armor and chitin plates with a wet sheen, bone-like ribs and tendon-like cables, pulsing glands, claw-like limbs, an organic head with no face, bioluminescent glow along the veins, asymmetrical grown shape"
+      "mech_prompt": "a bio-organic alien war creature-machine: a grown body of living armor and chitin plates with a wet sheen, bone-like ribs and tendon-like cables, pulsing glands, claw-like limbs, an organic head with no face, bioluminescent glow along the veins, asymmetrical grown shape",
+      "projectile": "a living spine launcher grown from bone and sinew that spits hardened shards"
     },
     {
       "id": "precursor",
@@ -125,7 +130,8 @@
       "emissive": "#e8c86a",
       "motifs": "dark green-grey patinated metal, weathered gold inlays, monolithic geometry, glyph-like engraved bands, warm amber glow",
       "ship_prompt": "an ancient vanished super-civilization doctrine: a monumental geometric hull of weathered dark bronze and green-black stone-like alloy, perfect symmetrical prisms, rings and obelisks, deep engraved glyph-like patterns, hovering detached fragments, no conventional turrets but a single great focusing aperture, mineral crust and age wear with faint gold-green light flowing through fine seams, silent and enigmatic, cathedral-like scale",
-      "mech_prompt": "an ancient precursor guardian construct: a monolithic humanoid body of dark green-grey patinated metal with weathered gold inlays, geometric engraved glyph bands, heavy stepped shoulders, a faceless smooth mask with one amber light, a silent ancient presence"
+      "mech_prompt": "an ancient precursor guardian construct: a monolithic humanoid body of dark green-grey patinated metal with weathered gold inlays, geometric engraved glyph bands, heavy stepped shoulders, a faceless smooth mask with one amber light, a silent ancient presence",
+      "projectile": "an ancient glyph-engraved resonant rail that throws amber stone pellets"
     },
     {
       "id": "pirate",
@@ -146,7 +152,8 @@
       "emissive": "#ff9a3a",
       "motifs": "scavenged mismatched plates, welded patches, rust and soot, hand-painted markings, orange and mustard accents, improvised guns",
       "ship_prompt": "a ragged space pirate fleet doctrine: a scavenged hull built from mismatched salvaged sections welded together, asymmetric patchwork armor plates in different colors, exposed pipes and cables, bolted-on extra gun turrets and missile racks of different makes, grappling hooks and boarding claws, scorched hull with hand-painted skull-like emblems and bright warning-color stripes, oversized mismatched engines venting orange flame, cobbled and menacing",
-      "mech_prompt": "a space-pirate scavenged mech: a mismatched body built from salvaged plates of rust brown and sooty grey, crude welds and patches, hand-painted orange markings, improvised oversized guns bolted on, exposed pipes and a cockpit cage, scarred and lived-in, glowing orange vents"
+      "mech_prompt": "a space-pirate scavenged mech: a mismatched body built from salvaged plates of rust brown and sooty grey, crude welds and patches, hand-painted orange markings, improvised oversized guns bolted on, exposed pipes and a cockpit cage, scarred and lived-in, glowing orange vents",
+      "projectile": "a scrap-built rail gun welded from pipes and capacitors"
     },
     {
       "id": "machine",
@@ -167,7 +174,8 @@
       "emissive": "#6fd0ff",
       "motifs": "cold grey metal modules, repeated identical units, blue-white optics, exposed neat conduits, geometric precision, no ornament",
       "ship_prompt": "a crewless machine intelligence doctrine: a modular lattice hull built from repeating identical cubic and cylindrical units, brushed gunmetal and matte graphite panels, no windows or bridge, exposed truss frameworks with sensor arrays and a single large central optical core, weapon pods arranged on rotating rings in strict radial symmetry, thin cooling fins, cold white and electric blue light lines tracing the modules, efficient and inhuman",
-      "mech_prompt": "a machine-intelligence civilization drone body: a cold grey-metal modular frame of repeated identical segments, neat exposed conduits, a cluster of cool blue-white optic sensors in place of a head, geometric precision, no decoration, multi-jointed limbs with tool-like hands"
+      "mech_prompt": "a machine-intelligence civilization drone body: a cold grey-metal modular frame of repeated identical segments, neat exposed conduits, a cluster of cool blue-white optic sensors in place of a head, geometric precision, no decoration, multi-jointed limbs with tool-like hands",
+      "projectile": "a modular rail accelerator made of a stack of identical coil rings"
     },
     {
       "id": "frontier",
@@ -188,7 +196,8 @@
       "emissive": "#ffb02e",
       "motifs": "repurposed industrial plates, patched welds, hazard stripes in yellow and black, exposed hydraulics, scratched paint, work lamps",
       "ship_prompt": "a frontier settler working vessel doctrine: a blocky patchwork hull assembled from repurposed mining and cargo rigs, mismatched dull-steel and sand-colored plates with yellow-and-black hazard stripe bands, visible welds and bolted patches, exposed hydraulic arms and drill-like tools, a boxy cab-style bridge with a wide window, mining lasers repurposed as weapons, stacked cargo pods, floodlight rows, worn and scratched working finish, amber work-light engines",
-      "mech_prompt": "a frontier settler work mech: a boxy patchwork body assembled from repurposed mining and loader parts, dull-steel and sand-colored plates with yellow-and-black hazard stripe bands, exposed hydraulic arms, a drill and a clamp for hands, a cage cab with a wide window, floodlights, scratched worn finish, amber work lamps"
+      "mech_prompt": "a frontier settler work mech: a boxy patchwork body assembled from repurposed mining and loader parts, dull-steel and sand-colored plates with yellow-and-black hazard stripe bands, exposed hydraulic arms, a drill and a clamp for hands, a cage cab with a wide window, floodlights, scratched worn finish, amber work lamps",
+      "projectile": "a pneumatic rivet-driver cannon made from industrial tools"
     },
     {
       "id": "corporate",
@@ -209,7 +218,8 @@
       "emissive": "#4fd1e8",
       "motifs": "uniform white and grey injection-molded panels, stenciled serial numbers, modular boxes, rounded corners, clean seams, teal indicator strips",
       "ship_prompt": "a vast commercial conglomerate fleet doctrine: a modular boxy hull of uniform white and light-grey molded panels with rounded corners and clean consistent seams, stenciled alphanumeric serial codes and barcode-like stripes, repeating identical container-like modules stacked in a grid, sterile unadorned bridge block, small utilitarian turrets in neat housings, teal indicator strips, uniform mass-produced look like a consumer product, soft teal engine glow",
-      "mech_prompt": "a mass-produced commercial security mech: a uniform white and light-grey molded body with rounded corners and clean seams, stenciled serial codes and barcode-like stripes, boxy modular limbs, a smooth visor with a teal indicator strip, standard-issue tool-like weapon, sterile product-like finish"
+      "mech_prompt": "a mass-produced commercial security mech: a uniform white and light-grey molded body with rounded corners and clean seams, stenciled serial codes and barcode-like stripes, boxy modular limbs, a smooth visor with a teal indicator strip, standard-issue tool-like weapon, sterile product-like finish",
+      "projectile": "a standardized linear mass driver in a smooth grey casing"
     },
     {
       "id": "far_future",
@@ -230,7 +240,8 @@
       "emissive": "#c9f1ff",
       "motifs": "solidified light, mirror-polished seamless surfaces, parts floating apart held by gravity fields, flowing shifting forms, prismatic reflections, no visible joints",
       "ship_prompt": "a far-future transcendent civilization doctrine: a hull of solidified light and mirror-polished seamless metal whose form flows like liquid, separate sections floating apart held together only by visible gravity-field ripples, no visible joints or weapons, thin luminous ribbons and rings orbiting the body, prismatic reflections across the surface, weightless graceful composition, pale cyan and soft violet glow, otherworldly and effortless",
-      "mech_prompt": "a far-future transcendent humanoid frame: a body of solidified light and mirror-polished seamless metal with flowing liquid-like contours, limbs and armor shards floating apart held by faint gravity-field ripples, luminous ribbons and rings orbiting the figure, prismatic reflections, pale cyan and soft violet glow, weightless and effortless"
+      "mech_prompt": "a far-future transcendent humanoid frame: a body of solidified light and mirror-polished seamless metal with flowing liquid-like contours, limbs and armor shards floating apart held by faint gravity-field ripples, luminous ribbons and rings orbiting the figure, prismatic reflections, pale cyan and soft violet glow, weightless and effortless",
+      "projectile": "a ribbon-wrapped gravity accelerator that casts beads of frozen light"
     },
     {
       "id": "ancient_colossus",
@@ -251,7 +262,8 @@
       "emissive": "#ff8a3d",
       "motifs": "weathered sandstone and green-bronze, temple columns, relief carvings, pictographic bands, cracks glowing like embers, monumental symmetric mass",
       "ship_prompt": "an ancient colossal temple-civilization doctrine: a monumental symmetrical hull carved like weathered sandstone and verdigris bronze, fluted temple-column pillars along the sides, relief carvings and pictographic bands, stepped ziggurat-like superstructure, bronze plated prow shaped like a stylized beast head, cracks and engraved channels glowing like embers from within, chipped and eroded surfaces, heavy and timeless, warm orange ember glow",
-      "mech_prompt": "an ancient colossus guardian: a monumental symmetrical humanoid carved like weathered sandstone and verdigris bronze, fluted column-like limbs, relief carvings and pictographic bands across the chest, a stylized stone mask face, cracks and engraved channels glowing like embers from within, eroded chipped surfaces, heavy and timeless"
+      "mech_prompt": "an ancient colossus guardian: a monumental symmetrical humanoid carved like weathered sandstone and verdigris bronze, fluted column-like limbs, relief carvings and pictographic bands across the chest, a stylized stone mask face, cracks and engraved channels glowing like embers from within, eroded chipped surfaces, heavy and timeless",
+      "projectile": "a bronze sling engine that hurls carved stone orbs"
     },
     {
       "id": "clockwork",
@@ -272,7 +284,8 @@
       "emissive": "#ffd37a",
       "motifs": "polished brass and copper, exposed gears and escapements, steam vents, rivet rows, watch-face dials, leather and wood trim, warm lamplight glow",
       "ship_prompt": "a clockwork mechanical civilization doctrine: a hull of polished brass and copper with visible meshing gears and escapement wheels, rows of domed rivets, steam venting from pipes and chimneys, large watch-face dials with numerals and hands set into the sides, riveted ornate plates with scrollwork, wooden and leather trim details, a brass-framed glass bridge, giant coil-spring mechanisms, warm amber lamplight glow",
-      "mech_prompt": "a clockwork automaton war machine: a body of polished brass and copper with visibly meshing gears and escapement wheels, rows of domed rivets, steam venting from small chimneys, a pocket-watch-like dial set into the chest, ornate scrollwork plates, coil-spring joints, a round glass lamp for a face, warm amber glow"
+      "mech_prompt": "a clockwork automaton war machine: a body of polished brass and copper with visibly meshing gears and escapement wheels, rows of domed rivets, steam venting from small chimneys, a pocket-watch-like dial set into the chest, ornate scrollwork plates, coil-spring joints, a round glass lamp for a face, warm amber glow",
+      "projectile": "a spring-wound brass flinger that throws weighted cogs"
     },
     {
       "id": "crystalline",
@@ -293,7 +306,8 @@
       "emissive": "#7ff5ff",
       "motifs": "faceted gemstone polyhedra, translucent crystal, internal refraction and caustics, grown crystal spikes and clusters, hard glassy edges, no metal seams",
       "ship_prompt": "a crystalline living civilization doctrine: a hull grown as a cluster of faceted gemstone polyhedra in translucent teal and pale violet crystal, light refracting and focusing inside as bright caustics, long grown crystal spikes and branching clusters along the spine, hard glassy edges, no seams or metal, weapons as focused crystal lances, a glowing core visible deep inside, cold shimmering glow",
-      "mech_prompt": "a crystalline living war body: a humanoid grown as faceted gemstone polyhedra of translucent teal and pale violet crystal, light refracting and focusing inside as bright caustics, grown crystal spikes on shoulders and forearms, hard glassy edges, no seams or metal, a glowing core visible in the chest, cold shimmering glow"
+      "mech_prompt": "a crystalline living war body: a humanoid grown as faceted gemstone polyhedra of translucent teal and pale violet crystal, light refracting and focusing inside as bright caustics, grown crystal spikes on shoulders and forearms, hard glassy edges, no seams or metal, a glowing core visible in the chest, cold shimmering glow",
+      "projectile": "a faceted crystal lens launcher that fires grown crystal shards"
     },
     {
       "id": "hive",
@@ -314,7 +328,8 @@
       "emissive": "#ffc431",
       "motifs": "beetle-like glossy shell plates, hexagonal cell patterns, many jointed legs, segmented body, translucent membrane wings, amber resin glow",
       "ship_prompt": "an insectoid hive-swarm civilization doctrine: a segmented hull of glossy beetle-like shell plates in dark brown and amber, hexagonal honeycomb cell patterns across the armor, many jointed legs and grasping limbs along the underside, translucent veined membrane wing-sails, a clustered compound-eye sensor head, spiny mandible-like prow, amber resin glow from inside the cells, crowded and swarming",
-      "mech_prompt": "an insectoid hive-warrior multi-legged machine: a segmented body of glossy beetle-like shell plates in dark brown and amber with hexagonal honeycomb patterns, six to eight jointed legs, scythe-like forelimbs, translucent veined membrane wings, a compound-eye sensor head with mandibles, amber resin glow"
+      "mech_prompt": "an insectoid hive-warrior multi-legged machine: a segmented body of glossy beetle-like shell plates in dark brown and amber with hexagonal honeycomb patterns, six to eight jointed legs, scythe-like forelimbs, translucent veined membrane wings, a compound-eye sensor head with mandibles, amber resin glow",
+      "projectile": "a chitin-barbed organic spitter that fires resin-coated spikes"
     },
     {
       "id": "abyssal",
@@ -335,7 +350,8 @@
       "emissive": "#4dffd2",
       "motifs": "soft translucent membranes, gelatinous bodies, bioluminescent dot patterns, long trailing tentacles, bell-shaped mantles, pressure-adapted smooth curves, deep blue darkness",
       "ship_prompt": "a deep-sea abyssal civilization doctrine: a soft bell-shaped mantle hull of translucent gelatinous membrane over a dark inner skeleton, rows of bioluminescent dots and glowing veins in teal and cyan, long trailing tentacles and fringe along the stern, smooth pressure-adapted curves with no hard edges, weapons as sacs and barbed tendrils, drifting graceful motion, deep blue darkness with cold teal glow",
-      "mech_prompt": "a deep-sea abyssal creature-machine: a body of soft translucent gelatinous membrane over a dark inner skeleton, a bell-shaped head mantle, rows of bioluminescent teal dots and glowing veins, long trailing tentacles instead of legs, smooth pressure-adapted curves with no hard edges, cold teal glow"
+      "mech_prompt": "a deep-sea abyssal creature-machine: a body of soft translucent gelatinous membrane over a dark inner skeleton, a bell-shaped head mantle, rows of bioluminescent teal dots and glowing veins, long trailing tentacles instead of legs, smooth pressure-adapted curves with no hard edges, cold teal glow",
+      "projectile": "a pressure-bladder jet that shoots hardened coral darts"
     },
     {
       "id": "mycelial",
@@ -356,7 +372,8 @@
       "emissive": "#b6ff6a",
       "motifs": "woven mycelium webs, spore sacs and puffball pods, moss and lichen growth, damp matte organic surfaces, branching filaments, soft pale caps, faint green glow",
       "ship_prompt": "a mycelial fungal civilization doctrine: a lumpy organic hull woven from branching mycelium filaments and pale mushroom-cap plates, clusters of spore sacs and puffball pods along the flanks, moss and lichen growing over damp matte brown surfaces, thread-like root tendrils trailing behind, weapons as spore launchers, soft rounded shapes with no machined edges, faint toxic green glow from within the pods",
-      "mech_prompt": "a mycelial fungal creature-machine: a body woven from branching mycelium filaments and pale mushroom-cap plates, clusters of spore sacs and puffball pods on the shoulders, moss and lichen over damp matte brown surfaces, root-like trailing tendrils, soft rounded shapes, faint toxic green glow from within the pods"
+      "mech_prompt": "a mycelial fungal creature-machine: a body woven from branching mycelium filaments and pale mushroom-cap plates, clusters of spore sacs and puffball pods on the shoulders, moss and lichen over damp matte brown surfaces, root-like trailing tendrils, soft rounded shapes, faint toxic green glow from within the pods",
+      "projectile": "a spore-pod cannon that bursts hardened seed projectiles"
     },
     {
       "id": "verdant",
@@ -377,7 +394,8 @@
       "emissive": "#ffd84a",
       "motifs": "layered bark armor, coiling vines, petal-like opening devices, leaf canopies, root-like landing gear, sap-like amber glow, living wood grain",
       "ship_prompt": "a verdant plant-based civilization doctrine: a hull of layered living-wood bark armor with visible grain, coiling vines wrapped along the length, large petal-like panels that open to reveal weapons and sensors, leaf canopy sails, root-like tendrils as landing gear, flowering blossoms in soft pink along the bow, warm sap-colored amber glow in the veins, grown rather than built",
-      "mech_prompt": "a verdant plant-based guardian: a humanoid body of layered living-wood bark armor with visible grain, coiling vines wrapped around the limbs, petal-like panels that open to reveal weapons, a leafy crest, root-like tendrils for feet, soft pink blossoms on the shoulders, warm sap-colored amber glow in the veins"
+      "mech_prompt": "a verdant plant-based guardian: a humanoid body of layered living-wood bark armor with visible grain, coiling vines wrapped around the limbs, petal-like panels that open to reveal weapons, a leafy crest, root-like tendrils for feet, soft pink blossoms on the shoulders, warm sap-colored amber glow in the veins",
+      "projectile": "a bark-wound seed-pod launcher that fires thorn bolts"
     }
   ]
 }

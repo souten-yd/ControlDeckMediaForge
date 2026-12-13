@@ -115,20 +115,25 @@ export function patchSlot(mountId: string, patch: Partial<SlotChoice>): void {
   });
 }
 
-/** 生成の仕事が終わった部品の記録を取りに行く（失敗・中止は記録に残す）。 */
+/** 部品の生成の仕事（節ごとに 1 件。古い記録は job_id だけ）。 */
+export const jobIdsOf = (record: PartRecord): string[] => (record.job_ids?.length ? record.job_ids : record.job_id ? [record.job_id] : []);
+
+/** 生成の仕事が全部終わった部品の記録を取りに行く（どれかが失敗・中止なら失敗として記録に残す）。 */
 const fetching = new Set<string>();
 export function usePartJobs(client: MechClient): void {
   useEffect(() => {
     const check = () => {
       for (const record of Object.values(workshop.get().parts)) {
-        if (record.state !== "generating" || !record.job_id || fetching.has(record.part_id)) continue;
-        const job = client.job(record.job_id);
-        if (!job) continue;
+        const ids = jobIdsOf(record);
+        if (record.state !== "generating" || !ids.length || fetching.has(record.part_id)) continue;
+        const views = ids.map((id) => client.job(id));
+        if (views.some((job) => !job)) continue;
         const put = (next: PartRecord) => workshop.set((state) => ({ parts: { ...state.parts, [next.part_id]: next } }));
-        if (job.view.state === "succeeded") {
+        if (views.some((job) => job!.view.state === "failed" || job!.view.state === "canceled")) put({ ...record, state: "failed" });
+        else if (views.every((job) => job!.view.state === "succeeded")) {
           fetching.add(record.part_id);
-          client.part(record.part_id).then((fresh) => put({ ...fresh, state: fresh.segments?.length ? "ready" : "failed", job_id: record.job_id }), () => put({ ...record, state: "failed" }));
-        } else if (job.view.state === "failed" || job.view.state === "canceled") put({ ...record, state: "failed" });
+          client.part(record.part_id).then((fresh) => put({ ...fresh, state: fresh.state === "failed" || !fresh.segments?.length ? "failed" : "ready", job_id: record.job_id, job_ids: ids }), () => put({ ...record, state: "failed" }));
+        }
       }
     };
     check();

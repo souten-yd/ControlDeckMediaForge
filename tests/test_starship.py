@@ -178,6 +178,24 @@ def test_model_policy_is_auto_unless_a_model_is_named():
     assert (manual.model_policy, manual.model_id) == ("manual", "Tongyi-MAI/Z-Image-Turbo")
 
 
+def test_fleet_views_are_fitted_into_the_model_limits_not_hardcoded():
+    """目録の views（1344×768・768×1344）は Klein 4B の生成上限（1024²・max_pixels 1,048,576）を超え、全件 resource_limit になった。"""
+    klein = {"max_width": 1024, "max_height": 1024, "max_pixels": 1024 * 1024, "multiple_of": 16}
+    for view, ratio in (("side", 1344 / 768), ("three_quarter", 1344 / 768), ("top_down", 768 / 1344)):
+        for item in starship.fleet_requests("machine", ["corvette"], view, seed=1, envelope=klein):
+            width, height = item.request.constraints["width"], item.request.constraints["height"]
+            assert width <= 1024 and height <= 1024 and width * height <= 1024 * 1024 and width % 16 == height % 16 == 0
+            assert abs(width / height - ratio) < 0.03  # 縦横比は保つ
+    assert (starship.brief("pirate", "carrier", "top_down", envelope=klein)["width"], starship.brief("pirate", "carrier", "top_down", envelope=klein)["height"]) == (576, 1024)
+    # 広い上限のモデルなら縮めない。envelope を渡さないときは目録のまま（既存の応答を変えない）
+    wide = {"max_width": 2048, "max_height": 2048, "max_pixels": 2048 * 2048, "multiple_of": 16}
+    assert starship.fleet_requests("machine", ["corvette"], "side", envelope=wide)[0].request.constraints["width"] == 1344
+    assert starship.fleet_requests("machine", ["corvette"], "side")[0].request.constraints["width"] == 1344
+    # 上限が変われば答えも変わる（決め打ちの 1024 ではない）
+    narrow = {"max_width": 640, "max_height": 640, "max_pixels": 640 * 640, "multiple_of": 16}
+    assert starship.fleet_requests("machine", ["corvette"], "side", envelope=narrow)[0].request.constraints["width"] <= 640
+
+
 @pytest.mark.parametrize("kwargs", [
     {"classes": []}, {"classes": ["cruiser", "cruiser"]}, {"classes": ["cruiser"] * 7},
     {"classes": ["warp"]}, {"count": 0}, {"count": 5}, {"seed": -1}, {"view": "up"}, {"faction": "x"},

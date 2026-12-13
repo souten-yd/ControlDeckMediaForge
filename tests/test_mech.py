@@ -140,25 +140,84 @@ def test_every_part_makes_a_brief_within_the_job_limit():
             assert len(mech.brief(civilization["id"], part["id"], "x" * mech.EXTRA_MAX)["prompt"]) < 8000
 
 
-def test_part_requests_are_one_image_job_per_part_with_seed_plus_index_and_a_cut_out_background():
-    jobs = mech.part_requests("machine", [{"template": "arm_heavy", "count": 2}, {"template": "head_simple"}], seed=7, batch_id="mech_x")
-    assert [(j.template, j.index, j.seed) for j in jobs] == [("arm_heavy", 0, 7), ("arm_heavy", 1, 8), ("head_simple", 0, 9)]
-    assert len({j.part_id for j in jobs}) == 3 and all(re.fullmatch(mech.PART_ID, j.part_id) for j in jobs)
-    for job in jobs:
-        request = job.request
-        assert request.operation == "image.generate" and request.model_policy == "manual" and request.model_id == "black-forest-labs/FLUX.2-klein-4B"
-        assert request.constraints["asset_brief"] == {"role": "general", "alpha_intent": "required"}  # 抜くのは既存の後処理
-        assert request.constraints["mech"]["part_id"] == job.part_id and request.constraints["mech"]["batch_id"] == "mech_x"
-        assert (request.constraints["width"], request.constraints["height"]) == mech.GENERATION_SIZE
-    assert mech.part_requests("machine", [{"template": "arm_heavy"}], model_id="m")[0].request.model_policy == "manual"
+def test_part_requests_are_one_image_job_per_segment_with_seed_plus_index_and_a_cut_out_background():
+    """部品 1 個 = 節の数だけの job（手足は節ごとに別々に作る）。seed は部品の通し番号 + 節 k * 1000。"""
+    parts = mech.part_requests("machine", [{"template": "arm_heavy", "count": 2}, {"template": "head_simple"}], seed=7, batch_id="mech_x")
+    assert [(j.template, j.index, j.seed, [s.segment for s in j.jobs]) for j in parts] == [
+        ("arm_heavy", 0, 7, ["upper", "lower"]), ("arm_heavy", 1, 8, ["upper", "lower"]), ("head_simple", 0, 9, ["main"])]
+    assert len({j.part_id for j in parts}) == 3 and all(re.fullmatch(mech.PART_ID, j.part_id) for j in parts)
+    assert [r.request.constraints["seed"] for r in parts[0].jobs] == [7, 1007]
+    for part in parts:
+        for job in part.jobs:
+            request = job.request
+            assert request.operation == "image.generate" and request.model_policy == "manual" and request.model_id == "black-forest-labs/FLUX.2-klein-4B"
+            assert request.constraints["asset_brief"] == {"role": "general", "alpha_intent": "required"}  # 抜くのは既存の後処理
+            info = request.constraints["mech"]
+            assert info["part_id"] == part.part_id and info["batch_id"] == "mech_x" and info["segment"] == job.segment
+    # 手足の節は縦長・単独の部品は 768 角。節の指示は別々で、向きと「他の節を描かない」を言う
+    upper, lower = parts[0].jobs
+    assert (upper.request.constraints["width"], upper.request.constraints["height"]) == mech.ORIENT_SIZE["vertical"]
+    assert (parts[2].jobs[0].request.constraints["width"], parts[2].jobs[0].request.constraints["height"]) == mech.GENERATION_SIZE
+    assert upper.request.intent != lower.request.intent
+    assert "upper arm segment only" in upper.request.intent and "perfectly upright" in upper.request.intent and "no forearm" in upper.request.intent
+    assert "forearm segment only" in lower.request.intent and "no upper arm" in lower.request.intent
+    assert mech.part_requests("machine", [{"template": "arm_heavy"}], model_id="m")[0].jobs[0].request.model_policy == "manual"
     # 組の既定の土台は Klein 4B（LoRA なし）。呼び手が model_id を決めないときは recipe の base が job の model になる
-    assert mech.part_requests("machine", [{"template": "arm_heavy"}], model_id="m")[0].request.model_id == "m"
+    assert mech.part_requests("machine", [{"template": "arm_heavy"}], model_id="m")[0].jobs[0].request.model_id == "m"
     assert next(r for r in CAT["recipes"] if r["id"] == "default")["base"] == "black-forest-labs/FLUX.2-klein-4B"
-    # 部品の指示文: 単色 #00b140 の背景・部品 1 個が切れずに入る・既存作品に似せない
+    # 部品の指示文: 単色 #00b140 の背景・部品 1 個が切れずに入る・既存作品に似せない・影も床も作らない
     prompt = mech.brief("machine", "arm_heavy")["prompt"]
     assert "#00b140" in prompt and "exactly one part" in prompt and "nothing cut off" in prompt and "does not resemble any existing work" in prompt
+    assert "no contact shadow" in prompt and "no shadow of any kind" in prompt and "no floor" in prompt
     # 乱数の seed は呼ぶたびに違い、使った seed は各件に残る
     assert mech.part_requests("machine", [{"template": "arm_heavy"}])[0].seed != mech.part_requests("machine", [{"template": "arm_heavy"}])[0].seed
+
+
+def test_a_generation_size_is_shrunk_into_the_model_limits_keeping_the_aspect_ratio():
+    """決め打ちの数字でなく、モデルの limits（max_width / max_height / max_pixels）から縮める。"""
+    small = {"max_width": 1024, "max_height": 1024, "max_pixels": 1_048_576, "multiple_of": 16}
+    assert starship.fit_size(1344, 768, small) == (1024, 576)
+    assert starship.fit_size(768, 1344, small) == (576, 1024)
+    assert starship.fit_size(576, 1024, small) == (576, 1024) and starship.fit_size(768, 768, small) == (768, 768)  # 収まるものは変えない
+    tight = {"max_width": 2048, "max_height": 2048, "max_pixels": 500_000, "multiple_of": 16}
+    w, h = starship.fit_size(1344, 768, tight)
+    assert w * h <= 500_000 and abs(w / h - 1344 / 768) < 0.03 and w % 16 == h % 16 == 0
+    assert starship.fit_size(1344, 768, None) == (1344, 768)  # envelope が無ければ既存のまま
+    # メカの節も同じ関数で収まる
+    segments = mech.brief("machine", "arm_heavy", envelope=tight)["segments"]
+    assert all(s["width"] * s["height"] <= 500_000 for s in segments)
+
+
+def test_the_brief_gives_each_segment_its_own_prompt_and_size():
+    result = mech.brief("machine", "leg_biped_standard")
+    assert [s["id"] for s in result["segments"]] == ["upper", "lower", "foot"]
+    assert len({s["prompt"] for s in result["segments"]}) == 3
+    foot = result["segments"][2]
+    assert "foot only" in foot["prompt"] and (foot["width"], foot["height"]) == mech.GENERATION_SIZE  # 足は縦に揃えない
+    assert [s["id"] for s in mech.brief("machine", "head_simple")["segments"]] == ["main"]
+
+
+def test_weapons_are_invented_mechanisms_never_a_real_firearm():
+    """「実弾」は文明の言葉の架空の機構に言い換える。どの文明・どの武器の指示文にも「実在の武器に似せない」が入る。"""
+    projectiles = set()
+    for civilization in starship.civilizations():
+        prompt = mech.brief(civilization["id"], "weapon_ballistic_standard")["prompt"]
+        assert "{" not in prompt and civilization["projectile"] in prompt
+        assert "not a copy of any real firearm or existing weapon" in prompt and "no rifle stock" in prompt
+        assert " rifle" not in prompt.replace("no rifle stock", "")  # 「ライフル」と頼まない
+        projectiles.add(civilization["projectile"])
+    assert len(projectiles) == len(starship.civilizations())  # 文明ごとに違う
+    for part in CAT["parts"]:
+        if part["slot"] == "weapon":
+            text = mech.brief("machine", part["id"])["prompt"]
+            assert "does not resemble any real or existing weapon" in text or "not a copy of any real firearm" in text, part["id"]
+            assert "horizontal" in text and part["segments"][0]["orient"] == "horizontal"
+
+
+def test_translucent_parts_are_marked_for_the_klein_alpha_path_without_changing_generation():
+    marked = {p["id"] for p in CAT["parts"] if p.get("translucent")}
+    assert marked and all(p["slot"] in ("weapon", "bio", "special") for p in CAT["parts"] if p.get("translucent"))
+    assert "weapon_optical_advanced" in marked and "weapon_cannon_standard" not in marked
 
 
 @pytest.mark.parametrize("kwargs", [

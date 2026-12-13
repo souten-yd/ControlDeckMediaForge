@@ -224,10 +224,32 @@ def _reachable_from_border(near: bytearray, width: int, height: int) -> bytearra
     return reached
 
 
+# 緑の背景（#00b140 など）の despill が触る縁の帯の太さ（MaxFilter の窓・透明との境から 2 画素内側まで）。
+DESPILL_BAND = 5
+
+
+def _is_green_key(colour: tuple[int, int, int]) -> bool:
+    return colour[1] >= max(colour[0], colour[2]) + 40
+
+
+def _despill_green(image: Image.Image, alpha: Image.Image) -> Image.Image:
+    """緑の背景色の縁の色被りを消す。縁（透明との境から 2 画素以内）の緑の成分を max(赤, 青) まで下げる。
+
+    緑の背景には混ぜ戻しの差し引き（`_without_spill`）を使わない。c = a*f + (1-a)*b を f へ戻すと、緑を引いた分だけ
+    赤と青が相対的に持ち上がり、縁が桃色・紫へ寄る（実機: 白い機体の縁と胴の下の影）。上限で切るだけなら、
+    赤と青は動かないので色相は変わらない。被写体の内側は触らない。
+    """
+    soft = alpha.point(lambda value: 255 if value < 250 else 0)
+    band = soft.filter(ImageFilter.MaxFilter(DESPILL_BAND))
+    red, green, blue = image.split()
+    limited = ImageChops.darker(green, ImageChops.lighter(red, blue))
+    return Image.merge("RGB", (red, Image.composite(limited, green, band), blue))
+
+
 def _without_spill(
     image: Image.Image, alpha: Image.Image, colour: tuple[int, int, int]
 ) -> Image.Image:
-    """半透明になった画素から背景の寄与を差し引く。
+    """半透明になった画素から背景の寄与を差し引く。緑の背景は `_despill_green`（混ぜ戻しは桃色・紫に寄るため）。
 
     見えている色は c = a*f + (1-a)*b である。b（背景色）と a は分かって
     いるので f を戻せる。戻さないと、縁が背景色に染まったまま別の背景へ
@@ -236,6 +258,8 @@ def _without_spill(
     完全に透明な画素は触らない。見えない画素の色を作り替えても意味が無く、
     a が 0 に近いところでは復元が暴れるだけである。
     """
+    if _is_green_key(colour):
+        return _despill_green(image, alpha)
     clear = alpha.point(lambda value: 255 if value == 0 else 0)
     bands = []
     for band, level in zip(image.split(), colour):

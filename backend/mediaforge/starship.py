@@ -83,6 +83,7 @@ class Civilization(_Strict):
     motifs: str = Field(min_length=20, max_length=600)
     ship_prompt: str = Field(min_length=20, max_length=1500)
     mech_prompt: str = Field(min_length=20, max_length=1500)
+    projectile: str = Field(default="an invented electromagnetic accelerator", min_length=10, max_length=200)  # メカの「実弾」の言い換え（実在の銃器に似せない・文明の言葉）
 
 
 class CivilizationList(_Strict):
@@ -196,7 +197,7 @@ def _catalog_model() -> Catalog:
             if not isinstance(faction_id, str) or faction_id not in by_id:
                 raise StarshipError("starship_catalog_invalid", f"unknown civilization: {faction_id}")
             item = by_id[faction_id]
-            factions.append({**item.model_dump(mode="json", exclude={"ship_prompt", "mech_prompt", "motifs"}), "prompt": item.ship_prompt})
+            factions.append({**item.model_dump(mode="json", exclude={"ship_prompt", "mech_prompt", "motifs", "projectile"}), "prompt": item.ship_prompt})
         return Catalog.model_validate({**raw, "factions": factions})
     except StarshipError:
         raise
@@ -312,7 +313,27 @@ def _prompt(cat: Catalog, faction: Faction, ship_class: ShipClass, view: View, e
     return " ".join(parts)
 
 
-def brief(faction: str, ship_class: str, view: str, extra: str = "", type: str = DEFAULT_TYPE) -> dict[str, Any]:
+def fit_size(width: int, height: int, envelope: dict[str, Any] | None) -> tuple[int, int]:
+    """生成の大きさをモデルの limits（max_width / max_height / max_pixels。無ければ max_side・multiple_of）へ収める。
+    縦横比を保って縮めるだけ（広げない）で、16 などの倍数へ切り下げる。envelope が無ければそのまま（既存の応答を変えない）。"""
+    if not envelope:
+        return width, height
+    multiple = int(envelope.get("multiple_of") or 16)
+    side = int(envelope.get("max_side") or 0) or None
+    max_w = int(envelope.get("max_width") or side or width)
+    max_h = int(envelope.get("max_height") or side or height)
+    max_px = int(envelope.get("max_pixels") or (side * side if side else width * height))
+    scale = min(1.0, max_w / width, max_h / height, math.sqrt(max_px / (width * height)))
+    w, h = max(multiple, int(width * scale) // multiple * multiple), max(multiple, int(height * scale) // multiple * multiple)
+    while (w > max_w or h > max_h or w * h > max_px) and (w > multiple or h > multiple):
+        if w >= h and w > multiple:
+            w -= multiple
+        else:
+            h -= multiple
+    return w, h
+
+
+def brief(faction: str, ship_class: str, view: str, extra: str = "", type: str = DEFAULT_TYPE, envelope: dict[str, Any] | None = None) -> dict[str, Any]:
     """勢力・艦級・視点（・種類）から指示文と画像の大きさを組む（決定論）。種類を省くと space_warship。"""
     request = _validated(BriefRequest, {"faction": faction, "ship_class": ship_class, "view": view, "extra": extra, "type": type})
     cat = _catalog_model()
@@ -320,7 +341,8 @@ def brief(faction: str, ship_class: str, view: str, extra: str = "", type: str =
     c = _pick(cat.classes, request.ship_class, "unknown_ship_class")
     v = _pick(cat.views, request.view, "unknown_view")
     t = _type_for(cat, request.type, c.id)
-    return {"prompt": _prompt(cat, f, c, v, request.extra, t), "width": v.width, "height": v.height}
+    width, height = fit_size(v.width, v.height, envelope)
+    return {"prompt": _prompt(cat, f, c, v, request.extra, t), "width": width, "height": height}
 
 
 class FleetRequest(_Strict):
@@ -351,7 +373,7 @@ class FleetItem:
 
 def fleet_requests(faction: str, classes: list[str], view: str, count: int = 1, seed: int | None = None,
                    extra: str = "", model_id: str | None = None, batch_id: str | None = None,
-                   type: str = DEFAULT_TYPE) -> list[FleetItem]:
+                   type: str = DEFAULT_TYPE, envelope: dict[str, Any] | None = None) -> list[FleetItem]:
     """勢力 1 つ × 艦級 n × 枚数 k の image.generate を並べる。seed は通し番号 i で seed+i（決定論）。
 
     model_id があれば model_policy="manual"、無ければ "auto"（公開 API はモデル名を必須にしない）。"""
@@ -360,6 +382,7 @@ def fleet_requests(faction: str, classes: list[str], view: str, count: int = 1, 
     cat = _catalog_model()
     f = _pick(cat.factions, value.faction, "unknown_faction")
     v = _pick(cat.views, value.view, "unknown_view")
+    width, height = fit_size(v.width, v.height, envelope)  # 目録の views はモデルの生成上限を超えうる（1344×768）。上限へ縦横比のまま収める
     # seed を省略すると呼ぶたびに別の絵になる（乱数）。使った seed は各 job に残り、応答にも出る（再現できる）。
     base_seed = value.seed if value.seed is not None else random.randrange(0, 2**31 - 1000)
     ships = [_pick(cat.classes, name, "unknown_ship_class") for name in value.classes]
@@ -373,7 +396,7 @@ def fleet_requests(faction: str, classes: list[str], view: str, count: int = 1, 
                                       if value.model_id else {"model_policy": "auto"})
             request = JobRequest.model_validate({
                 "operation": "image.generate", "intent": text, **policy,
-                "constraints": {"width": v.width, "height": v.height, "seed": item_seed,
+                "constraints": {"width": width, "height": height, "seed": item_seed,
                                 "asset_brief": {"role": "general"},
                                 "starship": {"faction": f.id, "ship_class": ship.id, "view": v.id, "index": index,
                                              **({"type": value.type} if value.type != DEFAULT_TYPE else {}),

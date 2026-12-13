@@ -44,7 +44,7 @@ def test_catalog_and_brief_are_identical_over_http_and_agent(tmp_path: Path):
         a = client.post("/api/v1/starship/brief", json=body)
         b = agent(client, headers, "brief", body)
         assert a.status_code == b.status_code == 200
-        assert a.json() == b.json() == starship.brief("pirate", "carrier", "top_down", "scarred")
+        assert a.json() == b.json() == starship.brief("pirate", "carrier", "top_down", "scarred", envelope=FITTED)
         # agent の封筒なしの形も同じ（画面は封筒を使わない）
         assert client.post("/api/v1/starship/brief", json={"input": body}).json() == a.json()
 
@@ -69,6 +69,10 @@ def test_the_agent_routes_need_the_host_and_bad_input_is_a_422_with_a_code(tmp_p
         assert agent(client, headers, "export", {"items": [{"asset_id": "asset_" + "0" * 32}], "path": "/etc/passwd"}).status_code == 422
 
 
+# 偽の環境の生成の上限（入っているモデルの最小。app.size_envelope）。目録の views はここへ縮んで返る。
+FITTED = {"max_side": 1024, "max_pixels": 1024 * 1024, "multiple_of": 16}
+
+
 # ── 艦隊 ─────────────────────────────────────────────────────────────────
 def test_the_screen_fleet_submits_one_image_job_per_ship_and_returns_immediately(client):
     response = client.post("/api/v1/starship/fleet", json={
@@ -84,7 +88,7 @@ def test_the_screen_fleet_submits_one_image_job_per_ship_and_returns_immediately
         request = client.get(f"/api/v1/jobs/{entry['job_id']}").json()["request"]
         assert request["operation"] == "image.generate" and request["model_policy"] == "auto"
         assert request["constraints"]["starship"]["batch_id"] == body["batch_id"]
-        assert (request["constraints"]["width"], request["constraints"]["height"]) == (1344, 768)
+        assert (request["constraints"]["width"], request["constraints"]["height"]) == (1024, 576)  # 目録の 1344×768 は、入っているモデルの上限（1024²）へ縦横比のまま縮む
         assert "machine intelligence" in request["intent"]
 
 
@@ -154,7 +158,7 @@ def test_the_embedded_ws_rpc_returns_what_http_returns(tmp_path: Path):
     with client:
         source = ship_asset(client)
         body = {"faction": "bio", "ship_class": "cruiser", "view": "side"}
-        calls = [("catalog", {}, starship.catalog()), ("brief", body, starship.brief("bio", "cruiser", "side"))]
+        calls = [("catalog", {}, starship.catalog()), ("brief", body, starship.brief("bio", "cruiser", "side", envelope=FITTED))]
         for name, params, expected in calls:
             assert ws_call(client, f"starship.{name}", params) == expected
         saved = ws_call(client, "starship.hardpoints", {"asset_id": source, "doc": HARDPOINTS})

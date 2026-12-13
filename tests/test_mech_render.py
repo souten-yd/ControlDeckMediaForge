@@ -114,19 +114,14 @@ def picture(size=(300, 500), box=(40, 20, 260, 480)):
     return image
 
 
-def test_a_one_segment_part_is_trimmed_and_fitted_to_the_segment_size():
-    (piece,) = mech_outputs.split_part(picture(), template("head_standard"))
-    segment = template("head_standard")["segments"][0]
-    assert piece.size == (segment["width"], segment["height"]) and piece.getchannel("A").getbbox()
-
-
-def test_a_multi_segment_part_is_split_by_the_segment_heights_into_the_segment_sizes():
-    pieces = mech_outputs.split_part(picture(), template("leg_biped_standard"))
-    sizes = [(s["width"], s["height"]) for s in template("leg_biped_standard")["segments"]]
-    assert [p.size for p in pieces] == sizes and all(p.getchannel("A").getbbox() for p in pieces)
+def test_a_segment_picture_is_trimmed_and_fitted_to_the_segment_size_without_being_split():
+    for template_id in ("head_standard", "leg_biped_standard"):
+        for segment in template(template_id)["segments"]:  # 節ごとに別の絵で届く。切り分けはしない
+            piece = mech_outputs.prepare_segment(picture(), segment)
+            assert piece.size == (segment["width"], segment["height"]) and piece.getchannel("A").getbbox()
 
 
 def test_an_empty_picture_is_refused():
     with pytest.raises(mech.MechError) as caught:
-        mech_outputs.split_part(Image.new("RGBA", (64, 64), (0, 0, 0, 0)), template("head_standard"))
+        mech_outputs.prepare_segment(Image.new("RGBA", (64, 64), (0, 0, 0, 0)), template("head_standard")["segments"][0])
     assert caught.value.code == "part_empty"

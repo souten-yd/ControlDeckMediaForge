@@ -18,7 +18,7 @@ from typing import Any
 
 from PIL import Image
 
-from . import mech, mech_rig
+from . import mech, mech_fit, mech_rig
 from .domain import AssetInput, JobRequest, JobStatus
 from .mech import MechError
 from .sprite_outputs import BuiltOutputs, publish
@@ -28,7 +28,8 @@ BLUEPRINT_OPERATION = "mech.blueprint"
 EXPORT_OPERATION = "mech.export"
 MODEL_ID = "media-forge/mech"
 MAX_INVENTORY = 500
-ALPHA_FLOOR = 8  # これ以下の不透明度は「何も描かれていない」とみなす
+ALPHA_FLOOR = mech_fit.ALPHA_FLOOR  # これ以下の不透明度は「何も描かれていない」とみなす
+SHEET_PAD = 0.12  # 動きのシートのコマを全コマの外接矩形へ詰めるときの余白（長い辺に対する割合・両側）
 _FINALIZE_LOCK = threading.Lock()
 
 
@@ -96,6 +97,43 @@ def _round_half_up(value: float) -> int:
     return math.floor(value + 0.5)
 
 
+def sheet_box(sheets: list[tuple[Image.Image, int, int]], pad: float = SHEET_PAD) -> tuple[int, int, int, int]:
+    """全動作・全コマの外接矩形の和に余白（長い辺の pad 割・両側）を付けた切り出し枠 (x, y, 幅, 高さ)。コマの座標で、元のコマの外へ出てもよい。
+    動作ごとではなく全動作で 1 つにするのは、どの動作でも同じ大きさ・同じ基準点で並ぶようにするため。"""
+    left = top = None
+    right = bottom = 0
+    for sheet, width, height in sheets:
+        alpha = sheet.getchannel("A").point(lambda v: 255 if v > ALPHA_FLOOR else 0)
+        for index in range(mech_rig.COUNT):
+            x, y = index % 4 * width, index // 4 * height
+            box = alpha.crop((x, y, x + width, y + height)).getbbox()
+            if box is None:
+                continue
+            left = box[0] if left is None else min(left, box[0])
+            top = box[1] if top is None else min(top, box[1])
+            right, bottom = max(right, box[2]), max(bottom, box[3])
+    if left is None:
+        return 0, 0, sheets[0][1], sheets[0][2]
+    margin = max(2, round(max(right - left, bottom - top) * pad))
+    return left - margin, top - margin, right - left + 2 * margin, bottom - top + 2 * margin
+
+
+def crop_cells(sheet: Image.Image, width: int, height: int, box: tuple[int, int, int, int]) -> Image.Image:
+    """シートの各コマを box で切り出して並べ直す（透明な余白は足りない分だけ足す）。"""
+    x0, y0, w, h = box
+    out = Image.new("RGBA", (w * 4, h * 4), (0, 0, 0, 0))
+    for index in range(mech_rig.COUNT):
+        x, y = index % 4 * width, index // 4 * height
+        out.paste(sheet.crop((x + x0, y + y0, x + x0 + w, y + y0 + h)), (index % 4 * w, index // 4 * h))
+    return out
+
+
+def occupancy(sheet: Image.Image, width: int, height: int) -> float:
+    """全コマの外接矩形がコマの何割を占めるか（縦横の大きいほう）。"""
+    box = sheet_box([(sheet, width, height)], 0.0)
+    return max(box[2] / width, box[3] / height)
+
+
 def fit_cell(sheet: Image.Image, width: int, height: int, long_side: int) -> Image.Image:
     """シートの各コマを、長い辺が long_side になるように縮めて並べ直す（縦横比は保つ）。"""
     scale = long_side / max(width, height)
@@ -124,25 +162,11 @@ def _fit(image: Image.Image, width: int, height: int) -> Image.Image:
     return out
 
 
-def split_part(image: Image.Image, template: dict[str, Any]) -> list[Image.Image]:
-    """生成した 1 枚（背景は抜き済み）を、目録の節ごとの絵に分ける。
-    1 節の部品は絵を切り詰めて節の大きさへ収める。複数の節（脚・腕）は、切り詰めた絵を縦に、節の高さの比で分ける（仮の分け方。評価前・設計書 §10）。"""
+def prepare_segment(image: Image.Image, segment: dict[str, Any]) -> Image.Image:
+    """節 1 枚の生成画像（背景は抜き済み）を、切り詰め → 主軸を縦／横へ回して向きを揃え → 節の大きさへ収める。
+    節ごとに別々に生成するので、1 枚を切り分けることはしない（設計書 §10-4）。"""
     trimmed = _trim(image.convert("RGBA"))
-    segments = template["segments"]
-    if len(segments) == 1:
-        return [_fit(trimmed, segments[0]["width"], segments[0]["height"])]
-    total = sum(segment["height"] for segment in segments)
-    out, top = [], 0.0
-    for index, segment in enumerate(segments):
-        bottom = trimmed.height if index == len(segments) - 1 else top + trimmed.height * segment["height"] / total
-        piece = trimmed.crop((0, round(top), trimmed.width, max(round(top) + 1, round(bottom))))
-        try:
-            piece = _trim(piece)
-        except MechError:
-            piece = Image.new("RGBA", (1, 1), (0, 0, 0, 0))
-        out.append(_fit(piece, segment["width"], segment["height"]))
-        top = bottom
-    return out
+    return _fit(mech_fit.align(trimmed, segment.get("orient")), segment["width"], segment["height"])
 
 
 # ── 部品の保存と読み出し ──────────────────────────────────────────────────
@@ -205,55 +229,66 @@ def _record(rows: list[tuple[Any, Any]]) -> dict[str, Any]:
         "part_id": head["part_id"], "template": head["template"], "civilization": head["civilization"], "slot": head["slot"],
         **({"variant": head["variant"]} if head.get("variant") else {}), "family": head["family"], "recipe": head.get("recipe"),
         "seed": head.get("seed"), "state": "ready", "job_id": head.get("job_id"), "created_at": head.get("created_at"),
+        "job_ids": [info["job_id"] for _, info in ordered if info.get("job_id")],
         "segments": [{"id": info["segment"], "asset_id": images.get(info["segment"], ""), **({"attach": info["attach"]} if info.get("attach") else {}),
                       "hardpoints": info["hardpoints"]} for _, info in ordered],
     }
     return {key: value for key, value in record.items() if value is not None}
 
 
-def finalize_part(store: Any, job: Any) -> None:
-    """成功した生成 job の絵を、節ごとの絵に分けて部品として登録する（背景はすでに job の後処理で抜けている）。"""
-    info = (job.request.constraints or {}).get("mech") or {}
+def finalize_part(store: Any, jobs: list[Any]) -> None:
+    """節ごとの生成 job（すべて成功）の絵を、向きを揃えて継ぎ手を置き、部品として登録する（背景はすでに job の後処理で抜けている）。"""
+    info = (jobs[0].request.constraints or {}).get("mech") or {}
     cat = mech.raw_catalog()
     template = mech._template(cat, info["template"])
-    if not job.asset_ids:
-        raise MechError("part_empty", "the generation job made no image")
-    source = job.asset_ids[0]
-    pieces = split_part(_load_image(store, source), template)
-    created = store.get_asset(source).created_at
-    for index, (segment, image) in enumerate(zip(template["segments"], pieces)):
+    by_segment = {((job.request.constraints or {}).get("mech") or {}).get("segment"): job for job in jobs}
+    for index, segment in enumerate(template["segments"]):
+        job = by_segment.get(segment["id"])
+        if job is None or not job.asset_ids:
+            raise MechError("part_empty", f"the generation job for {segment['id']} made no image")
+    for index, segment in enumerate(template["segments"]):
+        job = by_segment[segment["id"]]
+        source = job.asset_ids[0]
+        image = prepare_segment(_load_image(store, source), segment)
+        # 継ぎ手は実画像の alpha から幾何で置く。置けなければ（絵が空など）目録の値のまま。
+        placed = {**segment, "points": mech_fit.place_points(image, segment, template)}
         meta = {"part_id": info["part_id"], "template": template["id"], "civilization": info["civilization"], "slot": template["slot"],
                 "family": template["family"], "recipe": info.get("recipe"), "seed": (job.request.constraints or {}).get("seed"), "job_id": job.id,
-                "created_at": created, "segment": segment["id"], "index": index, **({"attach": segment["attach"]} if segment.get("attach") else {}),
+                "created_at": store.get_asset(source).created_at, "segment": segment["id"], "index": index, "placed": "auto",
+                **({"attach": segment["attach"]} if segment.get("attach") else {}),
                 **({"variant": template["variant"]} if template.get("variant") else {})}
-        _publish_segment(store, png=_png(image), info=meta, hardpoints=mech.validate_segment_doc(mech.segment_doc(segment)), parent=source, revision=0,
+        _publish_segment(store, png=_png(image), info=meta, hardpoints=mech.validate_segment_doc(mech.segment_doc(placed)), parent=source, revision=0,
                          image_asset_id=None, job_id=job.id, finish_job=False)
 
 
 def load_part(store: Any, part_id: str) -> dict[str, Any]:
-    """部品の記録。登録済みならその記録。まだなら生成の job を見て、作っている間は generating・失敗は failed。
-    job が成功していてまだ登録していなければ、ここで登録する（画面は仕事の完了を見てから取りに来る）。"""
+    """部品の記録。登録済みならその記録。まだなら生成の job（節ごとに 1 件）を見て、作っている間は generating・失敗は failed。
+    節の job がすべて成功していてまだ登録していなければ、ここで登録する（画面は仕事の完了を見てから取りに来る）。"""
     if not re.fullmatch(mech.PART_ID, part_id or ""):
         raise MechError("invalid_mech_request", "part_id is not a part id")
     rows = _rows(store, part_id)
     if rows:
         return _record(rows)
-    job = store.job_by_constraint("mech", "part_id", part_id)
-    if job is None:
+    jobs = store.jobs_by_constraint("mech", "part_id", part_id)
+    if not jobs:
         raise MechError("part_not_found", part_id)
+    job = jobs[0]
     info = (job.request.constraints or {}).get("mech") or {}
     base = {"part_id": part_id, "template": info.get("template"), "civilization": info.get("civilization"), "slot": info.get("slot"),
             "family": info.get("family"), "recipe": info.get("recipe"), "seed": (job.request.constraints or {}).get("seed"), "job_id": job.id,
+            "job_ids": [item.id for item in jobs],
             **({"variant": info["variant"]} if info.get("variant") else {}), "created_at": job.created_at, "segments": []}
-    if job.status in (JobStatus.QUEUED, JobStatus.RUNNING):
+    broken = next((item for item in jobs if item.status not in (JobStatus.QUEUED, JobStatus.RUNNING, JobStatus.SUCCEEDED)), None)
+    if broken is not None:
+        return {**base, "state": "failed", "error": {"code": (broken.error.code if broken.error else None) or "media_job_failed"}}
+    expected = len(mech._template(mech.raw_catalog(), info["template"])["segments"])
+    if len(jobs) < expected or any(item.status in (JobStatus.QUEUED, JobStatus.RUNNING) for item in jobs):
         return {**base, "state": "generating"}
-    if job.status != JobStatus.SUCCEEDED:
-        return {**base, "state": "failed", "error": {"code": (job.error.code if job.error else None) or "media_job_failed"}}
     with _FINALIZE_LOCK:
         rows = _rows(store, part_id)
         if not rows:
             try:
-                finalize_part(store, job)
+                finalize_part(store, jobs)
             except MechError as exc:
                 return {**base, "state": "failed", "error": {"code": exc.code}}
             rows = _rows(store, part_id)
@@ -387,8 +422,13 @@ def export_blueprint(store: Any, blueprint_value: Any, actions: list[str] | None
     report = mech.motion_report(exported["rig"], exported["arcs"]) if exported["compatible"] else []
     if "sheet" in wanted:
         atlas: dict[str, Any] = {"columns": 4, "frames": mech_rig.COUNT, "actions": {}}
-        for action in todo:
-            sheet, width, height = render_motion(assembly, exported, images, action, frame["id"] == "hover")
+        rendered = {action: render_motion(assembly, exported, images, action, frame["id"] == "hover") for action in todo}
+        # コマは全動作の外接矩形の和に余白を付けて詰める（機体がコマの 8 割ほどを占める。元のコマは機体の可動域より広い）。
+        box = sheet_box(list(rendered.values()))
+        atlas["crop"] = {"x": box[0], "y": box[1], "width": box[2], "height": box[3], "source": {"width": next(iter(rendered.values()))[1], "height": next(iter(rendered.values()))[2]}}
+        for action, (full, source_width, source_height) in rendered.items():
+            sheet = crop_cells(full, source_width, source_height, box)
+            width, height = box[2], box[3]
             extras[f"sheet_{action}.png"] = _png(sheet)
             atlas["actions"][action] = {"image": f"sheet_{action}.png", "width": width, "height": height}
             for size in shrink:
