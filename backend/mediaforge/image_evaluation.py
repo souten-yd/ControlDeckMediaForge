@@ -30,6 +30,7 @@ from pathlib import Path
 from typing import Any
 
 from .models import ModelDescriptor
+from .models.adapters import BASE_MODEL_ADAPTERS
 
 # そのモデル本来の設定で回す。小さく短く済ませると測るのは速いが、測った値が
 # 実使用と違うものになる。実測: SDXL を 512x512 / 8 歩で測ると 8.45GB / 6.07 秒
@@ -160,6 +161,10 @@ def worker_payload(model: ModelDescriptor, output_dir: Path) -> dict[str, Any]:
         runtime_options["negative_prompt"] = model.negative_prompt
     if model.guidance_scale is not None:
         runtime_options["guidance_scale"] = model.guidance_scale
+    if model.dtype:
+        runtime_options["dtype"] = model.dtype
+    if model.base_model and model.runtime_adapter in BASE_MODEL_ADAPTERS:
+        runtime_options["base_model"] = model.base_model
     return {
         "model": {
             "id": model.model_id,

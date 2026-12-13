@@ -596,6 +596,15 @@ async function standaloneCall(method, params) {
   if (method === "models.operations.watch" || method === "models.operations.unwatch") return {watching: []};
   if (method === "assets.provenance") return json(`/api/v1/assets/${encodeURIComponent(params.asset_id)}/provenance`);
   if (method === "assets.relations") return json(`/workspace-api/assets/${encodeURIComponent(params.asset_id)}/relations?offset=${params.offset || 0}`);
+  // 配布元の鍵。応答は {configured} だけで、値は返らない。
+  if (method === "credentials.get") return json("/workspace-api/credentials");
+  if (method === "credentials.set") {
+    return json(`/workspace-api/credentials/${encodeURIComponent(params.name)}`,
+      {method: "PUT", body: JSON.stringify({token: params.token})});
+  }
+  if (method === "credentials.delete") {
+    return json(`/workspace-api/credentials/${encodeURIComponent(params.name)}`, {method: "DELETE"});
+  }
   if (method === "preferences.get") return json("/workspace-api/preferences");
   if (method === "preferences.set") {
     return json("/workspace-api/preferences", {method: "PUT", body: JSON.stringify({values: params.values})});
@@ -1410,17 +1419,42 @@ function catalogFits(item) {
   return !family || (state.installedFamilies || []).includes(family);
 }
 
+/* この LoRA を載せる土台が、製品にまだ無い系統か。取り込みはできる（保存して状態で知らせる）。 */
+function catalogNoBase(item) {
+  if (item.model_type !== "lora") return false;
+  return !LORA_BASE_FAMILIES.has(normalizeFamily(item.base_model));
+}
+
 /* 系統の正規化は backend が持っている判断で、ここでは同じ結果を出すための
    最小限だけを見る。判定そのものは取り込みのときに backend が行う。 */
 function normalizeFamily(value) {
   const folded = String(value || "").toLowerCase().replace(/[^a-z0-9]/g, "");
-  for (const [prefix, key] of [["sd35","sd35"],["sd3","sd3"],["sdxl","sdxl"],["pony","pony"],
-      ["illustrious","illustrious"],["noobai","noobai"],["sd15","sd15"],["sd20","sd20"],
-      ["sd21","sd21"],["sd1","sd15"],["sd2","sd21"]]) {
+  // backend の FAMILY の表（models/generation_defaults.py）と同じ順・同じ結果にする。
+  for (const [prefix, key] of FAMILY_PREFIXES) {
     if (folded.startsWith(prefix)) return key;
   }
   return "";
 }
+
+const FAMILY_PREFIXES = [
+  ["sd35","sd35"],["sd3","sd3"],["sdxl","sdxl"],["ponyv7","auraflow"],["pony","pony"],
+  ["illustrious","illustrious"],["noobai","noobai"],["sd15","sd15"],["sd20","sd20"],
+  ["sd21","sd21"],["sd1","sd15"],["sd2","sd21"],["anima","anima"],["zimage","zimage"],
+  ["flux2klein4b","flux2klein4b"],["flux2klein9b","flux2klein9b"],["flux2klein","flux2klein"],
+  ["flux2","flux2"],["flux1krea","flux1krea"],["flux1kontext","flux1kontext"],
+  ["flux1d","flux1d"],["flux1s","flux1s"],["flux1","flux1"],
+  ["qwenimageedit","qwenimageedit"],["qwenimage","qwenimage"],["qwen","qwenimage"],
+  ["hunyuanimage","hunyuanimage"],["hunyuanvideo","hunyuanvideo"],["hunyuan1","hunyuandit"],
+  ["hunyuan","hunyuan"],["chroma","chroma"],["lumina","lumina"],["kolors","kolors"],
+  ["pixart","pixart"],["hidream","hidream"],["auraflow","auraflow"],["sana","sana"],
+  ["wan","wan"],["ltx","ltxv"],["cogvideo","cogvideox"],["mochi","mochi"],
+  ["stablecascade","cascade"],["svd","svd"],
+];
+/* 載せる土台がこの製品にある系統。無いものは「土台がまだありません」と出す。 */
+const LORA_BASE_FAMILIES = new Set([
+  "sd15","sd20","sd21","sdxl","pony","illustrious","noobai","sd3","sd35",
+  "zimage","flux2klein4b","flux2klein9b",
+]);
 
 function catalogRow(item) {
   const row = document.createElement("tr");
@@ -1446,10 +1480,13 @@ function catalogRow(item) {
     base.textContent = item.base_model;
     if (item.model_type === "lora") {
       const fits = catalogFits(item);
-      base.classList.add(fits ? "fits" : "unfit");
-      base.title = fits
-        ? L("この系統のモデルが手元にあります。そのまま載せられます。")
-        : L("この系統のモデルが手元にありません。取り込むときに土台も要ります。");
+      const noBase = catalogNoBase(item);
+      base.classList.add(fits && !noBase ? "fits" : "unfit");
+      base.title = noBase
+        ? L("この LoRA を載せる土台がまだありません（{0}）。取り込んで保存はできます。", [item.base_model])
+        : fits
+          ? L("この系統のモデルが手元にあります。そのまま載せられます。")
+          : L("この系統のモデルが手元にありません。取り込むときに土台も要ります。");
     }
     name.append(base);
   }
@@ -1757,6 +1794,62 @@ function renderCatalogSource() {
   // 効かない絞り込みを出しておくと、絞ったつもりの結果を見ることになる。
   const style = byId("catalog-style");
   if (style?.parentElement) style.parentElement.hidden = !shape.styles;
+}
+
+/* ── 配布元の鍵（Civitai・Hugging Face） ──────────────────────────────────
+   値は書き込むときだけ送る。サーバーが返すのは「設定済みか」だけで、画面にも
+   メモリにも値を残さない（保存したら入力欄を空にする）。 */
+const CREDENTIAL_NAMES = ["civitai", "huggingface"];
+
+async function renderCredentials() {
+  let status = {};
+  try {
+    status = (await call("credentials.get")).credentials || {};
+  } catch {
+    return;
+  }
+  for (const name of CREDENTIAL_NAMES) {
+    const row = document.querySelector(`[data-credential="${name}"]`);
+    if (!row) continue;
+    const configured = status[name]?.configured === true;
+    row.querySelector(".credential-state").textContent = configured ? L("設定済み") : L("未設定");
+    row.querySelector(".credential-delete").hidden = !configured;
+    row.querySelector(".credential-input").placeholder = configured ? L("置き換えるときだけ入力") : "";
+  }
+}
+
+async function saveCredential(name) {
+  const row = document.querySelector(`[data-credential="${name}"]`);
+  const input = row.querySelector(".credential-input");
+  const note = row.querySelector(".credential-note");
+  const token = input.value;
+  input.value = "";
+  if (!token) return;
+  note.textContent = "";
+  try {
+    await call("credentials.set", {name, token});
+  } catch (error) {
+    note.textContent = error?.code === "credential_value_invalid"
+      ? L("鍵の形式が正しくありません。")
+      : L("保存できませんでした。");
+    return;
+  }
+  await renderCredentials();
+}
+
+async function deleteCredential(name) {
+  try {
+    await call("credentials.delete", {name});
+  } catch {
+    return;
+  }
+  await renderCredentials();
+}
+
+for (const name of CREDENTIAL_NAMES) {
+  const row = document.querySelector(`[data-credential="${name}"]`);
+  row?.querySelector(".credential-save")?.addEventListener("click", () => void saveCredential(name));
+  row?.querySelector(".credential-delete")?.addEventListener("click", () => void deleteCredential(name));
 }
 
 async function searchCatalog() {
@@ -3208,7 +3301,7 @@ function manualModelSettings() {
    使われるモデルの設定と食い違う。 */
 function currentModelSettings() {
   const usable = state.modelCatalog.filter(
-    (model) => model.installed && model.healthy && model.generation && model.kind !== "lora"
+    (model) => model.installed && model.healthy && model.generation && (model.kind || "model") === "model"
   );
   const chosen = state.modelChoice === "manual"
     ? byId("model-choice-model")?.value
@@ -3225,7 +3318,7 @@ function renderModelSettings() {
   if (!settings) return;
 
   const usable = state.modelCatalog.filter(
-    (model) => model.installed && model.healthy && model.generation && model.kind !== "lora"
+    (model) => model.installed && model.healthy && model.generation && (model.kind || "model") === "model"
   );
   const owner = usable.find((model) => model.generation === settings);
   byId("model-settings-model").textContent = owner
@@ -3719,7 +3812,7 @@ function imageBaseModels() {
   const wanted = state.createMedia === "video" ? "video" : "image";
   const needed = requiredCapability();
   return state.modelCatalog.filter(
-    (model) => model.installed && model.healthy && model.kind !== "lora"
+    (model) => model.installed && model.healthy && (model.kind || "model") === "model"
       // 走らせる worker が無いものは、選べても作れない。
       && model.has_runtime !== false
       && isBaseModel(model)
@@ -10396,7 +10489,7 @@ function renderAdvancedModelChoices() {
   if (!select) return;
   const previous = select.value;
   const usableModels = state.modelCatalog.filter(
-    (model) => model.installed && model.healthy && model.kind !== "lora");
+    (model) => model.installed && model.healthy && (model.kind || "model") === "model");
   select.replaceChildren(...usableModels.map((model) => {
     const option = document.createElement("option");
     option.value = model.model_id;
@@ -10510,6 +10603,7 @@ function syncModelFilter() {
 
 async function loadSettings() {
   renderExtensionDetails();
+  void renderCredentials();
   await refreshSession(["blender_runtime"]);
   await loadModelManagement();
   syncModelFilter();

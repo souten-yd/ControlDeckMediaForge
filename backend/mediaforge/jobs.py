@@ -43,7 +43,13 @@ from .m5_companion import (
     validate_image as validate_m5_image,
 )
 from .models import ModelDescriptor, ModelRegistry, ModelRegistryError
-from .models.generation_defaults import normalize_base_model, snap_to_native
+from .models.adapters import BASE_MODEL_ADAPTERS
+from .models.generation_defaults import (
+    LORA_BASE_FAMILIES,
+    TWO_LORA_FAMILIES,
+    normalize_base_model,
+    snap_to_native,
+)
 from .outpaint import outpaint_plan, validate_outpaint
 from .models.adapters import JOYAI_ADAPTER, JOYAI_MIN_TIMEOUT_SEC, NATIVE_VULKAN_ADAPTERS, VIDEO_ADAPTERS, runtime_installed, with_runtime_availability
 from .paths import contained
@@ -1473,6 +1479,12 @@ class JobManager:
                 raise WorkerFailure(
                     "lora_family_unknown", f"{lora.display_name or lora.model_id} の系統が不明です"
                 )
+            if family not in LORA_BASE_FAMILIES:
+                # 取り込んで保存はしてあるが、載せる土台がこの製品にまだ無い。
+                raise WorkerFailure(
+                    "lora_no_base_yet",
+                    f"この LoRA を載せる土台がまだありません（{lora.base_model}）",
+                )
             families.add(family)
         if len(families) != 1:
             raise WorkerFailure(
@@ -1509,6 +1521,10 @@ class JobManager:
             return []
         available = {item.model_id: item for item in self._all_models() if item.is_lora}
         target = normalize_base_model(selected.base_model)
+        if target in TWO_LORA_FAMILIES and len(requested) > 2:
+            raise WorkerFailure(
+                "invalid_loras", "この土台に載せられる LoRA は 2 本までです"
+            )
         resolved: list[dict[str, Any]] = []
         for row in requested:
             lora = available.get(row["model_id"])
@@ -1526,7 +1542,10 @@ class JobManager:
             )
             if path is None:
                 raise WorkerFailure("lora_not_installed", f"{row['model_id']} の本体が見つかりません")
-            resolved.append({"id": lora.model_id, "path": str(path), "weight": row["weight"]})
+            resolved.append({
+                "id": lora.model_id, "path": str(path), "weight": row["weight"],
+                "base_model": lora.base_model,
+            })
         return resolved
 
     def _lora_trigger_words(self, job: Job, selected: ModelDescriptor) -> str:
@@ -2390,6 +2409,11 @@ class JobManager:
                            if selected.negative_prompt else {}),
                         **({"guidance_scale": requested_guidance(job, selected)}
                            if requested_guidance(job, selected) is not None else {}),
+                        **({"dtype": selected.dtype} if selected.dtype else {}),
+                        # 単一ファイルの pipeline 選びと、LoRA の系統照合に使う。
+                        **({"base_model": selected.base_model}
+                           if selected.base_model and selected.runtime_adapter in BASE_MODEL_ADAPTERS
+                           else {}),
                         # core が要求に埋めるので通常は使われない。worker を
                         # 単体で回す経路（評価・benchmark）のための控えである。
                         **({"default_steps": selected.default_steps}

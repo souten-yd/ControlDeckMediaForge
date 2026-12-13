@@ -262,7 +262,13 @@ def test_the_declared_family_survives_the_ways_a_site_writes_it():
     assert normalize_base_model("SD 1.5") == normalize_base_model("SD 1.5 Hyper") == "sd15"
     assert normalize_base_model("SDXL 1.0") == "sdxl"
     # 知らない系統を既定に丸めない。丸めると違う pipeline で読むことになる。
-    assert normalize_base_model("Flux.1 D") == ""
+    # FLUX.1 は系統として名前は持つが、単一ファイルを読む pipeline は無い。
+    assert normalize_base_model("Flux.1 D") == "flux1d"
+    from worker_packs.image.adapters.diffusers_single_file import (
+        DiffusersSingleFileAdapter, SINGLE_FILE_PIPELINES,
+    )
+    assert "flux1d" not in SINGLE_FILE_PIPELINES
+    assert normalize_base_model("なんだこれ") == ""
 
 
 def test_a_directory_with_two_checkpoints_is_refused(tmp_path: Path):

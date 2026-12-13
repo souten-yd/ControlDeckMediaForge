@@ -225,9 +225,12 @@
       "type": "string",
       "enum": [
         "model",
-        "lora"
+        "lora",
+        "vae",
+        "embedding",
+        "other"
       ],
-      "description": "LoRA は単体では生成できない。routing の候補にもならない。"
+      "description": "LoRA・VAE・embedding・その他は単体では生成できない。routing の候補にもならない（vae / embedding / other は追加）。"
     },
     "base_model": {
       "type": "string",

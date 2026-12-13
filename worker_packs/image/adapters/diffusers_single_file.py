@@ -40,6 +40,38 @@ SINGLE_FILE_PIPELINES = {
 }
 
 
+# 系統の表。core の generation_defaults._FAMILY_PREFIXES と同じ内容（test_lora が見張る）。
+FAMILY_PREFIXES = (
+    # SD 系。より長い名前を先に見る（sd35 は sd3 より前）。
+    ("sd35", "sd35"), ("sd3", "sd3"),
+    ("sdxl", "sdxl"),
+    # Pony V7 は AuraFlow 派生で SDXL ではない。"pony" より前に見る。
+    ("ponyv7", "auraflow"), ("pony", "pony"),
+    ("illustrious", "illustrious"), ("noobai", "noobai"),
+    ("sd15", "sd15"), ("sd20", "sd20"), ("sd21", "sd21"),
+    ("sd1", "sd15"), ("sd2", "sd21"),
+    ("anima", "anima"),
+    # Z-Image。Turbo と Base は同じ pipeline クラスで、導入済みの diffusers 形式からは
+    # 見分けられないので 1 つの系統にまとめる（LoRA の効きは実機で確かめる）。
+    ("zimage", "zimage"),
+    # FLUX.2。Klein は 4B と 9B で重みの形が違い、LoRA は互換にならない。
+    ("flux2klein4b", "flux2klein4b"), ("flux2klein9b", "flux2klein9b"),
+    ("flux2klein", "flux2klein"), ("flux2", "flux2"),
+    # FLUX.1。D（dev）と S（schnell）は別の重みで、Krea / Kontext も別。
+    ("flux1krea", "flux1krea"), ("flux1kontext", "flux1kontext"),
+    ("flux1d", "flux1d"), ("flux1s", "flux1s"), ("flux1", "flux1"),
+    # Qwen Image。Edit は別の重み。
+    ("qwenimageedit", "qwenimageedit"), ("qwenimage", "qwenimage"), ("qwen", "qwenimage"),
+    # Hunyuan。画像・動画・DiT は別の系統。
+    ("hunyuanimage", "hunyuanimage"), ("hunyuanvideo", "hunyuanvideo"),
+    ("hunyuan1", "hunyuandit"), ("hunyuan", "hunyuan"),
+    ("chroma", "chroma"), ("lumina", "lumina"), ("kolors", "kolors"),
+    ("pixart", "pixart"), ("hidream", "hidream"), ("auraflow", "auraflow"),
+    ("sana", "sana"), ("wan", "wan"), ("ltx", "ltxv"), ("cogvideo", "cogvideox"),
+    ("mochi", "mochi"), ("stablecascade", "cascade"), ("svd", "svd"),
+)
+
+
 class DiffusersSingleFileAdapter:
     """Adapter for one-file checkpoints, chosen by the declared base model."""
 
@@ -61,6 +93,7 @@ class DiffusersSingleFileAdapter:
         self.negative_prompt = negative_prompt
         self.guidance_scale = guidance_scale
         self.base_model = base_model
+        self._applied_loras: list[tuple[str, float]] = []
         self.pipeline: Any | None = None
         self.load_sec: float | None = None
         self.last_generation_sec: float | None = None
@@ -80,7 +113,6 @@ class DiffusersSingleFileAdapter:
         torch.cuda.synchronize()
         if self.device_mode == "cpu_offload":
             torch.cuda.empty_cache()
-        self._applied_loras: list[tuple[str, float]] = []
 
     # ── load ────────────────────────────────────────────────────────────
 
@@ -153,27 +185,10 @@ class DiffusersSingleFileAdapter:
     # ── LoRA ────────────────────────────────────────────────────────────
 
     def apply_loras(self, requested: list[dict]) -> list[str]:
-        """Lay the requested LoRAs on the loaded pipeline.
+        """Lay the requested LoRAs on the loaded pipeline (see lora.swap_loras)."""
+        from .lora import swap_loras
 
-        The previous set is removed first. Without that they stack: a second
-        generation would carry the first request's LoRAs as well, and the
-        difference would look like the model behaving inconsistently rather
-        than like a bug.
-        """
-        from .lora import apply as apply_loras
-
-        assert self.pipeline is not None
-        wanted = [(item["id"], float(item["weight"])) for item in requested]
-        if self._applied_loras == wanted:
-            return [item["id"] for item in requested]
-        if self._applied_loras:
-            self.pipeline.unload_lora_weights()
-            self._applied_loras = []
-        if not requested:
-            return []
-        apply_loras(self.pipeline, requested)
-        self._applied_loras = wanted
-        return [item["id"] for item in requested]
+        return swap_loras(self, requested)
 
     # ── generate ────────────────────────────────────────────────────────
 
@@ -214,15 +229,10 @@ def normalize_base_model(value: str) -> str:
 
     Civitai は "SD 1.5"、"SD 1.5 Hyper"、"SDXL 1.0"、"Pony"、"Illustrious"
     のように、同じ系統を何通りにも書く。記号と版を落として先頭で見る。
+    core の同名関数（models/generation_defaults.py）と同じ表でなければならない。
     """
-    folded = "".join(character for character in value.lower() if character.isalnum())
-    for prefix, key in (
-        ("sd35", "sd35"), ("sd3", "sd3"),
-        ("sdxl", "sdxl"), ("pony", "pony"),
-        ("illustrious", "illustrious"), ("noobai", "noobai"),
-        ("sd15", "sd15"), ("sd20", "sd20"), ("sd21", "sd21"),
-        ("sd1", "sd15"), ("sd2", "sd21"),
-    ):
+    folded = "".join(character for character in (value or "").lower() if character.isalnum())
+    for prefix, key in FAMILY_PREFIXES:
         if folded.startswith(prefix):
             return key
     return ""

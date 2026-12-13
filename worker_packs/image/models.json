@@ -12,6 +12,7 @@
       "runtime_options": {
         "device_mode": "cpu_offload",
         "disable_mmap": false,
+        "base_model": "Flux.2 Klein 4B",
         "default_steps": 4,
         "native_width": 1024,
         "native_height": 1024,
