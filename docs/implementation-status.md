@@ -1,5 +1,12 @@
 # Media Forge implementation status
 
+## 2026-12-13 関節設定からメカの 16 コマを生成（ux1/mechamix-rig）
+
+- #696 から分岐。原画 1 枚と機体ごとの手動設定をブラウザで読み、部品の回転と脚の逆運動学で待機・歩行・攻撃を作る。画像生成モデルやサーバー API の追加なし。手順は docs/game2d-howto.md。
+- 別ポート 19148 の Chrome で二脚 320 px 幅、四脚 1280 px 幅の原画と設定を試験。異なる寸法を拒否し、正しい組で 6 種の PNG・JSON・HTML を保存した。単体の確認用画面と 6 種の PNG がバイト一致。scripts/mech_ui_e2e.mjs も両幅成功。
+- [GameAssetStudio の動作レビュー](https://github.com/JaySpiffy/GameAssetStudio/blob/main/studio_runtime/animation_motion_review.py) を参考に、胴体を基準にした関節の動きを別途測定。原画から作った試作で、腰の平行移動・回転を除いた歩行中の足首の横移動幅は二脚 51.75 px、四脚 45.61〜51.81 px。接地中の 16 + 48 区間でゲーム移動を加算した足首座標のずれは 0 px。攻撃の最初と最後の姿勢は一致。描画された足裏の完全な一致や物理的安定性の保証はない。
+- ./mf.sh test は 2611 件成功、29 件スキップ。フロント変更後に node frontend/build.mjs --check、全 Node 試験 24 件成功（three は手元の 0.186.0 を一時解決）。実機スマホ、固定版 three、ControlDeck 埋め込み、ゲーム実行は未検証。原画ごとの部品境界と欠損部の補完は要目視確認。
+
 ## 2026-12-13 透過連番の歩幅と接地の確認（ux1/carrier-walk）
 
 - #695 のコマ比較に横移動量と 8 fps を追加。透過部分に目盛りを描き、書き出す PNG には混ぜない。移動量が 0 なら従来の JSON のまま。歩幅の候補は足元の不透明な区間の中心から推定する。姿勢の生成、骨格の自動抽出、3D の取り込みは含まない。
