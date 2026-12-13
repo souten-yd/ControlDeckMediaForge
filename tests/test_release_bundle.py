@@ -167,3 +167,22 @@ def test_the_bundle_refuses_to_ship_two_different_versions():
     ).group(1)
     addon = json.loads((root / "addon.json").read_text(encoding="utf-8"))
     assert addon["version"] == packaged
+
+
+def test_bundle_ships_every_config_file_the_backend_reads():
+    """backend が REPOSITORY_ROOT / "config" から読む JSON は、すべて配布物に入っていること。
+
+    根拠: 0.37.2 で config/model-recommendations.json を同梱し忘れ、本番のおすすめが空だった。
+    """
+    import re
+    from pathlib import Path
+
+    root = Path(__file__).parents[1]
+    build = (root / "scripts" / "build_release_bundle.py").read_text(encoding="utf-8")
+    shipped = set(re.findall(r"ROOT / 'config' / '([^']+)'\}:config", build))
+    shipped |= {name for name in re.findall(r"ROOT / 'config' / '([^']+)'\}:config/", build)}
+    read: set[str] = set()
+    for path in (root / "backend" / "mediaforge").rglob("*.py"):
+        read |= set(re.findall(r'REPOSITORY_ROOT / "config" / "([^"]+\.json)"', path.read_text(encoding="utf-8")))
+    assert read, "config を読む箇所が見つからない（正規表現が古い）"
+    assert read <= shipped, f"同梱されていない config: {sorted(read - shipped)}"
