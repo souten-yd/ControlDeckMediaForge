@@ -20,7 +20,11 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Any
 
-LEDGER_PATH = Path(__file__).resolve().parents[2] / "config" / "model-recommendations.json"
+from .config import REPOSITORY_ROOT
+
+# 配布物（PyInstaller）では _MEIPASS の下にある。__file__ から辿ると見つからず、
+# 0.37.2 の本番で台帳が空になっていた。
+LEDGER_PATH = REPOSITORY_ROOT / "config" / "model-recommendations.json"
 VERDICTS = ("recommended", "not_recommended")
 COMMERCIAL = ("allowed", "not_allowed", "check")
 

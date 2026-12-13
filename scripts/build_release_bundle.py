@@ -155,6 +155,7 @@ def main() -> int:
                 "--add-data", f"{ROOT / 'scripts' / 'blender_runtime.py'}:scripts",
                 # SAM 3（文でのマスク）。重み・build は本体に入れず、利用者が画面から入れる。定義とライセンスの写しだけ同梱する。
                 "--add-data", f"{ROOT / 'config' / 'sam3-runtime.json'}:config",
+                "--add-data", f"{ROOT / 'config' / 'model-recommendations.json'}:config",
                 "--add-data", f"{ROOT / 'config' / 'licenses'}:config/licenses",
                 "--add-data", f"{ROOT / 'scripts' / 'sam3_runtime.py'}:scripts",
                 str(ROOT / "scripts" / "bundle_entrypoint.py"),
