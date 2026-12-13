@@ -217,11 +217,11 @@ if (run("main")) {
   // 設定
   await nav(page, "settings");
   await page.waitForTimeout(500);
-  check("設定: 普段は 表示・モデル・Blender。探して追加・配布まとめは出さない", (await page.locator("#catalog-section").isVisible()) === false && (await page.locator("#blender-settings").isVisible()) && (await page.locator("#settings-expert-hint [data-fk-expert-hint]").count()) === 1);
+  check("設定: 普段は 表示・モデル・探して取り込む・Blender。配布まとめは出さない", (await page.locator("#pack-section").isVisible()) === false && (await page.locator("#catalog-section").isVisible()) === false && (await page.locator("#model-import-root [data-mimp]").isVisible()) && (await page.locator("#blender-settings").isVisible()) && (await page.locator("#settings-expert-hint [data-fk-expert-hint]").count()) === 1);
   check("設定: モデルの絞り込みは 導入済み・おすすめ だけ", (await page.locator("#model-filters .chip:visible").count()) === 2);
   await shot(page, `30-設定-${tag}`);
   await expertOn(page, true);
-  check("設定: エキスパートで探して追加が出る", await page.locator("#catalog-section").isVisible());
+  check("設定: エキスパートでも以前の検索は出さない（探して取り込むへ移した）", (await page.locator("#catalog-section").isVisible()) === false && (await page.locator("#model-import-root [data-mimp]").isVisible()));
   await shot(page, `31-設定-エキスパート-${tag}`);
   await expertOn(page, false);
   // 言語を自分で選ぶ

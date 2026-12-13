@@ -616,10 +616,11 @@ async function standaloneCall(method, params) {
     // 配布元の検索はホストを必要としない。単体表示でも使えるべきである。
     return json("/workspace-api/models/search", {method: "POST", body: JSON.stringify(params)});
   }
-  if (method === "models.custom.resolve" || method === "models.custom.add"
-      || method === "models.custom.remove") {
-    // 単体表示ではモデル取り込みに CLI を使う。UI から偽の成功を返さない。
-    throw {code: "model_not_found", message: L("単体表示ではモデルの取り込みに CLI を使います。")};
+  if (method === "models.custom.list") return json("/workspace-api/models/custom");
+  if (["models.custom.locate", "models.custom.resolve", "models.custom.add", "models.custom.remove"].includes(method)) {
+    // 単体表示でも、探したものを確かめて取り込める（/ws の models.custom.* と同じ関数を通る）。
+    return json(`/workspace-api/models/custom/${method.split(".").at(-1)}`,
+      {method: "POST", body: JSON.stringify(params)});
   }
   if (method === "profiles.create") {
     return json("/api/v1/profiles", {method: "POST", body: JSON.stringify(params)});
@@ -12461,4 +12462,5 @@ export {
   state, call, activate, setPurpose, setMode, attachToJob, runExit, failure, loadActivity, jobById, jobView,
   openViewCandidateBatch, cancelModelOperation, cancelStage, anythingInstalled, capabilityState,
   hiddenCreateSettings, resetHiddenCreateSettings, PHASE_TEXT, TERMINAL, FAILURES, saveToDevice, exportAsset,
+  loadModelManagement,
 };

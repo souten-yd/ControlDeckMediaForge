@@ -417,6 +417,34 @@ Every request is local-only. `local_only` defaults to `true`; any explicit `fals
 
 ## User-added models
 
+Workspace surface (private transport; nothing here is in the public API, `schemas/` or `addon.json`).
+The embedded `/ws` RPC and the standalone HTTP bridge run the same functions:
+
+```text
+models.custom.search    POST /workspace-api/models/search           candidates (no download)
+models.custom.locate    POST /workspace-api/models/custom/locate    {"text"} -> {"source","repo_id","revision"}
+models.custom.resolve   POST /workspace-api/models/custom/resolve   contents, licence, base requirement
+models.custom.add       POST /workspace-api/models/custom/add       explicit acceptance, starts the download
+models.custom.list      GET  /workspace-api/models/custom           what the user added, with kind and state
+models.custom.remove    POST /workspace-api/models/custom/remove    drop the entry (files: models.remove)
+```
+
+Additive fields (2026-12-14). `search` also accepts `base_model` (Civitai `baseModels`) and
+`include_mature` (default false: the source is asked for `nsfw=false`). Each candidate also carries
+`nsfw`, `commercial_use` (`allowed` / `not_allowed` / `check` — Civitai `allowCommercialUse` contains
+`Image`, or the Hugging Face licence name; unknown names are `check`, never guessed), `preview_images`
+(Civitai https URLs marked `nsfwLevel` 1 only, at most 3), `page_url`, and `usability`
+(`ready` / `needs_base` / `manual_base` / `stored` / `check`). `resolve` also returns `source`,
+`display_name`, `commercial_use`, `base_model`, `trigger_words` and, for a LoRA, `base_requirement`
+(`satisfied` / `dependency` / `manual` / `none` / `missing`). `locate` reads a pasted Civitai model or
+version URL, a number, `civitai/<id>`, a Hugging Face URL or `author/name`; it only asks the source when
+just a version id is known, and fetches nothing else. `list` items: `model_id`, `display_name`, `kind`,
+`base_model`, `family`, `trigger_words`, `installed`, `usable` (`ready` / `needs_check` / `needs_base` /
+`stored` / `not_installed`), `size_bytes`, `source`, `license`, `can_evaluate`, `license_acceptance_id`
+and, for a LoRA, `fits` (installed bases it can be laid on) and `default_weight`. No key value is
+returned by any of these.
+
+
 The shipped catalog stays the trusted path: pinned revision, verified digests,
 measured VRAM. `models.custom.resolve` and `models.custom.add` add an explicit
 second path for models the catalog does not carry, without loosening the first.

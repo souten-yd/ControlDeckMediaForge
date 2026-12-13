@@ -152,6 +152,9 @@ class CustomModelResolution:
     # 載せる（動かす）土台がこの製品にあるか。無くても取り込んで保存はする。
     # False のとき、利用者へは「土台がまだありません」と状態で言う。
     base_available: bool = True
+    # 画面に出す名前と、生成した画像の商用利用（allowed / not_allowed / check）。
+    display_name: str = ""
+    commercial_use: str = "check"
 
     @property
     def within_download_cap(self) -> bool:
@@ -180,6 +183,14 @@ class CustomModelResolution:
             "asset_kind": self.asset_kind,
             "base_available": self.base_available,
             "warnings": list(self.warnings),
+            # 以下は画面の確認用（追加のみ）。
+            "source": source_of(self.repo_id),
+            "display_name": self.display_name or self.repo_id,
+            "commercial_use": self.commercial_use,
+            "base_model": str(self.runtime_options.get("base_model") or ""),
+            "trigger_words": [
+                str(word) for word in (self.runtime_options.get("trigger_words") or [])
+            ],
         }
 
 
@@ -322,6 +333,16 @@ class CatalogCandidate:
             "tags": list(self.tags),
             "weight_bytes": self.weight_bytes,
             "weight_precision": self.weight_precision,
+            # 以下は画面のカード用（追加のみ）。Civitai の候補と同じ鍵にそろえる。
+            "display_name": self.repo_id.split("/", 1)[-1],
+            "revision": "main",
+            "base_model": "",
+            "model_type": "checkpoint",
+            "trigger_words": [],
+            "nsfw": "not-for-all-audiences" in self.tags,
+            "commercial_use": license_commercial_use(self.license),
+            "preview_images": [],
+            "page_url": f"https://huggingface.co/{self.repo_id}",
         }
 
 
@@ -330,6 +351,28 @@ def _license_from_tags(tags: list[Any]) -> str:
         if isinstance(tag, str) and tag.startswith("license:"):
             return tag.split(":", 1)[1]
     return "unknown"
+
+
+# 生成した画像を商用に使えるかを、Hugging Face の license の名前から読む。
+# 表に無い名前（独自ライセンス・other・unknown）は「要確認」にして、決めつけない。
+_COMMERCIAL_LICENSES = frozenset({
+    "apache-2.0", "mit", "openrail", "openrail++", "creativeml-openrail-m", "bigscience-openrail-m",
+    "cc0-1.0", "cc-by-4.0", "cc-by-sa-4.0", "bsd-3-clause", "bsd-2-clause", "unlicense",
+})
+
+
+def license_commercial_use(license_name: str) -> str:
+    name = (license_name or "").strip().lower()
+    if name in _COMMERCIAL_LICENSES:
+        return "allowed"
+    if re.search(r"(^|[-_.])nc($|[-_.])|non-?commercial|research-only", name):
+        return "not_allowed"
+    return "check"
+
+
+# 貼られた文字から配布元と ID を読む（URL・番号・repository 名）。
+_CIVITAI_HOST = re.compile(r"^(?:www\.)?civitai\.com$")
+_HF_HOST = re.compile(r"^(?:www\.)?(?:huggingface\.co|hf\.co)$")
 
 
 class CatalogSearchMixin:
@@ -653,7 +696,8 @@ class CustomModelCatalog(CatalogSearchMixin):
 
     async def search_source(
         self, source: str, query: str, *, sort: str = "downloads",
-        model_type: str = "checkpoint", **options: Any
+        model_type: str = "checkpoint", base_model: str = "", include_mature: bool = False,
+        **options: Any
     ) -> list[dict[str, Any]]:
         """配布元を選んで検索する。
 
@@ -663,7 +707,10 @@ class CustomModelCatalog(CatalogSearchMixin):
         """
         if source == "civitai":
             try:
-                return await self.civitai.search(query, sort=sort, model_type=model_type)
+                return await self.civitai.search(
+                    query, sort=sort, model_type=model_type,
+                    base_model=base_model[:80], include_mature=include_mature,
+                )
             except CivitaiError as exc:
                 raise CustomModelError(exc.code, str(exc)) from exc
         if source == "huggingface":
@@ -676,6 +723,97 @@ class CustomModelCatalog(CatalogSearchMixin):
                 )
             return [item.document() for item in await self.search(query, sort=sort, **options)]
         raise CustomModelError("custom_model_source_invalid", "配布元の指定が正しくありません")
+
+    async def locate(self, text: str) -> dict[str, str]:
+        """貼られた URL・番号・repository 名を、取り込みの入口（source・repo_id・revision）にする。
+
+        読める形:
+          Civitai  https://civitai.com/models/123[/名前][?modelVersionId=456]
+                   https://civitai.com/api/download/models/456・/model-versions/456（版だけ）
+                   123（モデルの番号。無ければ版の番号として引く）・civitai/123・civitai/123@456
+        版が分かるときの repo_id は版つき（``civitai/<model>@<version>``）で返す。取り込んだあとの
+        entry の ID と同じ形で、同じ model の別の版を別のものとして扱える。
+          HF       https://huggingface.co/作者/名前[/tree/版]・作者/名前
+        版だけが分かるときは、配布元に親のモデルを尋ねる。それ以外は通信しない。
+        """
+        if not isinstance(text, str):
+            raise CustomModelError("custom_model_locator_invalid", "URL か番号を貼ってください")
+        value = text.strip()
+        if not value or len(value) > 500 or any(ord(char) < 0x20 for char in value):
+            raise CustomModelError("custom_model_locator_invalid", "URL か番号を貼ってください")
+        try:
+            if value.isdigit() and len(value) <= 12:
+                number = int(value)
+                if await self.civitai.model_exists(number):
+                    return {"source": "civitai", "repo_id": f"civitai/{number}", "revision": "main"}
+                model_id = await self.civitai.model_of_version(number)
+                return {
+                    "source": "civitai", "repo_id": versioned_civitai_id(model_id, number),
+                    "revision": str(number),
+                }
+            if _CIVITAI_REPO.fullmatch(value):
+                # civitai/<m>@<v> はそのまま通す（版は ID が持つ）。
+                _, _, id_version = value.partition("@")
+                return {"source": "civitai", "repo_id": value, "revision": id_version or "main"}
+            if "://" in value or value.lower().startswith(("civitai.com/", "www.civitai.com/",
+                                                           "huggingface.co/", "hf.co/")):
+                try:
+                    url = httpx.URL(value if "://" in value else f"https://{value}")
+                except (httpx.InvalidURL, ValueError) as exc:
+                    raise CustomModelError(
+                        "custom_model_locator_invalid", "URL を読み取れませんでした"
+                    ) from exc
+                host = (url.host or "").lower()
+                parts = [part for part in url.path.split("/") if part]
+                if url.scheme not in ("http", "https"):
+                    raise CustomModelError("custom_model_locator_invalid", "URL を読み取れませんでした")
+                if _CIVITAI_HOST.fullmatch(host):
+                    version = str(url.params.get("modelVersionId") or "")
+                    if len(parts) >= 2 and parts[0] == "models" and parts[1].isdigit():
+                        if version.isdigit() and len(version) <= 12:
+                            return {
+                                "source": "civitai",
+                                "repo_id": versioned_civitai_id(int(parts[1]), int(version)),
+                                "revision": version,
+                            }
+                        return {
+                            "source": "civitai", "repo_id": f"civitai/{int(parts[1])}",
+                            "revision": "main",
+                        }
+                    tail = parts[-1] if parts else ""
+                    if tail.isdigit() and (
+                        parts[:-1] in (["api", "download", "models"], ["model-versions"],
+                                       ["api", "v1", "model-versions"])
+                    ):
+                        model_id = await self.civitai.model_of_version(int(tail))
+                        return {
+                            "source": "civitai",
+                            "repo_id": versioned_civitai_id(model_id, int(tail)), "revision": tail,
+                        }
+                    raise CustomModelError(
+                        "custom_model_locator_invalid", "Civitai のモデルの URL ではありません"
+                    )
+                if _HF_HOST.fullmatch(host):
+                    if parts[:1] == ["models"]:
+                        parts = parts[1:]
+                    repo_id = "/".join(parts[:2])
+                    revision = "main"
+                    if len(parts) >= 4 and parts[2] in ("tree", "blob", "resolve"):
+                        revision = parts[3]
+                    if _REPO_ID.fullmatch(repo_id) is None or _REVISION_REF.fullmatch(revision) is None:
+                        raise CustomModelError(
+                            "custom_model_locator_invalid", "Hugging Face の repository の URL ではありません"
+                        )
+                    return {"source": "huggingface", "repo_id": repo_id, "revision": revision}
+                raise CustomModelError(
+                    "custom_model_locator_unsupported",
+                    "Civitai か Hugging Face の URL だけを取り込めます",
+                )
+            if _REPO_ID.fullmatch(value):
+                return {"source": "huggingface", "repo_id": value, "revision": "main"}
+        except CivitaiError as exc:
+            raise CustomModelError(exc.code, str(exc)) from exc
+        raise CustomModelError("custom_model_locator_invalid", "URL か番号を貼ってください")
 
     async def resolve_source(
         self, source: str, repo_id: str, revision: str
@@ -772,6 +910,8 @@ class CustomModelCatalog(CatalogSearchMixin):
             warnings=warnings,
             asset_kind=kind,
             base_available=base_available,
+            display_name=str(getattr(version, "model_name", "") or ""),
+            commercial_use=str(getattr(version, "commercial_use", "check") or "check"),
         )
 
     def _other_resolution(
@@ -1049,6 +1189,8 @@ class CustomModelCatalog(CatalogSearchMixin):
             capabilities=capabilities,
             max_download_bytes=self.max_download_bytes,
             warnings=warnings,
+            display_name=repo_id.split("/", 1)[-1],
+            commercial_use=license_commercial_use(license_name),
         )
 
     # ── 手元のフォルダ ──────────────────────────────────────────────────

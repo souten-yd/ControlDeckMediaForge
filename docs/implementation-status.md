@@ -20485,3 +20485,43 @@ NOT TESTED（実機の合図の後）: Z-Image Turbo / Klein 4B・9B の実生�
 Klein の量子化なし読み直しの VRAM、Civitai の Z-Image/Klein 単一ファイル checkpoint を読む経路（未実装・保存のみ）、
 実際の鍵つきダウンロード（Civitai 401 → 鍵 → 成功）、画面の実表示（`scripts/ui_e2e.mjs` は未実施）。
 Z-Image Base は Turbo と同じクラスなので既定 9 歩・CFG なしが当たる（Base は歩数・guidance を要求側で上げる）。
+
+## モデル・LoRA を探して取り込む画面（2026-12-14・ux1/model-import-ui）
+
+実装（GPU・ネット不使用）:
+
+* 画面: `frontend/src/model-import.tsx`（React + キット）を設定の普段の画面へ出した（置き場 `#model-import-root`）。
+  「探す」（配布元・種類・土台の系統・並び順・言葉。URL／番号／`作者/名前` を貼ると検索せず確認へ）、カード（名前・作者・
+  土台・大きさ・生成画像の商用利用・この製品での状態・起動語・配布元が返した作例）、取り込む前の確認（承諾するまで進めない・
+  土台を一緒に落とす量を先に言う）、取り込みの状況（進み具合・取り消し・失敗の理由と直し方・401/403 はその場の鍵の欄 →
+  保存で再開）、「入っているもの」（種類ごと・系統順・状態・LoRA の載る土台と強さの既定・削除）。鍵の欄はパスワード型で、
+  保存したら空にし「設定済み」だけを出す。成人向けの印のものは既定で出さない（探す切り替えはエキスパート）。
+  以前のエキスパートの検索（`#catalog-section`）と鍵の欄（`#credentials-section`）は出さない（DOM は workspace.js が id を引くので残した）。
+* backend（追加のみ）: `models.custom.locate` / `models.custom.list`、単体表示の HTTP
+  `GET /workspace-api/models/custom`・`POST /workspace-api/models/custom/{locate,resolve,add,remove}`（/ws と同じ関数。
+  以前は単体表示で resolve / add が「CLI を使う」で止まっていた）、検索の `base_model`・`include_mature` と
+  候補の `nsfw`・`commercial_use`・`preview_images`・`page_url`・`usability`、resolve の `display_name`・`commercial_use`・
+  `base_model`・`trigger_words`・`base_requirement`。鍵の値を返す口は無い。
+* 直した既存の不具合: gated の repository を `models.custom.add` すると、承諾した直後の install が承諾の符号なしで呼ばれ
+  `model_gated` で止まっていた（いま確かめた承諾の符号を渡す）。画面側では、進み具合と一覧を同時に読むと
+  「操作は終わったのに一覧は入る前」で問い合わせが止まるので、進み具合 → 一覧の順に読む。
+
+実行して観測したこと（2026-12-14）:
+
+* `node frontend/build.mjs --check`: 型・辞書（文 898 件・過不足なし）合格。`node frontend/i18n-tool.cjs missing`: `[]`。
+* `pytest tests/test_model_import_ui_backend.py tests/test_model_fetch_any.py tests/test_civitai_source.py
+  tests/test_custom_models.py tests/test_workspace_transport.py tests/test_ui_redesign.py tests/test_model_manager.py`: 293 passed。
+* `CHROME_BIN=/usr/bin/google-chrome node scripts/model_import_ui_e2e.mjs`（別ポート 19147・別 data dir・単体表示。
+  `/workspace-api/models/…` の応答と取り込みの進みを page.route で模擬、鍵の保存だけ本物の口）: 合格 240 / 不合格 0。
+  1280×900 と 320×720 の日本語、同じ 2 幅の英語＋ダーク。はみ出しなし、押す的 44px 以上、キーボードでの検索・確認・削除、
+  鍵の値が画面と応答に残らないこと、作例の画像以外に外への要求が無いこと。ダークのコントラストの最小: 文字 6.91・印とボタン 3.68。
+* `scripts/ui_e2e.mjs`（19148・全モデル experimental の manifest・fake worker）: 合格 181 / 不合格 0。
+* `./mf.sh tests run --suite backend`: 関門の振り分けは「期限切れの隔離 2 件」だけで判定は不合格（#32 `test_blender_publication_lock`・#33 `tests/model-animation.test.mjs`。
+  どちらもこの変更より前からの隔離で、この変更が触るところではない。新しい失敗の振り分けは無かった）。
+
+NOT TESTED: 実際の Civitai / Hugging Face への検索・解決・ダウンロード（鍵つきの 401 → 成功を含む）、ControlDeck の枠の中
+（/ws の RPC・sandbox の iframe）での表示と、枠の中で配布元の作例画像・「配布元のページ」のリンクが開くか、
+Civitai の `baseModels` に渡す系統名（SD 1.5 / SDXL 1.0 / Pony / Illustrious / NoobAI / SD 3.5 / Flux.1 D / Flux.1 S）が
+いまの配布元の表と一致するか、gated の Hugging Face repository の取り込み（上の直しは試験を足していない）、
+`models.evaluate` を画面のボタンから始める道（単体表示では出さない）、iOS の実機。
+Hugging Face からの LoRA・VAE・embedding は backend が未対応のまま（画面は選べないことと理由を出す）。
