@@ -3330,7 +3330,7 @@ def create_app(
     async def run_starship_brief(payload: object) -> dict[str, Any]:
         try:
             request_value = starship.parse_request(starship.BriefRequest, starship_input(payload))
-            return starship.brief(request_value.faction, request_value.ship_class, request_value.view, request_value.extra)
+            return starship.brief(request_value.faction, request_value.ship_class, request_value.view, request_value.extra, request_value.type)
         except starship.StarshipError as exc:
             raise starship_http(exc) from exc
 
@@ -3341,7 +3341,7 @@ def create_app(
             value = starship.parse_request(starship.FleetRequest, starship_input(payload))
             batch_id = f"starship_{uuid.uuid4().hex}"
             ships = starship.fleet_requests(value.faction, value.classes, value.view, value.count, value.seed,
-                                            value.extra, value.model_id, batch_id=batch_id)
+                                            value.extra, value.model_id, batch_id=batch_id, type=value.type)
         except starship.StarshipError as exc:
             raise starship_http(exc) from exc
         jobs: list[dict[str, Any]] = []
@@ -3372,7 +3372,7 @@ def create_app(
                 except TimeoutError:
                     entry.update(status="failed", error={"code": "job_cleanup_timeout"})
                 jobs.append(entry)
-        return {"batch_id": batch_id, "faction": value.faction, "view": value.view, "jobs": jobs}
+        return {"batch_id": batch_id, "faction": value.faction, "type": value.type, "view": value.view, "jobs": jobs}
 
     async def run_starship_hardpoints(payload: object) -> dict[str, Any]:
         try:

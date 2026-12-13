@@ -22,6 +22,7 @@ from .config import REPOSITORY_ROOT
 from .domain import JobRequest
 
 CATALOG_PATH = REPOSITORY_ROOT / "creative/starship.json"
+CIVILIZATIONS_PATH = REPOSITORY_ROOT / "creative/civilizations.json"
 CONCEPTS_PATH = REPOSITORY_ROOT / "creative/concepts.json"
 
 ID = r"^[a-z][a-z0-9_]{0,31}$"
@@ -57,13 +58,65 @@ class Doctrine(_Strict):
     en: str = Field(min_length=1, max_length=200)
 
 
+GROUPS = ("human", "future", "ancient", "alien")
+
+
 class Faction(_Strict):
     id: str = Field(pattern=ID)
+    group: Literal["human", "future", "ancient", "alien"]
     label: Label
     doctrine: Doctrine
     prompt: str = Field(min_length=20, max_length=1500)
     palette: list[Annotated[str, Field(pattern=HEX)]] = Field(min_length=2, max_length=8)
     emissive: str = Field(pattern=HEX)
+
+
+class Civilization(_Strict):
+    """メカと艦で共通の「文明の目録」の 1 項目（creative/civilizations.json）。艦は ship_prompt、メカ工房は mech_prompt を使う。"""
+
+    id: str = Field(pattern=ID)
+    group: Literal["human", "future", "ancient", "alien"]
+    label: Label
+    doctrine: Doctrine
+    palette: list[Annotated[str, Field(pattern=HEX)]] = Field(min_length=2, max_length=8)
+    emissive: str = Field(pattern=HEX)
+    motifs: str = Field(min_length=20, max_length=600)
+    ship_prompt: str = Field(min_length=20, max_length=1500)
+    mech_prompt: str = Field(min_length=20, max_length=1500)
+
+
+class CivilizationList(_Strict):
+    version: Literal[1]
+    civilizations: list[Civilization] = Field(min_length=1, max_length=64)
+
+    @model_validator(mode="after")
+    def unique_ids(self) -> "CivilizationList":
+        ids = [item.id for item in self.civilizations]
+        if len(set(ids)) != len(ids):
+            raise ValueError("civilizations ids must be unique")
+        return self
+
+
+DEFAULT_TYPE = "space_warship"
+
+
+class ShipType(_Strict):
+    """艦の種類（宇宙戦闘艦・着陸艦・地上戦艦・移動要塞など）。艦級（大きさの梯子）とは別の軸。
+    既定（space_warship）の prompt は空で、指示文に何も足さない（既存の指示文を 1 文字も変えない）。"""
+
+    id: str = Field(pattern=ID)
+    label: Label
+    doctrine: Doctrine
+    prompt: str = Field(max_length=800)
+    classes: list[Annotated[str, Field(pattern=ID)]] = Field(min_length=1, max_length=16)
+    default_view: str = Field(pattern=ID)
+    hardpoint_hints: dict[Literal["turret", "missile", "engine", "light", "bridge", "hangar", "shield"], Doctrine] = Field(default_factory=dict)
+
+    @model_validator(mode="after")
+    def prompt_rule(self) -> "ShipType":
+        if (self.id == DEFAULT_TYPE) != (self.prompt == ""):
+            raise ValueError("only the default type has an empty prompt")
+        return self
 
 
 class ShipClass(_Strict):
@@ -97,24 +150,56 @@ class Common(_Strict):
 class Catalog(_Strict):
     version: Literal[1]
     factions: list[Faction] = Field(min_length=1, max_length=32)
+    types: list[ShipType] = Field(min_length=1, max_length=16)
     classes: list[ShipClass] = Field(min_length=1, max_length=16)
     views: list[View] = Field(min_length=1, max_length=8)
     common: Common
 
     @model_validator(mode="after")
     def unique_ids(self) -> "Catalog":
-        for name in ("factions", "classes", "views"):
+        for name in ("factions", "types", "classes", "views"):
             ids = [item.id for item in getattr(self, name)]
             if len(set(ids)) != len(ids):
                 raise ValueError(f"{name} ids must be unique")
+        if DEFAULT_TYPE not in [item.id for item in self.types]:
+            raise ValueError("the default type is missing")
+        class_ids = {item.id for item in self.classes}
+        view_ids = {item.id for item in self.views}
+        for item in self.types:
+            if not set(item.classes) <= class_ids or item.default_view not in view_ids:
+                raise ValueError(f"type {item.id} refers to an unknown class or view")
         return self
 
 
 @lru_cache(maxsize=1)
-def _catalog_model() -> Catalog:
+def _civilization_list() -> CivilizationList:
     try:
-        return Catalog.model_validate_json(CATALOG_PATH.read_text(encoding="utf-8"))
+        return CivilizationList.model_validate_json(CIVILIZATIONS_PATH.read_text(encoding="utf-8"))
     except (OSError, ValidationError) as exc:
+        raise StarshipError("civilizations_invalid", str(exc)[:300]) from exc
+
+
+def civilizations() -> list[dict[str, Any]]:
+    """文明の目録（メカと艦で共通）。検証済みの写しを返す。mech_prompt はメカ工房が使う（艦工廠は使わない）。"""
+    return copy.deepcopy([item.model_dump(mode="json") for item in _civilization_list().civilizations])
+
+
+@lru_cache(maxsize=1)
+def _catalog_model() -> Catalog:
+    """starship.json の factions は目録の id の並び。中身（文・配色）は目録から作り、ここに重複を持たない。"""
+    try:
+        raw = json.loads(CATALOG_PATH.read_text(encoding="utf-8"))
+        by_id = {item.id: item for item in _civilization_list().civilizations}
+        factions = []
+        for faction_id in raw.get("factions", []):
+            if not isinstance(faction_id, str) or faction_id not in by_id:
+                raise StarshipError("starship_catalog_invalid", f"unknown civilization: {faction_id}")
+            item = by_id[faction_id]
+            factions.append({**item.model_dump(mode="json", exclude={"ship_prompt", "mech_prompt", "motifs"}), "prompt": item.ship_prompt})
+        return Catalog.model_validate({**raw, "factions": factions})
+    except StarshipError:
+        raise
+    except (OSError, ValueError, ValidationError) as exc:
         raise StarshipError("starship_catalog_invalid", str(exc)[:300]) from exc
 
 
@@ -181,6 +266,7 @@ def catalog() -> dict[str, Any]:
 
 class BriefRequest(_Strict):
     faction: str = Field(pattern=ID)
+    type: str = Field(default=DEFAULT_TYPE, pattern=ID)
     ship_class: str = Field(pattern=ID)
     view: str = Field(pattern=ID)
     extra: str = Field(default="", max_length=EXTRA_MAX)
@@ -205,9 +291,17 @@ def _first_error(exc: ValidationError) -> str:
     return f"{'.'.join(str(p) for p in error['loc'])}: {error['msg']}"[:300]
 
 
-def _prompt(cat: Catalog, faction: Faction, ship_class: ShipClass, view: View, extra: str) -> str:
+def _type_for(cat: Catalog, type_id: str, ship_class: str) -> ShipType:
+    ship_type = _pick(cat.types, type_id, "unknown_ship_type")
+    if ship_class not in ship_type.classes:
+        raise StarshipError("ship_class_not_for_type", f"{ship_type.id} has no class {ship_class}")
+    return ship_type
+
+
+def _prompt(cat: Catalog, faction: Faction, ship_class: ShipClass, view: View, extra: str, ship_type: ShipType | None = None) -> str:
     parts = [
         f"Concept art of {faction.prompt}.",
+        *([f"Vessel type: {ship_type.prompt}."] if ship_type and ship_type.prompt else []),
         f"Ship class: {ship_class.prompt}.",
         f"Camera: {view.prompt}.",
         cat.common.prompt + ("" if cat.common.prompt.endswith(".") else "."),
@@ -217,18 +311,20 @@ def _prompt(cat: Catalog, faction: Faction, ship_class: ShipClass, view: View, e
     return " ".join(parts)
 
 
-def brief(faction: str, ship_class: str, view: str, extra: str = "") -> dict[str, Any]:
-    """勢力・艦級・視点から指示文と画像の大きさを組む（決定論）。"""
-    request = _validated(BriefRequest, {"faction": faction, "ship_class": ship_class, "view": view, "extra": extra})
+def brief(faction: str, ship_class: str, view: str, extra: str = "", type: str = DEFAULT_TYPE) -> dict[str, Any]:
+    """勢力・艦級・視点（・種類）から指示文と画像の大きさを組む（決定論）。種類を省くと space_warship。"""
+    request = _validated(BriefRequest, {"faction": faction, "ship_class": ship_class, "view": view, "extra": extra, "type": type})
     cat = _catalog_model()
     f = _pick(cat.factions, request.faction, "unknown_faction")
     c = _pick(cat.classes, request.ship_class, "unknown_ship_class")
     v = _pick(cat.views, request.view, "unknown_view")
-    return {"prompt": _prompt(cat, f, c, v, request.extra), "width": v.width, "height": v.height}
+    t = _type_for(cat, request.type, c.id)
+    return {"prompt": _prompt(cat, f, c, v, request.extra, t), "width": v.width, "height": v.height}
 
 
 class FleetRequest(_Strict):
     faction: str = Field(pattern=ID)
+    type: str = Field(default=DEFAULT_TYPE, pattern=ID)
     classes: list[Annotated[str, Field(pattern=ID)]] = Field(min_length=1, max_length=MAX_CLASSES)
     view: str = Field(pattern=ID)
     count: int = Field(default=1, ge=1, le=MAX_COUNT)
@@ -253,21 +349,23 @@ class FleetItem:
 
 
 def fleet_requests(faction: str, classes: list[str], view: str, count: int = 1, seed: int | None = None,
-                   extra: str = "", model_id: str | None = None, batch_id: str | None = None) -> list[FleetItem]:
+                   extra: str = "", model_id: str | None = None, batch_id: str | None = None,
+                   type: str = DEFAULT_TYPE) -> list[FleetItem]:
     """勢力 1 つ × 艦級 n × 枚数 k の image.generate を並べる。seed は通し番号 i で seed+i（決定論）。
 
     model_id があれば model_policy="manual"、無ければ "auto"（公開 API はモデル名を必須にしない）。"""
     value = _validated(FleetRequest, {"faction": faction, "classes": classes, "view": view, "count": count,
-                                      "seed": seed, "extra": extra, "model_id": model_id})
+                                      "seed": seed, "extra": extra, "model_id": model_id, "type": type})
     cat = _catalog_model()
     f = _pick(cat.factions, value.faction, "unknown_faction")
     v = _pick(cat.views, value.view, "unknown_view")
     # seed を省略すると呼ぶたびに別の絵になる（乱数）。使った seed は各 job に残り、応答にも出る（再現できる）。
     base_seed = value.seed if value.seed is not None else random.randrange(0, 2**31 - 1000)
     ships = [_pick(cat.classes, name, "unknown_ship_class") for name in value.classes]
+    types = {ship.id: _type_for(cat, value.type, ship.id) for ship in ships}
     items: list[FleetItem] = []
     for ship in ships:
-        text = _prompt(cat, f, ship, v, value.extra)
+        text = _prompt(cat, f, ship, v, value.extra, types[ship.id])
         for index in range(value.count):
             item_seed = base_seed + len(items)
             policy: dict[str, Any] = ({"model_policy": "manual", "model_id": value.model_id}
@@ -277,6 +375,7 @@ def fleet_requests(faction: str, classes: list[str], view: str, count: int = 1, 
                 "constraints": {"width": v.width, "height": v.height, "seed": item_seed,
                                 "asset_brief": {"role": "general"},
                                 "starship": {"faction": f.id, "ship_class": ship.id, "view": v.id, "index": index,
+                                             **({"type": value.type} if value.type != DEFAULT_TYPE else {}),
                                              **({"batch_id": batch_id} if batch_id else {})}},
             })
             items.append(FleetItem(ship.id, index, item_seed, request))

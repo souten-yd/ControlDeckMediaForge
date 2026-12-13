@@ -1,7 +1,7 @@
 """艦船工廠のコマンド（サーバー・GPU・モデル不要。決定論の部分だけ）。
 
   ./mf.sh starship catalog [--ids]            カタログの JSON（--ids は id だけの一覧）
-  ./mf.sh starship brief --faction imperial --class battleship --view top_down [--extra "文"]
+  ./mf.sh starship brief --faction imperial [--type lander] --class battleship --view top_down [--extra "文"]
   ./mf.sh starship hardpoints validate FILE.json --width 1344 --height 768 [--out NORMALIZED.json]
 
 生成（GPU）は MCP の `media.starship.fleet` か画面から呼ぶ。このコマンドは生成しない（sprite の CLI と同じ方針）。
@@ -25,6 +25,7 @@ def _parser() -> argparse.ArgumentParser:
     cat.add_argument("--ids", action="store_true", help="勢力・艦級・視点の id だけを出す")
     brief = sub.add_parser("brief")
     brief.add_argument("--faction", required=True)
+    brief.add_argument("--type", default="space_warship", help="艦の種類（省略は space_warship）")
     brief.add_argument("--class", dest="ship_class", required=True)
     brief.add_argument("--view", required=True)
     brief.add_argument("--extra", default="")
@@ -43,11 +44,11 @@ def main(argv: list[str] | None = None) -> int:
         if args.command == "catalog":
             value = starship.catalog()
             if args.ids:
-                value = {name: [item["id"] for item in value[name]] for name in ("factions", "classes", "views")}
+                value = {name: [item["id"] for item in value[name]] for name in ("factions", "types", "classes", "views")}
             print(json.dumps(value, indent=2, ensure_ascii=False))
             return 0
         if args.command == "brief":
-            print(json.dumps(starship.brief(args.faction, args.ship_class, args.view, args.extra), indent=2, ensure_ascii=False))
+            print(json.dumps(starship.brief(args.faction, args.ship_class, args.view, args.extra, args.type), indent=2, ensure_ascii=False))
             return 0
         try:
             doc = json.loads(Path(args.file).read_text(encoding="utf-8"))

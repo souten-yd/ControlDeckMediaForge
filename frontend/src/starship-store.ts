@@ -6,11 +6,11 @@ import type { Catalog, FleetJob, HardpointDoc, StarshipClient } from "./starship
 
 /** 取り付け位置 1 枚分。undo / redo は編集の前の姿を持つ。tag と at は、続けた同じ操作（スライダー・矢印キー）を 1 回の取り消しにまとめるため。 */
 export interface DocEntry { doc: HardpointDoc; saved: boolean; undo: HardpointDoc[]; redo: HardpointDoc[]; tag: string; at: number }
-export interface Fleet { batchId: string; faction: string; view: string; extra: string; seed?: number; jobs: FleetJob[] }
+export interface Fleet { batchId: string; faction: string; type: string; view: string; extra: string; seed?: number; jobs: FleetJob[] }
 export interface Foundry {
   open: boolean;
   catalog: Catalog | null; catalogError: unknown;
-  faction: string; classes: string[]; view: string; extra: string; count: number; seed: string;
+  faction: string; type: string; group: string; classes: string[]; view: string; extra: string; count: number; seed: string;
   screen: "design" | "fleet" | "ship";
   fleet: Fleet | null; sending: boolean; error: unknown;
   /** 取り付け位置を開いている艦（仕事の id）。 */
@@ -27,7 +27,7 @@ export interface Foundry {
 }
 export const foundry = createStore<Foundry>({
   open: false, catalog: null, catalogError: null,
-  faction: "", classes: [], view: "", extra: "", count: 1, seed: "",
+  faction: "", type: "space_warship", group: "all", classes: [], view: "", extra: "", count: 1, seed: "",
   screen: "design", fleet: null, sending: false, error: null, ship: null, docs: {}, excluded: [], retrying: [],
   sizes: [], sheet: false, exporting: false, exportError: null, exported: null,
 });

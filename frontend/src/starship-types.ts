@@ -5,18 +5,27 @@ export interface Label { ja?: string; en?: string }
 export const KINDS = ["turret", "missile", "engine", "light", "bridge", "hangar", "shield"] as const;
 export type HardpointKind = typeof KINDS[number];
 
-export interface Faction { id: string; label: Label; doctrine: Label; prompt?: string; palette: string[]; emissive?: string }
+export type FactionGroup = "human" | "future" | "ancient" | "alien";
+export const GROUPS: FactionGroup[] = ["human", "future", "ancient", "alien"];
+export const DEFAULT_TYPE = "space_warship";
+export interface Faction { id: string; group?: FactionGroup; label: Label; doctrine: Label; prompt?: string; palette: string[]; emissive?: string }
 export interface ShipClass {
   id: string; label: Label; prompt?: string; length_m?: number;
   /** 種類ごとの数の目安 [少, 多]。 */
   hardpoints?: Partial<Record<HardpointKind, [number, number]>>;
 }
+/** 艦の種類（宇宙戦闘艦・着陸艦・地上戦艦など）。艦級は種類ごとに使えるものが決まる。 */
+export interface ShipType {
+  id: string; label: Label; doctrine: Label; prompt?: string; classes: string[]; default_view: string;
+  /** 取り付け位置の種類ごとの置き場所の目安（例: 地上物の engine は車輪・脚の位置）。 */
+  hardpoint_hints?: Partial<Record<HardpointKind, Label>>;
+}
 export interface ShipView { id: string; label: Label; prompt?: string; width: number; height: number }
-export interface Catalog { version: number; factions: Faction[]; classes: ShipClass[]; views: ShipView[]; common?: { prompt?: string } }
+export interface Catalog { version: number; factions: Faction[]; types?: ShipType[]; classes: ShipClass[]; views: ShipView[]; common?: { prompt?: string } }
 
-export interface BriefRequest { faction: string; ship_class: string; view: string; extra?: string }
+export interface BriefRequest { faction: string; type?: string; ship_class: string; view: string; extra?: string }
 export interface Brief { prompt: string; width: number; height: number }
-export interface FleetRequest { faction: string; classes: string[]; view: string; count: number; seed?: number; extra?: string; model_id?: string }
+export interface FleetRequest { faction: string; type?: string; classes: string[]; view: string; count: number; seed?: number; extra?: string; model_id?: string }
 export interface FleetJob { job_id: string; ship_class: string; index: number }
 export interface FleetResponse { batch_id: string; jobs: FleetJob[] }
 

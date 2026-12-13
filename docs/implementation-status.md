@@ -20505,3 +20505,23 @@ NOT TESTED:
 NOT TESTED: /ws RPC を実 ControlDeck の埋め込みから呼ぶこと（Host stub の WebSocket のみ）。
 最終実測（追従後の差分 075495d）: `./mf.sh tests run --suite backend` → 全 2722: 合格 2693・失敗 0・飛ばし 29・揺れ 0（8.9 分）・判定 合格。
 `./mf.sh test`（素の pytest）は、追従前の差分で 1 回流したが途中で差分を変えたため中断した（結果は採らない）。追従後は同じ試験集合を suite で流した数字だけが実測。
+
+
+## 艦船工廠: 文明の目録・艦の種類（ux1/starship-foundry・2026-12-13）
+
+実装: `creative/civilizations.json`（18 文明・メカと艦で共通）、`starship.json` の factions を目録の id の並びへ、`starship.civilizations()`、catalog に勢力の `group` と `types` 8 種、
+`type`（省略可）を brief・fleet・schema・/ws・agent・CLI（--type）へ。画面は系統の chip と種類のカード。設計書 §3b。
+
+実測:
+- `.venv/bin/python -m pytest tests/test_starship.py tests/test_starship_api.py tests/test_sprite_api.py` → 全件合格（skip 4 は従来どおり）。新規: 目録の検証（id 一意・group の値・18 件・既存 8 種の ship_prompt が固定の写しと一致）、
+  未知の文明の拒否、既定の種類で brief が 1 文字も変わらないこと、種類ごとの断片・使える艦級、ship_class_not_for_type・unknown_ship_type、fleet の job への type、CLI の --type。
+- `node frontend/build.mjs --check` → 辞書 890 件・過不足なし・型検査と成果物の古さを通過。`node --test tests/starship-logic.test.mjs` → 9 合格。
+- `CHROME_BIN=/usr/bin/google-chrome node scripts/starship_ui_e2e.mjs` → 合格 149・不合格 0（PC 1280・携帯 320）。系統 chip（古代で 3 枚・外れた選びは先頭へ・すべてで 18 枚）、種類 8 枚、
+  移動要塞・降下艦で艦級が 3 つだけになり視点が既定へ移ること、宇宙戦闘艦へ戻すと 6 艦級、横はみ出しなし・的 44 px 以上。
+- `scripts/starship_live_e2e.mjs`（本物の backend）→ 合格 19・不合格 0。勢力 18・種類 8、brief の type あり・なし、使えない艦級の 422。
+
+NOT TESTED:
+- 実モデルでの 18 文明・8 種類の見た目（指示文の質）。文明×種類の組み合わせ（例: 菌糸型の移動要塞）が破綻しないかは未評価。
+- 取り付け位置の画面で種類の目安（hardpoint_hints）を実表示すること（型検査と build のみ。e2e では未確認）。
+- `mech_prompt` は未使用（メカ工房が使う）。メカの見た目の評価は未実施。
+- 実 ControlDeck の MCP 経由（Host stub のみ）。稼働中の 9130 には触っていない。

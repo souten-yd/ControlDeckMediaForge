@@ -18,9 +18,33 @@
         "bio",
         "precursor",
         "pirate",
-        "machine"
+        "machine",
+        "frontier",
+        "corporate",
+        "far_future",
+        "ancient_colossus",
+        "clockwork",
+        "crystalline",
+        "hive",
+        "abyssal",
+        "mycelial",
+        "verdant"
       ],
       "description": "Design doctrine of the whole fleet. See media.starship.catalog."
+    },
+    "type": {
+      "enum": [
+        "space_warship",
+        "interstellar",
+        "lander",
+        "sky_ship",
+        "ground_battleship",
+        "mobile_fortress",
+        "space_fortress",
+        "naval"
+      ],
+      "default": "space_warship",
+      "description": "Vessel type: space_warship (default), interstellar, lander, sky_ship, ground_battleship, mobile_fortress, space_fortress, naval. Each type allows only some classes (see media.starship.catalog types[].classes); a class outside it is refused with ship_class_not_for_type."
     },
     "classes": {
       "type": "array",

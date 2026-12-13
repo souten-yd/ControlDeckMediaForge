@@ -4,12 +4,12 @@
  * 向き・大きさ・射界は下のつまみで変える。取り消し・やり直しがあり、Delete で消せる。
  * 座標は画像の px（左上が原点）、角度は度（0 が右・時計回り）——設計書 §5 の形のまま持ち、検証も同じ範囲で行う。 */
 import { useEffect, useRef, useState, type CSSProperties, type KeyboardEvent, type MouseEvent, type PointerEvent, type ReactNode } from "react";
-import { Badge, Button, Chips, confirmDialog, ErrorNotice, IconButton, Notice, Row, Section, Select, Stack, t, TextInput, toast } from "@forge/kit";
+import { Badge, Button, Chips, confirmDialog, ErrorNotice, IconButton, Notice, Row, Section, Select, Stack, t, TextInput, toast, useLocale } from "@forge/kit";
 import {
-  addPoint, emptyDoc, hasArc, kindCounts, MAX_POINTS, moveBow, removePoint, SIZE_RANGE, updatePoint, validateHardpoints,
+  addPoint, emptyDoc, hasArc, kindCounts, MAX_POINTS, moveBow, pick, removePoint, SIZE_RANGE, updatePoint, validateHardpoints,
 } from "./starship-logic.ts";
 import { commitDoc, foundry, initDoc, markSaved, redoDoc, undoDoc, useShipImage } from "./starship-store";
-import { KINDS, type Hardpoint, type HardpointDoc, type HardpointKind, type ShipClass, type StarshipClient } from "./starship-types.ts";
+import { KINDS, type Hardpoint, type HardpointDoc, type HardpointKind, type Label, type ShipClass, type StarshipClient } from "./starship-types.ts";
 
 /** 種類ごとの絵（色だけに頼らず、形でも見分けられるようにする）。 */
 const KIND_PATHS: Record<HardpointKind, ReactNode> = {
@@ -53,9 +53,10 @@ type Selection = { type: "point"; id: string } | { type: "bow" } | null;
 interface Drag { target: "bow" | string; pointer: number; startX: number; startY: number; moved: boolean; tag: string }
 let gesture = 0;
 
-export function ShipEditor({ client, assetId, viewId, shipClass, name, onBack, onExport }: {
-  client: StarshipClient; assetId: string; viewId: string; shipClass: ShipClass | undefined; name: string; onBack: () => void; onExport: () => void;
+export function ShipEditor({ client, assetId, viewId, shipClass, hints, name, onBack, onExport }: {
+  client: StarshipClient; assetId: string; viewId: string; shipClass: ShipClass | undefined; hints?: Partial<Record<HardpointKind, Label>>; name: string; onBack: () => void; onExport: () => void;
 }) {
+  const locale = useLocale();
   const image = useShipImage(client, assetId);
   const entry = foundry.use((state) => state.docs[assetId]);
   const [kind, setKind] = useState<HardpointKind>("turret");
@@ -207,6 +208,7 @@ export function ShipEditor({ client, assetId, viewId, shipClass, name, onBack, o
             ))}
           </div>
           <p className="fk-hint" data-sf-hint>{full ? t("starship.hp.full", { max: MAX_POINTS }) : t("starship.hp.hint", { kind: t(`starship.kind.${kind}`) })}</p>
+          {hints?.[kind] && <p className="fk-hint" data-sf-type-hint>{pick(hints[kind], locale, "")}</p>}
           <div className="sf-stage-scroll" data-sf-scroll>
             <div ref={stage} className="sf-stage" data-sf-stage data-kind={kind} style={{ width: `min(${zoom * 100}%, calc(${zoom} * var(--sf-fit) * ${(doc.width / doc.height).toFixed(4)}))`, aspectRatio: `${doc.width} / ${doc.height}` }} onClick={onStageClick}
               onPointerDown={(event) => { pressAt.current = [event.clientX, event.clientY]; }}>

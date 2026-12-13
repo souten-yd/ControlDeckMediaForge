@@ -50,6 +50,29 @@
 - 視点 3: three_quarter（鑑賞用の斜め）・top_down（艦隊戦用の真上。艦首を上）・side（横スクロール用の真横。艦首を右）。
 - 文言の鍵は ja/en を JSON に持つ（画面は locale で選ぶ）。
 
+### 3b. 文明の目録（共通）と艦の種類（2026-12-13 追加）
+
+**文明の目録** `creative/civilizations.json`（メカと艦で共通。`civilizations()` が検証して返す）。1 項目 =
+`id`・`group`（human / future / ancient / alien）・`label`・`doctrine`（ja/en）・`palette`（3 色）・`emissive`・
+`motifs`（題材を問わない造形の言葉・英語）・`ship_prompt`（艦の文）・`mech_prompt`（同じ設計思想の人型・多脚の機体の文。メカ工房が後で使う。艦工廠は使わない）。
+`starship.json` の `factions` は目録の id の並びだけを持ち、中身（`prompt` = `ship_prompt`・配色・`group`）は読み込みで目録から組み立てる（重複を持たない）。
+catalog の応答の勢力に `group` が付く（追加のみ）。既存 8 文明の `ship_prompt` は 1 文字も変えない（`tests/fixtures/starship/original_faction_prompts.json` で固定）。
+
+- 人類: imperial・federation・dictatorship・pirate・frontier（辺境開拓型）・corporate（巨大企業型）
+- 未来: advanced・machine・far_future（超未来型）
+- 古代: precursor・ancient_colossus（古代文明型）・clockwork（機械仕掛け型）
+- 異星: bio・crystalline（結晶生命型）・hive（群体型）・abyssal（深海型）・mycelial（菌糸型）・verdant（植物型）
+- 独自の設計。実在の作品・会社・紋章・機体名を連想させる語は使わない（試験が目録も検査する）。
+
+**艦の種類** `types`（艦級＝大きさの梯子とは別の軸）: space_warship（既定）・interstellar（恒星間航行艦）・lander（降下・揚陸艦）・
+sky_ship（大気圏内飛行艦）・ground_battleship（地上戦艦）・mobile_fortress（移動要塞）・space_fortress（宇宙要塞・基地）・naval（水上・潜航艦）。
+各種類 = `label`・`doctrine`・`prompt`（英語の断片）・`classes`（使える艦級）・`default_view`・`hardpoint_hints`（取り付け位置の種類ごとの置き場所の目安。
+kind は今の 7 種のまま。地上物の engine は車輪・脚・軌道の位置、など）。
+指示文は `Concept art of <勢力>. Vessel type: <種類の断片>. Ship class: …` の順。**既定の space_warship は断片が空で何も足さない**ので、
+`type` を省いた brief・fleet は従来と 1 文字も変わらない。`brief` / `fleet` / agent tool / /ws / CLI（`--type`）の要求に `type`（省略可）。
+種類が許さない艦級は 422 `ship_class_not_for_type`、知らない種類は `unknown_ship_type`。fleet の job の `constraints.starship.type` は既定以外のときだけ入る。
+画面は勢力の上に系統の chip（すべて・人類・未来・古代・異星）、勢力の下に種類のカード。種類を選ぶと艦級の梯子が使えるものだけになり、視点が既定へ移る。
+
 ## 4. backend（ux1/starship-foundry）
 
 モジュール `backend/mediaforge/starship.py`（純粋関数と検証）と、既存の job/batch を呼ぶ薄い run 関数。

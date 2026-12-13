@@ -15,7 +15,8 @@ import { foundry, useShipImage, type Fleet } from "./starship-store";
 import {
   groupJobs, ladder, lengthText, MAX_COUNT, MAX_EXTRA, parseSeed, pick, requestProblem, validateHardpoints,
 } from "./starship-logic.ts";
-import type { Catalog, Faction, FleetJob, FleetRequest, ShipClass, ShipJob, ShipView, StarshipClient } from "./starship-types.ts";
+import { DEFAULT_TYPE, GROUPS } from "./starship-types.ts";
+import type { Catalog, Faction, FleetJob, FleetRequest, ShipClass, ShipJob, ShipType, ShipView, StarshipClient } from "./starship-types.ts";
 
 /** 縮小の大きさの候補（長い辺の px）。書き出しの `sizes` に渡す。 */
 const EXPORT_SIZES = ["64", "128", "256", "512"];
@@ -27,6 +28,7 @@ function loadCatalog(client: StarshipClient): void {
       catalog,
       // 既定値: 先頭の勢力・すべての艦級・先頭の視点。そのまま 1 回押せば艦隊になる。
       faction: catalog.factions.some((item) => item.id === state.faction) ? state.faction : catalog.factions[0]?.id ?? "",
+      type: (catalog.types ?? []).some((item) => item.id === state.type) ? state.type : DEFAULT_TYPE,
       classes: state.classes.length ? state.classes.filter((id) => catalog.classes.some((item) => item.id === id)) : catalog.classes.map((item) => item.id),
       view: catalog.views.some((item) => item.id === state.view) ? state.view : catalog.views[0]?.id ?? "",
     }));
@@ -116,10 +118,18 @@ function Palette({ faction }: { faction: Faction }) {
   );
 }
 
+/** 種類で使える艦級（種類が無いカタログ＝古いサーバーでは全部）。 */
+function allowedClasses(catalog: Catalog, typeId: string): ShipClass[] {
+  const type = catalog.types?.find((item) => item.id === typeId);
+  return type ? catalog.classes.filter((item) => type.classes.includes(item.id)) : catalog.classes;
+}
+const typeOf = (catalog: Catalog, typeId: string): ShipType | undefined => catalog.types?.find((item) => item.id === typeId);
+
 /* ── ① 設計 ───────────────────────────────────────────────────────────── */
 /** 指示文（英語）の見本。エキスパートで見える。 */
 function BriefPreview({ client, catalog, locale }: { client: StarshipClient; catalog: Catalog; locale: string }) {
   const faction = foundry.use((state) => state.faction);
+  const shipType = foundry.use((state) => state.type);
   const classes = foundry.use((state) => state.classes);
   const view = foundry.use((state) => state.view);
   const extra = foundry.use((state) => state.extra);
@@ -127,13 +137,13 @@ function BriefPreview({ client, catalog, locale }: { client: StarshipClient; cat
   const shipClass = classes.includes(chosen) ? chosen : classes[0] ?? "";
   const [brief, setBrief] = useState<{ key: string; prompt: string; size: string } | null>(null);
   const [error, setError] = useState<unknown>(null);
-  const key = JSON.stringify([faction, shipClass, view, extra]);
+  const key = JSON.stringify([faction, shipType, shipClass, view, extra]);
   useEffect(() => {
     if (!faction || !shipClass || !view || extra.length > MAX_EXTRA) return;
     let alive = true;
     // 打っている途中に毎回問い合わせない。
     const timer = setTimeout(() => {
-      client.brief({ faction, ship_class: shipClass, view, ...(extra.trim() ? { extra: extra.trim() } : {}) }).then(
+      client.brief({ faction, ...(shipType !== DEFAULT_TYPE ? { type: shipType } : {}), ship_class: shipClass, view, ...(extra.trim() ? { extra: extra.trim() } : {}) }).then(
         (result) => { if (alive) { setBrief({ key, prompt: result.prompt, size: `${result.width} × ${result.height}` }); setError(null); } },
         (failure) => { if (alive) setError(failure); },
       );
@@ -157,26 +167,40 @@ function BriefPreview({ client, catalog, locale }: { client: StarshipClient; cat
 function DesignScreen({ client, catalog }: { client: StarshipClient; catalog: Catalog }) {
   const locale = useLocale();
   const state = foundry.use((value) => value);
-  const { faction, classes, view, extra, count, seed, sending, error, fleet } = state;
+  const { faction, type: shipType, group, classes, view, extra, count, seed, sending, error, fleet } = state;
   const widths = useMemo(() => ladder(catalog.classes), [catalog]);
   const problem = requestProblem({ faction, classes, view, extra, seed });
   const total = classes.length * count;
   const factionItem = catalog.factions.find((item) => item.id === faction);
   const viewItem = catalog.views.find((item) => item.id === view);
 
-  const toggle = (id: string) => foundry.set({ classes: catalog.classes.map((item) => item.id).filter((item) => (item === id ? !classes.includes(id) : classes.includes(item))) });
+  const allowed = useMemo(() => allowedClasses(catalog, shipType), [catalog, shipType]);
+  const typeItem = typeOf(catalog, shipType);
+  const factions = group === "all" ? catalog.factions : catalog.factions.filter((item) => item.group === group);
+  const groups = GROUPS.filter((name) => catalog.factions.some((item) => item.group === name));
+  const pickGroup = (next: string) => foundry.set((value) => ({
+    group: next,
+    faction: next === "all" || catalog.factions.some((item) => item.id === value.faction && item.group === next) ? value.faction : catalog.factions.find((item) => item.group === next)?.id ?? value.faction,
+  }));
+  const pickType = (id: string) => foundry.set((value) => {
+    const next = typeOf(catalog, id);
+    const usable = allowedClasses(catalog, id).map((item) => item.id);
+    const kept = value.classes.filter((name) => usable.includes(name));
+    return { type: id, classes: kept.length ? kept : usable, view: next && catalog.views.some((item) => item.id === next.default_view) ? next.default_view : value.view };
+  });
+  const toggle = (id: string) => foundry.set({ classes: allowed.map((item) => item.id).filter((item) => (item === id ? !classes.includes(id) : classes.includes(item))) });
   async function submit() {
     if (problem || sending) return;
     if (fleet && !(await confirmDialog({ title: t("starship.replace.title"), body: t("starship.replace.body"), confirmLabel: t("starship.generate"), tone: "primary" }))) return;
     const seedValue = parseSeed(seed);
-    const request: FleetRequest = { faction, classes, view, count, ...(typeof seedValue === "number" ? { seed: seedValue } : {}), ...(extra.trim() ? { extra: extra.trim() } : {}) };
+    const request: FleetRequest = { faction, ...(shipType !== DEFAULT_TYPE ? { type: shipType } : {}), classes, view, count, ...(typeof seedValue === "number" ? { seed: seedValue } : {}), ...(extra.trim() ? { extra: extra.trim() } : {}) };
     foundry.set({ sending: true, error: null });
     try {
       const result = await client.fleet(request);
       client.watch(result.jobs.map((job) => job.job_id));
       foundry.set({
         sending: false, screen: "fleet", ship: null, excluded: [], retrying: [], exported: null, exportError: null,
-        fleet: { batchId: result.batch_id, faction, view, extra: request.extra ?? "", seed: request.seed, jobs: result.jobs },
+        fleet: { batchId: result.batch_id, faction, type: shipType, view, extra: request.extra ?? "", seed: request.seed, jobs: result.jobs },
       });
     } catch (failure) {
       foundry.set({ sending: false, error: failure });
@@ -187,7 +211,11 @@ function DesignScreen({ client, catalog }: { client: StarshipClient; catalog: Ca
     <Stack gap={5} data-sf="design">
       <p className="sf-lead">{t("starship.lead")}</p>
       <Section title={<><Num n={1} />{t("starship.faction")}</>} hint={t("starship.faction.hint")}>
-        <RadioCards label={t("starship.faction")} className="sf-factions" items={catalog.factions} value={faction} onChange={(id) => foundry.set({ faction: id })}
+        {groups.length > 0 && <div className="sf-families" data-sf-groups>
+          <Chips label={t("starship.group")} value={group} onChange={pickGroup}
+            choices={[{ value: "all", label: t("starship.group.all") }, ...groups.map((name) => ({ value: name, label: t(`starship.group.${name}`) }))]} />
+        </div>}
+        <RadioCards label={t("starship.faction")} className="sf-factions" items={factions} value={faction} onChange={(id) => foundry.set({ faction: id })}
           render={(item) => (<>
             <Palette faction={item} />
             <b>{pick(item.label, locale, item.id)}</b>
@@ -195,14 +223,24 @@ function DesignScreen({ client, catalog }: { client: StarshipClient; catalog: Ca
           </>)} />
       </Section>
 
+      {catalog.types && catalog.types.length > 0 && (
+        <Section title={<><Num n={2} />{t("starship.type")}</>} hint={t("starship.type.hint")}>
+          <RadioCards label={t("starship.type")} className="sf-types" items={catalog.types} value={shipType} onChange={pickType}
+            render={(item) => (<>
+              <b>{pick(item.label, locale, item.id)}</b>
+              <span>{pick(item.doctrine, locale)}</span>
+            </>)} />
+        </Section>
+      )}
+
       <div className="sf-split">
-        <Section title={<><Num n={2} />{t("starship.classes")}</>} hint={t("starship.classes.hint")}
+        <Section title={<><Num n={catalog.types?.length ? 3 : 2} />{t("starship.classes")}</>} hint={t("starship.classes.hint")}
           action={<Row>
-            <Button size="sm" variant="ghost" data-sf-classes-all disabled={classes.length === catalog.classes.length} onClick={() => foundry.set({ classes: catalog.classes.map((item) => item.id) })}>{t("fk.selectAll")}</Button>
+            <Button size="sm" variant="ghost" data-sf-classes-all disabled={classes.length === allowed.length} onClick={() => foundry.set({ classes: allowed.map((item) => item.id) })}>{t("fk.selectAll")}</Button>
             <Button size="sm" variant="ghost" data-sf-classes-none disabled={classes.length === 0} onClick={() => foundry.set({ classes: [] })}>{t("fk.selectNone")}</Button>
           </Row>}>
           <div className="sf-ladder" role="group" aria-label={t("starship.classes")}>
-            {catalog.classes.map((item: ShipClass) => {
+            {allowed.map((item: ShipClass) => {
               const on = classes.includes(item.id);
               return (
                 <button type="button" key={item.id} className="sf-class" data-class={item.id} aria-pressed={on} onClick={() => toggle(item.id)}>
@@ -222,7 +260,7 @@ function DesignScreen({ client, catalog }: { client: StarshipClient; catalog: Ca
         </Section>
 
         <Stack gap={5}>
-          <Section title={<><Num n={3} />{t("starship.view")}</>} hint={t("starship.view.hint")}>
+          <Section title={<><Num n={catalog.types?.length ? 4 : 3} />{t("starship.view")}</>} hint={t("starship.view.hint")}>
             <RadioCards label={t("starship.view")} className="sf-views" items={catalog.views} value={view} onChange={(id) => foundry.set({ view: id })}
               render={(item) => (<>
                 <ViewGlyph view={item} />
@@ -230,7 +268,7 @@ function DesignScreen({ client, catalog }: { client: StarshipClient; catalog: Ca
                 <span>{item.width} × {item.height}</span>
               </>)} />
           </Section>
-          <Section title={<><Num n={4} />{t("starship.extra")}</>}>
+          <Section title={<><Num n={catalog.types?.length ? 5 : 4} />{t("starship.extra")}</>}>
             <Field label={t("starship.extra.label")} hint={t("starship.extra.hint")} htmlFor="sf-extra"
               action={extra.length > MAX_EXTRA * 0.8 ? <span className="fk-hint">{extra.length} / {MAX_EXTRA}</span> : undefined}>
               <TextArea id="sf-extra" rows={2} value={extra} maxLength={MAX_EXTRA} placeholder={t("starship.extra.placeholder")}
@@ -260,6 +298,7 @@ function DesignScreen({ client, catalog }: { client: StarshipClient; catalog: Ca
         <p className="sf-summary" data-sf-summary>
           {problem === "classes" ? t("starship.problem.classes") : (<>
             <b>{factionItem ? pick(factionItem.label, locale, faction) : ""}</b>
+            {typeItem && shipType !== DEFAULT_TYPE && <span>{pick(typeItem.label, locale, shipType)}</span>}
             <span>{t("starship.summary", { classes: classes.length, count, total })}</span>
             <span>{viewItem ? pick(viewItem.label, locale, view) : ""}</span>
           </>)}
@@ -410,7 +449,7 @@ function FleetScreen({ client, catalog, fleet }: { client: StarshipClient; catal
       )}
       {state.error ? <ErrorNotice error={state.error} /> : null}
 
-      <div className="sf-groups" data-sf-groups>
+      <div className="sf-families" data-sf-groups>
         {groups.map((group) => (
           <section key={group.shipClass} className="sf-group" data-sf-class={group.shipClass} aria-label={className(group.shipClass)}>
             <h3>{className(group.shipClass)} <small>{lengthText(catalog.classes.find((item) => item.id === group.shipClass)?.length_m)}</small></h3>
@@ -508,7 +547,7 @@ export function StarshipFoundry({ onClose }: { onClose: () => void }) {
       {head}
       <Steps current={current} reach={reach} onGo={go} />
       {onShip && shipJob && fleet
-        ? <ShipEditor key={shipState!.assetIds[0]} client={client} assetId={shipState!.assetIds[0]} viewId={fleet.view} shipClass={shipClass}
+        ? <ShipEditor key={shipState!.assetIds[0]} client={client} assetId={shipState!.assetIds[0]} viewId={fleet.view} shipClass={shipClass} hints={typeOf(catalog, fleet.type)?.hardpoint_hints}
             name={pick(shipClass?.label, locale, shipJob.ship_class)} onBack={() => foundry.set({ screen: "fleet" })}
             onExport={() => { foundry.set((state) => ({ screen: "fleet", excluded: state.excluded.filter((id) => id !== shipJob.job_id) })); requestAnimationFrame(() => document.getElementById("sf-export")?.scrollIntoView({ block: "start" })); }} />
         : onFleet && fleet ? <FleetScreen client={client} catalog={catalog} fleet={fleet} />

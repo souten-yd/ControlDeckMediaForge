@@ -29,8 +29,9 @@ FORBIDDEN = ("star wars", "star trek", "gundam", "yamato", "galactic heroes", "�
 # ── カタログ ─────────────────────────────────────────────────────────────
 def test_the_catalog_has_the_designed_shape():
     value = starship.catalog()
-    assert [f["id"] for f in value["factions"]] == [
+    assert [f["id"] for f in value["factions"]][:8] == [
         "imperial", "federation", "dictatorship", "advanced", "bio", "precursor", "pirate", "machine"]
+    assert len(value["factions"]) == 18
     assert [c["id"] for c in value["classes"]] == ["corvette", "destroyer", "cruiser", "battleship", "carrier", "dreadnought"]
     assert [v["id"] for v in value["views"]] == ["three_quarter", "top_down", "side"]
     lengths = [c["length_m"] for c in value["classes"]]
@@ -42,14 +43,47 @@ def test_the_catalog_has_the_designed_shape():
 
 
 def test_the_catalog_names_no_existing_work_or_company():
-    text = (ROOT / "creative/starship.json").read_text(encoding="utf-8").lower()
+    text = ((ROOT / "creative/starship.json").read_text(encoding="utf-8") + (ROOT / "creative/civilizations.json").read_text(encoding="utf-8")).lower()
     assert [word for word in FORBIDDEN if re.search(r"\b" + re.escape(word) + r"\b", text)] == []
+
+
+# 艦の指示文は文明の目録へ移しても 1 文字も変えない（画像の再現性・既存の艦隊との揃いのため）。
+def test_the_civilization_catalog_is_valid_and_ship_prompts_are_unchanged():
+    items = starship.civilizations()
+    ids = [c["id"] for c in items]
+    assert len(set(ids)) == len(ids) and len(ids) == 18
+    assert {c["group"] for c in items} == {"human", "future", "ancient", "alien"}
+    for c in items:
+        assert c["motifs"] and c["mech_prompt"] and c["ship_prompt"] and len(c["palette"]) == 3 and c["emissive"]
+    old = json.loads((ROOT / "tests/fixtures/starship/original_faction_prompts.json").read_text(encoding="utf-8"))
+    by_id = {c["id"]: c for c in items}
+    assert list(old) == ids[:8]
+    for faction_id, prompt in old.items():
+        assert by_id[faction_id]["ship_prompt"] == prompt
+        assert next(f for f in starship.catalog()["factions"] if f["id"] == faction_id)["prompt"] == prompt
+    assert {f["group"] for f in starship.catalog()["factions"]} == {"human", "future", "ancient", "alien"}
+    assert [f["id"] for f in starship.catalog()["factions"]] == ids  # 艦の勢力は目録から作る（重複を持たない）
+
+
+def test_a_catalog_naming_an_unknown_civilization_is_refused(tmp_path, monkeypatch):
+    broken = json.loads((ROOT / "creative/starship.json").read_text(encoding="utf-8"))
+    broken["factions"].append("nowhere")
+    path = tmp_path / "starship.json"
+    path.write_text(json.dumps(broken), encoding="utf-8")
+    monkeypatch.setattr(starship, "CATALOG_PATH", path)
+    starship._catalog_model.cache_clear()
+    try:
+        with pytest.raises(StarshipError) as error:
+            starship.catalog()
+        assert error.value.code == "starship_catalog_invalid"
+    finally:
+        starship._catalog_model.cache_clear()
 
 
 def test_the_catalog_returned_is_a_copy():
     first = starship.catalog()
     first["factions"].clear()
-    assert len(starship.catalog()["factions"]) == 8
+    assert len(starship.catalog()["factions"]) == 18
 
 
 def test_a_broken_catalog_is_refused_not_served(tmp_path, monkeypatch):
@@ -409,3 +443,54 @@ def test_the_manifest_adds_three_starship_tools_with_their_own_schemas():
     assert list(validator.iter_errors({"faction": "bio", "classes": [], "view": "side"}))
     # 既存の道具は消えていない（追加のみ）
     assert {"media.sprite.generate", "media.generate.batch", "media.sprite.postprocess"} <= set(tools)
+
+
+# ── 艦の種類（type）────────────────────────────────────────────────────────
+def test_the_default_type_leaves_every_brief_unchanged():
+    for faction in starship.catalog()["factions"]:
+        for ship_class in ("corvette", "dreadnought"):
+            plain = starship.brief(faction["id"], ship_class, "side", "x")
+            assert plain == starship.brief(faction["id"], ship_class, "side", "x", "space_warship")
+            assert "Vessel type" not in plain["prompt"]
+            assert plain["prompt"].startswith(f"Concept art of {faction['prompt']}. Ship class: ")
+
+
+def test_each_type_adds_its_fragment_and_only_its_classes():
+    catalog = starship.catalog()
+    types = {t["id"]: t for t in catalog["types"]}
+    assert list(types) == ["space_warship", "interstellar", "lander", "sky_ship", "ground_battleship", "mobile_fortress", "space_fortress", "naval"]
+    assert types["space_warship"]["classes"] == [c["id"] for c in catalog["classes"]]
+    assert set(types["mobile_fortress"]["classes"]) == {"battleship", "carrier", "dreadnought"}
+    assert set(types["lander"]["classes"]) == {"corvette", "destroyer", "cruiser"}
+    for t in types.values():
+        assert t["label"]["ja"] and t["label"]["en"] and t["doctrine"]["ja"] and t["default_view"] in {v["id"] for v in catalog["views"]}
+        if t["id"] != "space_warship":
+            result = starship.brief("imperial", t["classes"][0], t["default_view"], "", t["id"])
+            assert f"Vessel type: {t['prompt']}." in result["prompt"]
+    assert types["ground_battleship"]["default_view"] == "side"
+
+
+def test_a_class_the_type_does_not_allow_or_an_unknown_type_is_refused():
+    with pytest.raises(StarshipError) as error:
+        starship.brief("imperial", "corvette", "side", "", "mobile_fortress")
+    assert error.value.code == "ship_class_not_for_type"
+    with pytest.raises(StarshipError) as error:
+        starship.fleet_requests("imperial", ["corvette", "battleship"], "side", type="lander")
+    assert error.value.code == "ship_class_not_for_type"
+    with pytest.raises(StarshipError) as error:
+        starship.brief("imperial", "cruiser", "side", "", "nowhere")
+    assert error.value.code == "unknown_ship_type"
+
+
+def test_fleet_records_the_type_only_when_it_is_not_the_default():
+    plain = starship.fleet_requests("bio", ["cruiser"], "side", seed=1)
+    assert "type" not in plain[0].request.constraints["starship"]
+    fort = starship.fleet_requests("bio", ["battleship"], "side", seed=1, type="space_fortress")
+    assert fort[0].request.constraints["starship"]["type"] == "space_fortress"
+    assert "Vessel type:" in fort[0].request.intent
+
+
+def test_the_cli_takes_type(capsys):
+    from mediaforge import starship_cli
+    assert starship_cli.main(["brief", "--faction", "bio", "--type", "lander", "--class", "cruiser", "--view", "side"]) == 0
+    assert json.loads(capsys.readouterr().out) == starship.brief("bio", "cruiser", "side", "", "lander")

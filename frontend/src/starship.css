@@ -33,6 +33,10 @@
   .sf-factions .sf-palette i { width: auto; }
   .sf-factions .sf-palette .sf-emissive { width: 10px; height: 10px; align-self: center; margin: 3px 0 0; }
 }
+.sf-families { margin-bottom: calc(var(--fk-unit) * 2); max-width: 100%; overflow-x: auto; }
+.sf-types { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: calc(var(--fk-unit) * 2); }
+@media (min-width: 900px) { .sf-types { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
+@media (max-width: 359px) { .sf-types { grid-template-columns: minmax(0, 1fr); } }
 .sf-palette { display: flex; align-items: center; height: 22px; margin-bottom: 4px; border-radius: 6px; }
 .sf-palette i { flex: 1 1 0; align-self: stretch; min-width: 12px; border: 1px solid color-mix(in srgb, var(--fk-text) 22%, transparent); }
 .sf-palette i + i { border-left-width: 0; }
