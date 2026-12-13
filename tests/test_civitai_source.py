@@ -200,9 +200,9 @@ def test_lora_and_dreamshaper_numeric_versions_pass_the_shared_registry(tmp_path
     )
 
     found = {item.model_id: item for item in registry.all()}
-    assert found["civitai/58390"].revision == "62833"
-    assert found["civitai/58390"].is_lora
-    assert found["civitai/4384"].revision == "128713"
+    assert found["civitai/58390@62833"].revision == "62833"
+    assert found["civitai/58390@62833"].is_lora
+    assert found["civitai/4384@128713"].revision == "128713"
 
 
 def test_numeric_runtime_revision_is_limited_to_the_civitai_namespace():

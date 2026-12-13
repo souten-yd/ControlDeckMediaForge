@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
+import os
 import json
 from pathlib import Path
 
@@ -10,6 +11,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from mediaforge.app import create_app
+from mediaforge.model_manager import MAX_MANAGED_MODEL_DOWNLOAD_BYTES
 from mediaforge.config import Settings
 from mediaforge.host.client import ControlDeckHostClient
 from mediaforge.model_manager import ModelOperationManager
@@ -258,8 +260,8 @@ def test_managed_catalog_preserves_lora_identity_for_the_create_picker(tmp_path:
     assert item["trigger_words"] == ["detail style"]
 
 
-def test_managed_download_at_or_above_32gb_fails_before_operation(tmp_path: Path):
-    runtime, catalog = manifests(tmp_path, approx_download_bytes=32_000_000_000)
+def test_managed_download_at_or_above_the_cap_fails_before_operation(tmp_path: Path):
+    runtime, catalog = manifests(tmp_path, approx_download_bytes=MAX_MANAGED_MODEL_DOWNLOAD_BYTES)
     store = Store(tmp_path / "data")
     store.initialize()
     service = manager(tmp_path, store, runtime, catalog)
@@ -721,3 +723,51 @@ def test_installer_download_parallelism_is_one(tmp_path: Path):
         await service.stop()
 
     asyncio.run(scenario())
+
+
+def _cached_blob(tmp_path: Path, content: bytes) -> Path:
+    blob = tmp_path / "external" / "hub" / "models--other--repo" / "blobs" / WEIGHT_DIGEST
+    blob.parent.mkdir(parents=True)
+    blob.write_bytes(content)
+    return blob
+
+
+def _install_counting(tmp_path: Path) -> list[str]:
+    paths: list[str] = []
+    inner = transport()
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        paths.append(request.url.path)
+        return inner.handler(request)
+
+    async def scenario() -> None:
+        runtime, catalog = manifests(tmp_path)
+        store = Store(tmp_path / "data")
+        store.initialize()
+        service = manager(tmp_path, store, runtime, catalog, mock=httpx.MockTransport(handler))
+        await service.start()
+        operation = service.install("owner/model")
+        finished = await wait_terminal(store, operation.id)
+        assert finished.state == ModelOperationState.READY
+        await service.stop()
+
+    asyncio.run(scenario())
+    return paths
+
+
+def test_a_blob_with_the_same_sha256_in_the_shared_hf_cache_is_linked_not_downloaded(tmp_path: Path):
+    """目的: 二重の取得を避ける。根拠: 共有 HF キャッシュの blob 名は LFS の sha256 で、同じ
+    ファイルシステムならハードリンクで置ける（数十 GB の再取得が要らない）。"""
+    cached = _cached_blob(tmp_path, WEIGHT)
+    paths = _install_counting(tmp_path)
+    assert not any(path.endswith("model.safetensors") for path in paths)
+    stored = tmp_path / "managed" / "hub" / "models--owner--model" / "blobs" / WEIGHT_DIGEST
+    assert stored.read_bytes() == WEIGHT
+    assert os.stat(stored).st_ino == os.stat(cached).st_ino  # ハードリンク
+
+
+def test_a_cached_blob_whose_content_does_not_match_its_name_is_not_used(tmp_path: Path):
+    """目的: sha256 は必ず照合する。名前だけ一致して中身が違う blob は使わず、普通に取得する。"""
+    _cached_blob(tmp_path, b"x" * len(WEIGHT))
+    paths = _install_counting(tmp_path)
+    assert any(path.endswith("model.safetensors") for path in paths)

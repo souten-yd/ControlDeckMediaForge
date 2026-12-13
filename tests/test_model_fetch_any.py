@@ -258,7 +258,7 @@ def test_a_checkpoint_of_a_family_without_a_base_is_saved_and_says_so(tmp_path: 
     assert resolution.base_available is False
     assert resolution.document()["base_available"] is False
     assert base in " ".join(resolution.warnings) and "土台がまだありません" in " ".join(resolution.warnings)
-    found = add_and_load(tmp_path, catalog, resolution)["civitai/77"]
+    found = add_and_load(tmp_path, catalog, resolution)["civitai/77@9001"]
     assert found.asset_kind == "model" and found.base_model == base
     assert not found.healthy  # 実験扱いで、生成の候補にならない
 
@@ -270,7 +270,7 @@ def test_a_lora_of_a_family_without_a_base_is_saved_and_says_so(tmp_path: Path, 
 
     assert resolution.asset_kind == "lora" and resolution.base_available is False
     assert f"この LoRA を載せる土台がまだありません（{base}）" in " ".join(resolution.warnings)
-    found = add_and_load(tmp_path, catalog, resolution)["civitai/78"]
+    found = add_and_load(tmp_path, catalog, resolution)["civitai/78@9001"]
     assert found.is_lora and found.asset_kind == "lora"
     report = asyncio.run(catalog.lora_base_requirement(base, {"sdxl"}))
     assert report["satisfied"] is False and report["no_base_yet"] is True
@@ -303,7 +303,7 @@ def test_vae_embedding_and_other_kinds_are_kept_apart(tmp_path: Path, civitai_ty
 
     assert resolution.asset_kind == kind
     assert resolution.capabilities == (capability,)
-    found = add_and_load(tmp_path, catalog, resolution)["civitai/80"]
+    found = add_and_load(tmp_path, catalog, resolution)["civitai/80@9001"]
     assert found.asset_kind == kind
     assert not found.is_lora and "image.text_to_image" not in found.capabilities
 

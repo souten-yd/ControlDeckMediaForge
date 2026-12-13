@@ -22,9 +22,13 @@ from .generation_defaults import (  # noqa: F401
 
 
 _SHA256 = re.compile(r"^[0-9a-f]{64}$")
-_MODEL_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,95}/[A-Za-z0-9][A-Za-z0-9._-]{0,95}$")
+# civitai/<model>@<version> は同じ model の別の版を別 entry として並べるための形。
+_MODEL_ID = re.compile(
+    r"^(?:civitai/[0-9]{1,12}@[0-9]{1,12}"
+    r"|[A-Za-z0-9][A-Za-z0-9._-]{0,95}/[A-Za-z0-9][A-Za-z0-9._-]{0,95})$"
+)
 _GIT_REVISION = re.compile(r"^[0-9a-f]{40}$")
-_CIVITAI_MODEL_ID = re.compile(r"^civitai/[0-9]{1,12}$")
+_CIVITAI_MODEL_ID = re.compile(r"^civitai/[0-9]{1,12}(?:@[0-9]{1,12})?$")
 _CIVITAI_REVISION = re.compile(r"^[0-9]{1,12}$")
 # 配布元ごとに、revision が何を指すかが違う。Hugging Face は commit、
 # Civitai は version の番号である。片方の形を両方に当てると、取り込めるはずの

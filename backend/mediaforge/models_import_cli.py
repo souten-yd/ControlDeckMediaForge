@@ -31,7 +31,7 @@ import httpx
 
 from .config import Settings
 from .credentials import CredentialStore
-from .custom_models import MAX_CUSTOM_MODELS, CustomModelCatalog, CustomModelError, CustomModelResolution
+from .custom_models import MAX_CUSTOM_MODELS, MAX_DOWNLOAD_BYTES, CustomModelCatalog, CustomModelError, CustomModelResolution
 from .model_manager import ModelOperationManager
 from .models import (
     TERMINAL_MODEL_OPERATION_STATES,
@@ -140,7 +140,7 @@ class Importer:
         self.custom = CustomModelCatalog(
             settings.data_dir / "custom-models.json",
             transport=transport,
-            max_download_bytes=32_000_000_000,
+            max_download_bytes=MAX_DOWNLOAD_BYTES,
             credentials=self.credentials,
         )
         self.transport = transport
@@ -230,7 +230,13 @@ class Importer:
                            "取り込み上限を超えています")
         if not accept:
             return Outcome(text, "previewed", resolution.repo_id, detail)
-        if self.is_installed(resolution.repo_id):
+        legacy_id = resolution.repo_id.partition("@")[0] if "@" in resolution.repo_id else ""
+        legacy_same = bool(legacy_id) and any(
+            item.get("registry", {}).get("model_id") == legacy_id
+            and item.get("registry", {}).get("revision") == resolution.revision
+            for item in self.custom.entries()
+        ) and self.is_installed(legacy_id)
+        if self.is_installed(resolution.repo_id) or legacy_same:
             return Outcome(text, "already_installed", resolution.repo_id, detail)
         if len(self.custom.entries()) >= MAX_CUSTOM_MODELS and not any(
             item.get("registry", {}).get("model_id") == resolution.repo_id for item in self.custom.entries()

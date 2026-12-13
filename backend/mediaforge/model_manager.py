@@ -13,7 +13,7 @@ from urllib.parse import quote
 import httpx
 
 from .credentials import CredentialStore, token_for
-from .custom_models import CustomModelCatalog
+from .custom_models import MAX_DOWNLOAD_BYTES, CustomModelCatalog
 from .models import (
     ModelDescriptor,
     ModelOperation,
@@ -33,7 +33,7 @@ from .store import Store
 CHUNK_BYTES = 4 * 1024 * 1024
 PROGRESS_BYTES = 16 * 1024 * 1024
 MINIMUM_DISK_MARGIN_BYTES = 1024 * 1024 * 1024
-MAX_MANAGED_MODEL_DOWNLOAD_BYTES = 32_000_000_000
+MAX_MANAGED_MODEL_DOWNLOAD_BYTES = MAX_DOWNLOAD_BYTES
 # 配布元ごとの取得元。片方を直書きしていたので、もう片方を足すと必ず
 # Hugging Face の経路に流れる。
 DOWNLOAD_ORIGINS = {"huggingface", "civitai"}
@@ -272,11 +272,13 @@ class ModelOperationManager:
             # intentionally sequential to favor stable local installation.
             first, *remaining = files
             await self._download_with_retry(
-                client, operation, model, files_root, first[0], first[1], first[3]
+                client, operation, model, files_root, first[0], first[1], first[3],
+                expected_digest=first[2],
             )
             for entry in remaining:
                 await self._download_with_retry(
-                    client, operation, model, files_root, entry[0], entry[1], entry[3]
+                    client, operation, model, files_root, entry[0], entry[1], entry[3],
+                    expected_digest=entry[2],
                 )
 
         self._raise_if_canceled(operation.id)
@@ -366,12 +368,20 @@ class ModelOperationManager:
         relative: str,
         expected_size: int | None,
         source: ModelSource,
+        expected_digest: str | None = None,
     ) -> None:
         target = contained(files_root, files_root / relative)
         target.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
         existing = target.stat().st_size if target.is_file() else 0
         if expected_size is not None and existing == expected_size:
             return
+        # 共有の HF キャッシュに、同じ sha256 の blob（HF は LFS の sha256 を blob 名にする）が
+        # あれば、落とさずに置く。二重の取得（数十 GB）を避ける。中身は必ず sha256 で照合し、
+        # 一致しなければ使わない。同じファイルシステムならハードリンク、できなければ copy。
+        if existing == 0 and expected_digest and source.kind == "huggingface":
+            if await asyncio.to_thread(self._reuse_cached_blob, expected_digest, expected_size, target):
+                self.store.update_model_operation(operation.id, bytes_done=self._partial_bytes(files_root))
+                return
         # Composite native bundles may already have their exact component
         # snapshots in the shared HF cache. Copy into the normal staging area;
         # the usual SHA verification and atomic install still run afterward.
@@ -434,6 +444,34 @@ class ModelOperationManager:
                 os.fsync(stream.fileno())
         self.store.update_model_operation(operation.id, bytes_done=self._partial_bytes(files_root))
 
+    def _reuse_cached_blob(self, digest: str, expected_size: int | None, target: Path) -> bool:
+        """HF_HOME の blob（名前が digest）を target へ置く。照合に通らなければ False。"""
+        if re.fullmatch(r"[0-9a-f]{64}", digest) is None:
+            return False
+        try:
+            cache = self.hf_home.resolve(strict=True)
+            hub = (cache / "hub").resolve(strict=True)
+        except OSError:
+            return False
+        for blob in hub.glob(f"models--*/blobs/{digest}"):
+            try:
+                real = blob.resolve(strict=True)
+                if not real.is_file() or not real.is_relative_to(hub):
+                    continue
+                if expected_size is not None and real.stat().st_size != expected_size:
+                    continue
+                if self._sha256(real) != digest:
+                    continue
+                target.unlink(missing_ok=True)
+                try:
+                    os.link(real, target)
+                except OSError:
+                    shutil.copyfile(real, target)
+                return True
+            except OSError:
+                continue
+        return False
+
     async def _download_with_retry(
         self,
         client: httpx.AsyncClient,
@@ -443,11 +481,13 @@ class ModelOperationManager:
         relative: str,
         expected_size: int | None,
         source: ModelSource,
+        expected_digest: str | None = None,
     ) -> None:
         for attempt in range(DOWNLOAD_RETRIES):
             try:
                 await self._download_file(
-                    client, operation, model, files_root, relative, expected_size, source
+                    client, operation, model, files_root, relative, expected_size, source,
+                    expected_digest=expected_digest,
                 )
                 return
             except httpx.HTTPError as exc:
