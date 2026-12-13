@@ -61,6 +61,7 @@ from .blender_session_manager import BlenderSessionError, BlenderSessionManager
 from .blender_rfb import relay_rfb
 from .blender_web import BlenderWebPack, BlenderWebPackError
 from .config import Settings
+from .credentials import CredentialError, CredentialStore
 from .custom_models import DEFAULT_MODEL_SOURCE, MODEL_SOURCES, CustomModelCatalog, CustomModelError
 from .composer import (
     CreativeCompositionRecord,
@@ -282,11 +283,15 @@ def create_app(
     evaluator = creative_evaluator or HostCreativeEvaluator(
         ai_gateway, timeout_sec=resolved.host_ai_timeout_sec
     )
+    # 配布元の鍵（画面から設定）。値は secrets/ の専用ファイルにだけ置き、
+    # API・記録・エラー文には出さない。env（CIVITAI_TOKEN / HF_TOKEN）が優先。
+    credentials = CredentialStore(resolved.data_dir / "secrets")
     custom_models = CustomModelCatalog(
         resolved.data_dir / "custom-models.json",
         origin=model_download_origin,
         transport=model_download_transport,
         max_download_bytes=MAX_MANAGED_MODEL_DOWNLOAD_BYTES,
+        credentials=credentials,
     )
     blender_runtimes = BlenderRuntimeResolver(
         registry_path=resolved.blender_runtime_registry,
@@ -421,6 +426,7 @@ def create_app(
             download_origin=model_download_origin,
             transport=model_download_transport,
             custom_models=custom_models,
+            credentials=credentials,
             runtime_available=lambda adapter: runtime_installed(
                 adapter, vulkan_root=resolved.native_vulkan_runtime_root,
             ),
@@ -785,7 +791,7 @@ def create_app(
             "measurement_confidence": item.measurement_confidence,
             # LoRA は「使えるモデル」ではない。画面が本体と混ぜて出さないよう、
             # 種別と、どの系統に載せられるかをここで言う。
-            "kind": "lora" if item.is_lora else "model",
+            "kind": item.asset_kind,
             "base_model": item.base_model,
             "trigger_words": list(item.trigger_words),
         }
@@ -4174,6 +4180,8 @@ def create_app(
                                 installed_families(),
                             )
                             result["base_satisfied"] = report["satisfied"]
+                            if report.get("no_base_yet") or report.get("manual_base"):
+                                result["base_note"] = str(report.get("message") or "")
                             candidate = report.get("candidate")
                             if not report["satisfied"] and isinstance(candidate, dict):
                                 dependency = await custom_models.resolve_source(
@@ -4209,7 +4217,11 @@ def create_app(
                                 str(resolution.runtime_options.get("base_model", "")),
                                 installed_families(),
                             )
-                            if not report["satisfied"]:
+                            if not report["satisfied"] and not (
+                                report.get("no_base_yet") or report.get("manual_base")
+                            ):
+                                # 土台が製品に無い系統・別経路で取り込む系統は、LoRA だけを
+                                # 保存して状態で知らせる（依存を作らない）。
                                 dependency_params = params.get("dependency")
                                 if not isinstance(dependency_params, dict):
                                     raise CustomModelError(
@@ -5021,6 +5033,13 @@ def create_app(
                             "height": thumbnail.height,
                             "base64": base64.b64encode(thumbnail.content).decode("ascii"),
                         }
+                    elif method in ("credentials.get", "credentials.set", "credentials.delete"):
+                        # 鍵は書き込みの入口でだけ値を受ける。返すのは設定済みかどうかだけ。
+                        if method == "credentials.set":
+                            credentials.set(str(params.get("name", "")), params.get("token"))
+                        elif method == "credentials.delete":
+                            credentials.delete(str(params.get("name", "")))
+                        result = {"credentials": credentials.status()}
                     elif method == "preferences.get":
                         result = {"values": preferences.merged(
                             store.get_preferences(preferences.subject_of(identity))
@@ -5054,6 +5073,7 @@ def create_app(
                     ThumbnailError,
                     ModelViewerError,
                     PreferenceError,
+                    CredentialError,
                     ModelOperationError,
                     BlenderRuntimeOperationError,
                     BlenderSessionError,
@@ -5157,6 +5177,27 @@ def create_app(
             raise HTTPException(status_code=422, detail={"code": "invalid_pipeline_action"}) from exc
         return await pipeline_action(pipeline_id, value.action, standalone_identity(),
                                      expected_job_id=value.expected_job_id)
+
+    # 配布元の鍵。応答は {configured} だけで、値は決して返さない。
+    @app.get("/workspace-api/credentials", include_in_schema=False)
+    async def standalone_credentials() -> dict[str, Any]:
+        return {"credentials": credentials.status()}
+
+    @app.put("/workspace-api/credentials/{name}", include_in_schema=False)
+    async def standalone_set_credential(name: str, payload: dict[str, Any]) -> dict[str, Any]:
+        try:
+            credentials.set(name, payload.get("token"))
+        except CredentialError as exc:
+            raise HTTPException(status_code=422, detail={"code": exc.code, "message": str(exc)}) from exc
+        return {"credentials": credentials.status()}
+
+    @app.delete("/workspace-api/credentials/{name}", include_in_schema=False)
+    async def standalone_delete_credential(name: str) -> dict[str, Any]:
+        try:
+            credentials.delete(name)
+        except CredentialError as exc:
+            raise HTTPException(status_code=422, detail={"code": exc.code, "message": str(exc)}) from exc
+        return {"credentials": credentials.status()}
 
     # 単体表示（ControlDeck を通さずに開いたとき）の好み。以前は口が無く、画面は
     # メモリに持つだけで、読み込み直すたびにエキスパートも最後の入口も忘れていた。

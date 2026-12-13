@@ -10,6 +10,8 @@ from typing import Any
 
 from .generation_defaults import (  # noqa: F401
     native_side_from_config,
+    LORA_BASE_FAMILIES,
+    ZIMAGE_PIPELINES,
     base_model_from_config,
     normalize_base_model,
     pipeline_class_from_config,
@@ -127,6 +129,8 @@ class ModelDescriptor:
     # SD 系だけが取る。FLUX.2 Klein では常に既定のままになる。
     negative_prompt: str = ""
     guidance_scale: float | None = None
+    # 計算の型（bf16 / fp16）。None は adapter の系統ごとの既定に任せる。
+    dtype: str | None = None
     # ステップ数はモデル固有である。FLUX.2 Klein は蒸留済みで 4 歩で絵になるが、
     # SDXL 系を 4 歩で回すと像を結ばない。共通の既定を置くと、片方が必ず壊れる。
     default_steps: int | None = None
@@ -141,6 +145,17 @@ class ModelDescriptor:
     @property
     def is_lora(self) -> bool:
         return "image.lora" in self.capabilities
+
+    @property
+    def asset_kind(self) -> str:
+        """種別。lora / vae / embedding / other は生成の本体ではない。"""
+        for name, kind in (
+            ("image.lora", "lora"), ("image.vae", "vae"),
+            ("image.embedding", "embedding"), ("asset.other", "other"),
+        ):
+            if name in self.capabilities:
+                return kind
+        return "model"
     # そのモデルが学習された画面寸法。宣言が無ければ導入時に repository の
     # config から読む。None は「まだ分かっていない」で、1024 とは違う。
     native_width: int | None = None
@@ -317,6 +332,8 @@ def _descriptor(value: dict[str, Any]) -> ModelDescriptor:
     # どちらも取らない。系統ごとの既定なので、要求ではなくカタログに置く。
     if not isinstance(runtime_options, dict) or set(runtime_options) - {
         "device_mode", "disable_mmap", "negative_prompt", "guidance_scale",
+        # 計算の型。bf16 / fp16 だけ。fp32 は gfx1201 で大きな行列積が壊れるので選ばせない。
+        "dtype",
         "default_steps", "native_width", "native_height", "base_model",
         "trigger_words", "video", "upscale", "texture_edit", "reference_edit", "transformer_quantization",
         # text_encoder を int8 にする。FLUX.2 は重みの 8 割が text_encoder
@@ -328,6 +345,9 @@ def _descriptor(value: dict[str, Any]) -> ModelDescriptor:
         quantization = runtime_options.get(key)
         if quantization is not None and quantization not in {"none", "int8"}:
             raise ModelRegistryError("model registry runtime_options are invalid")
+    dtype = runtime_options.get("dtype")
+    if dtype is not None and dtype not in {"bf16", "fp16"}:
+        raise ModelRegistryError("model registry runtime_options are invalid")
     negative_prompt = runtime_options.get("negative_prompt", "")
     if not isinstance(negative_prompt, str) or len(negative_prompt) > 2000:
         raise ModelRegistryError("model registry runtime_options are invalid")
@@ -518,6 +538,7 @@ def _descriptor(value: dict[str, Any]) -> ModelDescriptor:
         ),
         negative_prompt=negative_prompt,
         guidance_scale=float(guidance_scale) if guidance_scale is not None else None,
+        dtype=dtype,
         default_steps=default_steps,
         base_model=base_model,
         video=video,
@@ -770,6 +791,13 @@ class ModelRegistry:
                 observed["native_height"] = side
         if not descriptor.base_model:
             observed["base_model"] = base_model_from_config(snapshot)
+        if pipeline_class_from_config(snapshot) in ZIMAGE_PIPELINES:
+            # Z-Image は bf16・CFG なし（guidance 0）で動かす。SDXL の既定（fp16・7）で
+            # 回すと崩れる。宣言があればそちらを使い、無いときだけ置く。
+            if descriptor.dtype is None:
+                observed["dtype"] = "bf16"
+            if descriptor.guidance_scale is None:
+                observed["guidance_scale"] = 0.0
         if descriptor.default_steps is None:
             steps, source = resolve_steps(pipeline_class_from_config(snapshot), snapshot)
             observed["default_steps"] = steps
@@ -783,7 +811,7 @@ class ModelRegistry:
         # 系統を持たないので、ここでも false のままになる。
         if not descriptor.supports_lora:
             family = observed.get("base_model") or descriptor.base_model
-            if normalize_base_model(str(family)):
+            if normalize_base_model(str(family)) in LORA_BASE_FAMILIES:
                 observed["supports_lora"] = True
         return observed
 

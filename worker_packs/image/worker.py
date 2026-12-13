@@ -116,7 +116,7 @@ class ImageWorker:
         if disable_mmap is not None and disable_mmap not in {"0", "1"}:
             raise ValueError("MEDIA_FORGE_IMAGE_DISABLE_MMAP must be 0 or 1")
         self.disable_mmap_override = None if disable_mmap is None else disable_mmap == "1"
-        self.adapters: dict[tuple[str, str], Any] = {}
+        self.adapters: dict[tuple[str, str, bool], Any] = {}
 
     def _contained_lora(self, value: object) -> Path:
         """LoRA の経路を、許された根のいずれかの中に収める。
@@ -151,6 +151,8 @@ class ImageWorker:
                 "id": str(item.get("id") or "")[:200],
                 "path": str(path),
                 "weight": float(weight),
+                # LoRA の系統。adapter が土台の系統と突き合わせる。
+                "base_model": str(item.get("base_model") or "")[:64],
             })
         return resolved
 
@@ -199,6 +201,8 @@ class ImageWorker:
         # 利用者やエージェントに書かせない、という routing の方針と同じ扱いである。
         if not isinstance(runtime_options, dict) or set(runtime_options) - {
             "device_mode", "disable_mmap", "negative_prompt", "guidance_scale",
+            # 計算の型。bf16 / fp16 だけ（fp32 は gfx1201 で大きな行列積が壊れる）。
+            "dtype",
             # 歩数は本来 core が要求に埋める。ここに来るのは worker を単体で
             # 回す経路（評価・benchmark）のための控えである。
             "default_steps",
@@ -241,6 +245,10 @@ class ImageWorker:
             if not isinstance(value, str) or len(value) > 64:
                 raise ValueError("worker model runtime options are invalid")
             family_options["base_model"] = value
+        if "dtype" in runtime_options:
+            if runtime_options["dtype"] not in {"bf16", "fp16"}:
+                raise ValueError("worker model runtime options are invalid")
+            family_options["dtype"] = runtime_options["dtype"]
         for key in ("text_encoder_quantization", "transformer_quantization"):
             if key not in runtime_options:
                 continue
@@ -371,13 +379,23 @@ class ImageWorker:
         # 置き場所は要求ごとに変わる（broker が gpu0 と host のどちらを割り当てたか）。
         # model_id だけを鍵にすると、VRAM に載せた adapter を host 配置の要求へ
         # そのまま使ってしまう。
-        key = (model_id, device_mode)
+        adapter_class = globals()[ADAPTERS[runtime_adapter]]
+        # transformer を量子化したままでは LoRA を差せない adapter は、LoRA が要るときだけ
+        # 量子化なしで読み直す。常駐の取り違えを防ぐため、鍵にも入れる。
+        unquantized = bool(
+            loras
+            and getattr(adapter_class, "LORA_NEEDS_UNQUANTIZED_TRANSFORMER", False)
+            and family_options.get("transformer_quantization", "none") != "none"
+        )
+        if unquantized:
+            family_options = {**family_options, "transformer_quantization": "none"}
+        key = (model_id, device_mode, unquantized)
         adapter = self.adapters.get(key)
         if adapter is None:
             # 1 度に 1 つだけ常駐させる。単一 GPU では並べられない。
-            if loras and not hasattr(globals()[ADAPTERS[runtime_adapter]], "apply_loras"):
+            if loras and not hasattr(adapter_class, "apply_loras"):
                 raise ValueError("this image adapter cannot take LoRAs")
-            adapter = globals()[ADAPTERS[runtime_adapter]](
+            adapter = adapter_class(
                 model_path,
                 device_mode=device_mode,
                 disable_mmap=disable_mmap,

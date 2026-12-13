@@ -28,6 +28,11 @@ from __future__ import annotations
 
 from typing import Any
 
+from .diffusers_single_file import normalize_base_model
+
+# adapter が MAX_LORAS を持たなければ、SD 系と同じ 4 本。
+DEFAULT_MAX_LORAS = 4
+
 TEXT_ENCODER_PREFIXES = ("text_encoder", "text_encoder_2")
 
 
@@ -77,6 +82,9 @@ def apply(pipeline: Any, requested: list[dict[str, Any]]) -> list[str]:
 
     The caller has already removed any previous set; this only adds.
     """
+    if not hasattr(pipeline, "load_lora_weights") or not hasattr(pipeline, "lora_state_dict"):
+        # diffusers の pipeline が LoRA の口を持たない系統。黙って載せたことにしない。
+        raise ValueError("この土台の pipeline は LoRA を読み込めません")
     names: list[str] = []
     weights: list[float] = []
     for index, item in enumerate(requested):
@@ -100,3 +108,50 @@ def apply(pipeline: Any, requested: list[dict[str, Any]]) -> list[str]:
         weights.append(float(item["weight"]))
     pipeline.set_adapters(names, adapter_weights=weights)
     return names
+
+
+def check_loras(adapter: Any, requested: list[dict[str, Any]]) -> None:
+    """本数と系統を、載せる前に確かめる。
+
+    系統が違う LoRA は、次元が合わずに落ちるか、運が悪いと形だけ通って絵が
+    崩れる。core も断るが、worker を単体で回す経路（評価）でも同じ理由を返す。
+    """
+    limit = int(getattr(adapter, "MAX_LORAS", DEFAULT_MAX_LORAS))
+    if len(requested) > limit:
+        raise ValueError(f"この土台に載せられる LoRA は {limit} 本までです")
+    target = normalize_base_model(str(getattr(adapter, "base_model", "") or ""))
+    strict = bool(getattr(adapter, "LORA_REQUIRES_KNOWN_FAMILY", False))
+    for item in requested:
+        declared = str(item.get("base_model") or "")
+        family = normalize_base_model(declared)
+        if strict and not target:
+            raise ValueError("この土台の系統が分からないので LoRA を載せません")
+        if strict and not family:
+            raise ValueError(f"{item.get('id') or 'LoRA'} の系統が分からないので載せません")
+        if family and target and family != target:
+            raise ValueError(
+                f"{item.get('id') or 'LoRA'} は {declared} 用です。"
+                f"この土台（{adapter.base_model}）には載せられません"
+            )
+
+
+def swap_loras(adapter: Any, requested: list[dict[str, Any]]) -> list[str]:
+    """adapter に載っている LoRA を、要求された組へ入れ替える。
+
+    前の組を先に外す。外さないと重なり、2 回目の生成が 1 回目の要求の LoRA を
+    抱えたまま、モデルの気まぐれのように見える。
+    """
+    assert adapter.pipeline is not None
+    check_loras(adapter, requested)
+    applied = list(getattr(adapter, "_applied_loras", []))
+    wanted = [(item["id"], float(item["weight"])) for item in requested]
+    if applied == wanted:
+        return [item["id"] for item in requested]
+    if applied:
+        adapter.pipeline.unload_lora_weights()
+        adapter._applied_loras = []
+    if not requested:
+        return []
+    apply(adapter.pipeline, requested)
+    adapter._applied_loras = wanted
+    return [item["id"] for item in requested]

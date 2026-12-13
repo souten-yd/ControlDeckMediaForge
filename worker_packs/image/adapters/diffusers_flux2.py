@@ -22,6 +22,12 @@ from ..edit_composition import (
 class DiffusersFlux2KleinAdapter:
     """FLUX.2 Klein adapter loaded only inside the heavyweight image runtime."""
 
+    # LoRA は 2 本まで。4B と 9B は重みの形が違うので、系統が分かるものだけ載せる。
+    MAX_LORAS = 2
+    LORA_REQUIRES_KNOWN_FAMILY = True
+    # transformer を int8（quanto）にしていると peft の LoRA を差せない。
+    LORA_NEEDS_UNQUANTIZED_TRANSFORMER = True
+
     def __init__(
         self,
         model_path: Path,
@@ -30,6 +36,7 @@ class DiffusersFlux2KleinAdapter:
         disable_mmap: bool = False,
         text_encoder_quantization: str = "none",
         transformer_quantization: str = "none",
+        base_model: str = "",
     ):
         if device_mode not in {"full_device", "direct_device_map", "cpu_offload", "cpu"}:
             raise ValueError("unsupported image device mode")
@@ -42,6 +49,8 @@ class DiffusersFlux2KleinAdapter:
         self.disable_mmap = disable_mmap
         self.text_encoder_quantization = text_encoder_quantization
         self.transformer_quantization = transformer_quantization
+        self.base_model = base_model
+        self._applied_loras: list[tuple[str, float]] = []
         self.pipeline: Any | None = None
         # 塗った所を渡せる経路。重みは base と共有するので、載せ直しは起きない。
         self.inpaint_pipeline: Any | None = None
@@ -393,6 +402,19 @@ class DiffusersFlux2KleinAdapter:
         pipeline.set_progress_bar_config(disable=True)
         self.inpaint_pipeline = pipeline
         return pipeline
+
+    # ── LoRA ────────────────────────────────────────────────────────────
+
+    def apply_loras(self, requested: list[dict]) -> list[str]:
+        """Lay the requested LoRAs on the transformer (see lora.swap_loras)."""
+        from .lora import swap_loras
+
+        if requested and self.transformer_quantization != "none":
+            raise ValueError(
+                "transformer を量子化したままでは LoRA を載せられません"
+                "（worker が量子化なしで読み直す必要があります）"
+            )
+        return swap_loras(self, requested)
 
     def generate(self, request: ImageGenerationRequest) -> ImageGenerationResult:
         import torch

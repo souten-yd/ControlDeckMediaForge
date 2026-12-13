@@ -791,6 +791,28 @@
           <div id="model-error" class="error" role="alert" hidden></div>
 
           <div id="settings-expert-hint"></div>
+          <section id="credentials-section" class="settings-section" data-expert>
+            <p class="section-label">配布元の鍵</p>
+            <p class="hint">許可が要るモデルを取り込むときに使います。値は画面に出ず、この機械の中に保存され、それぞれの配布元にだけ送られます。</p>
+            <div class="credential-row" data-credential="civitai">
+              <label>Civitai
+                <input class="credential-input" type="password" autocomplete="off" maxlength="512" spellcheck="false">
+              </label>
+              <span class="credential-state hint"></span>
+              <button type="button" class="credential-save">保存</button>
+              <button type="button" class="credential-delete" hidden>削除</button>
+              <span class="credential-note error" role="alert"></span>
+            </div>
+            <div class="credential-row" data-credential="huggingface">
+              <label>Hugging Face
+                <input class="credential-input" type="password" autocomplete="off" maxlength="512" spellcheck="false">
+              </label>
+              <span class="credential-state hint"></span>
+              <button type="button" class="credential-save">保存</button>
+              <button type="button" class="credential-delete" hidden>削除</button>
+              <span class="credential-note error" role="alert"></span>
+            </div>
+          </section>
           <section id="catalog-section" class="settings-section" data-expert>
             <p class="section-label">モデルを探して追加</p>
             <p class="hint">配布元を検索します。取り込む前に中身とライセンスを必ず確かめます。</p>
@@ -806,6 +828,10 @@
                         aria-checked="true">モデル本体</button>
                 <button type="button" class="chip" data-model-type="lora" role="radio"
                         aria-checked="false">LoRA</button>
+                <button type="button" class="chip" data-model-type="vae" role="radio"
+                        aria-checked="false">VAE</button>
+                <button type="button" class="chip" data-model-type="embedding" role="radio"
+                        aria-checked="false">Embedding</button>
               </div>
             </div>
             <p id="catalog-source-note" class="hint"></p>

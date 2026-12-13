@@ -27,6 +27,8 @@ from typing import Any
 
 import httpx
 
+from .credentials import CredentialStore, token_for
+
 CIVITAI_ORIGIN = "https://civitai.com"
 # 既定の UA は 403 で弾かれる。認証の問題ではないので、鍵を求めない。
 USER_AGENT = "MediaForge/1.0 (+https://github.com/souten-yd/ControlDeckMediaForge)"
@@ -35,7 +37,21 @@ MAX_METADATA_BYTES = 4_000_000
 
 # Civitai の sort 名。Media Forge 側の並び順から引く。
 # Civitai の種別。LoRA は checkpoint と同じ endpoint で引ける。
-MODEL_TYPES = {"checkpoint": "Checkpoint", "lora": "LORA"}
+MODEL_TYPES = {
+    "checkpoint": "Checkpoint",
+    "lora": "LORA",
+    "vae": "VAE",
+    "embedding": "TextualInversion",
+}
+# 版の応答が名乗る type（小文字）→ Media Forge の種別。LoCon / DoRA は LoRA の
+# 一種として diffusers が同じ口で読める。表に無いものは "other" で保存し、
+# 動かせないと状態で言う（拒否して取れなくしない）。
+DECLARED_TYPES = {
+    "checkpoint": "checkpoint",
+    "lora": "lora", "locon": "lora", "dora": "lora",
+    "vae": "vae",
+    "textualinversion": "embedding",
+}
 DEFAULT_MODEL_TYPE = "checkpoint"
 
 SORTS = {
@@ -95,12 +111,18 @@ def repo_id_for(model_id: int) -> str:
     return f"civitai/{int(model_id)}"
 
 
-def _client(transport: httpx.AsyncBaseTransport | None, timeout_sec: float) -> httpx.AsyncClient:
+def _client(
+    transport: httpx.AsyncBaseTransport | None, timeout_sec: float, token: str = ""
+) -> httpx.AsyncClient:
+    headers = {"User-Agent": USER_AGENT}
+    if token:
+        # Civitai 自身の API にだけ付ける。この client は他の配布元へ使わない。
+        headers["Authorization"] = f"Bearer {token}"
     return httpx.AsyncClient(
         transport=transport,
         timeout=timeout_sec,
         follow_redirects=True,
-        headers={"User-Agent": USER_AGENT},
+        headers=headers,
     )
 
 
@@ -163,10 +185,15 @@ class CivitaiSource:
         origin: str = CIVITAI_ORIGIN,
         transport: httpx.AsyncBaseTransport | None = None,
         timeout_sec: float = 20.0,
+        credentials: CredentialStore | None = None,
     ):
         self.origin = origin.rstrip("/")
         self.transport = transport
         self.timeout_sec = timeout_sec
+        self.credentials = credentials
+
+    def _token(self) -> str:
+        return token_for(self.credentials, "civitai")
 
     async def search(
         self,
@@ -190,7 +217,7 @@ class CivitaiSource:
         if query.strip():
             params["query"] = query.strip()
         try:
-            async with _client(self.transport, self.timeout_sec) as client:
+            async with _client(self.transport, self.timeout_sec, self._token()) as client:
                 response = await client.get(f"{self.origin}/api/v1/models", params=params)
         except httpx.HTTPError as exc:
             raise CivitaiError(
@@ -246,7 +273,7 @@ class CivitaiSource:
         """Resolve one version, or the newest one when none is named."""
         declared_type = ""
         try:
-            async with _client(self.transport, self.timeout_sec) as client:
+            async with _client(self.transport, self.timeout_sec, self._token()) as client:
                 if version_id is not None:
                     document = _payload(
                         await client.get(f"{self.origin}/api/v1/model-versions/{int(version_id)}")
@@ -275,7 +302,8 @@ class CivitaiSource:
                 "SafeTensor 形式の本体と digest が配布元にありません。検証できないものは取り込めません",
             )
         base_model = str(document.get("baseModel") or "")
-        if not base_model:
+        resolved_type = DECLARED_TYPES.get(declared_type.lower(), "other" if declared_type else "checkpoint")
+        if not base_model and resolved_type in ("checkpoint", "lora"):
             raise CivitaiError(
                 "custom_model_family_unknown",
                 "配布元がこの checkpoint の系統を示していません。どの pipeline で読むか決められません",
@@ -287,7 +315,7 @@ class CivitaiSource:
             name=str(document.get("name") or "")[:120],
             base_model=base_model,
             file=checkpoint,
-            model_type="lora" if declared_type.lower() == "lora" else "checkpoint",
+            model_type=resolved_type,
             trigger_words=tuple(_trigger_words(document.get("trainedWords"))),
         )
 

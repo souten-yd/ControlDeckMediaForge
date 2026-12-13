@@ -2,6 +2,15 @@
  *  文を足したら `node frontend/i18n-tool.cjs missing` で漏れを見て、ここへ足す（`{0}` は差し込む値）。
  *  `node frontend/build.mjs --check` が、英語の無い文と差し込みの数の違いを見つけて止める。 */
 export const EN: Record<string, string> = {
+  "この LoRA を載せる土台がまだありません（{0}）。取り込んで保存はできます。": "There is no base to load this LoRA onto yet ({0}). You can still import and keep it.",
+  "設定済み": "Set",
+  "未設定": "Not set",
+  "置き換えるときだけ入力": "Enter only to replace",
+  "鍵の形式が正しくありません。": "The key format is not valid.",
+  "保存できませんでした。": "Could not save.",
+  "配布元の鍵": "Source keys",
+  "許可が要るモデルを取り込むときに使います。値は画面に出ず、この機械の中に保存され、それぞれの配布元にだけ送られます。": "Used to import models that need permission. The value is never shown, is stored on this machine, and is sent only to its own source.",
+  "保存": "Save",
   "準備しています": "Preparing",
   "演出内容を整理しています": "Organizing the direction",
   "使うモデルを選んでいます": "Choosing a model",

@@ -26,9 +26,17 @@ import json
 from pathlib import Path
 from typing import Any
 
+# Z-Image の pipeline クラス。bf16・CFG なし・9 歩が既定。
+ZIMAGE_PIPELINES = frozenset({"ZImagePipeline", "ZImageOmniPipeline"})
+
 # 蒸留済みで、pipeline クラスから確実に分かるもの。
 _FEW_STEP_PIPELINES = {
     "Flux2KleinPipeline": 4,
+    # Z-Image Turbo は 9 歩（実際の DiT 評価は 8 回）で絵になる蒸留モデル。
+    # Base（CFG あり・28〜50 歩）も同じクラスを名乗るが、導入済みの形式からは
+    # 見分けられないので、普及している Turbo に合わせる。
+    "ZImagePipeline": 9,
+    "ZImageOmniPipeline": 9,
     "LatentConsistencyModelPipeline": 8,
     "StableCascadeCombinedPipeline": 20,
     "WuerstchenCombinedPipeline": 20,
@@ -282,12 +290,33 @@ def summary(
 # worker pack 側の同名関数と同じ判断でなければならない。core は worker を
 # import できないので写しになっており、ずれたら test_lora が気づく。
 _FAMILY_PREFIXES = (
+    # SD 系。より長い名前を先に見る（sd35 は sd3 より前）。
     ("sd35", "sd35"), ("sd3", "sd3"),
-    ("sdxl", "sdxl"), ("pony", "pony"),
+    ("sdxl", "sdxl"),
+    # Pony V7 は AuraFlow 派生で SDXL ではない。"pony" より前に見る。
+    ("ponyv7", "auraflow"), ("pony", "pony"),
     ("illustrious", "illustrious"), ("noobai", "noobai"),
     ("sd15", "sd15"), ("sd20", "sd20"), ("sd21", "sd21"),
     ("sd1", "sd15"), ("sd2", "sd21"),
     ("anima", "anima"),
+    # Z-Image。Turbo と Base は同じ pipeline クラスで、導入済みの diffusers 形式からは
+    # 見分けられないので 1 つの系統にまとめる（LoRA の効きは実機で確かめる）。
+    ("zimage", "zimage"),
+    # FLUX.2。Klein は 4B と 9B で重みの形が違い、LoRA は互換にならない。
+    ("flux2klein4b", "flux2klein4b"), ("flux2klein9b", "flux2klein9b"),
+    ("flux2klein", "flux2klein"), ("flux2", "flux2"),
+    # FLUX.1。D（dev）と S（schnell）は別の重みで、Krea / Kontext も別。
+    ("flux1krea", "flux1krea"), ("flux1kontext", "flux1kontext"),
+    ("flux1d", "flux1d"), ("flux1s", "flux1s"), ("flux1", "flux1"),
+    # Qwen Image。Edit は別の重み。
+    ("qwenimageedit", "qwenimageedit"), ("qwenimage", "qwenimage"), ("qwen", "qwenimage"),
+    # Hunyuan。画像・動画・DiT は別の系統。
+    ("hunyuanimage", "hunyuanimage"), ("hunyuanvideo", "hunyuanvideo"),
+    ("hunyuan1", "hunyuandit"), ("hunyuan", "hunyuan"),
+    ("chroma", "chroma"), ("lumina", "lumina"), ("kolors", "kolors"),
+    ("pixart", "pixart"), ("hidream", "hidream"), ("auraflow", "auraflow"),
+    ("sana", "sana"), ("wan", "wan"), ("ltx", "ltxv"), ("cogvideo", "cogvideox"),
+    ("mochi", "mochi"), ("stablecascade", "cascade"), ("svd", "svd"),
 )
 # pipeline クラスから見た系統。Hugging Face から入れた diffusers 形式は
 # base model を名乗らないので、LoRA を載せられるかを判断する材料が無い。
@@ -297,7 +326,26 @@ _PIPELINE_FAMILIES = {
     "StableDiffusionPipeline": "SD 1.5",
     "StableDiffusionPAGPipeline": "SD 1.5",
     "StableDiffusion3Pipeline": "SD 3",
+    # 同じクラスを名乗る Turbo と Base は 1 つの系統（"zimage"）にまとめてある。
+    "ZImagePipeline": "Z-Image",
+    "ZImageOmniPipeline": "Z-Image",
 }
+
+# LoRA を実際に載せられる土台の系統。ここに無い系統の LoRA は、取り込んで保存は
+# するが「載せる土台がまだありません」と状態で言う（拒否して取れなくしない）。
+# 載せる経路は worker の adapter にある: SD 系は diffusers_sd / diffusers_single_file、
+# Z-Image は diffusers_sd、FLUX.2 Klein は diffusers_flux2。
+LORA_BASE_FAMILIES = frozenset({
+    "sd15", "sd20", "sd21", "sdxl", "pony", "illustrious", "noobai", "sd3", "sd35",
+    "zimage", "flux2klein4b", "flux2klein9b",
+})
+# 載せられる LoRA が 2 本までの土台（adapter の MAX_LORAS と同じ）。
+TWO_LORA_FAMILIES = frozenset({"zimage", "flux2klein4b", "flux2klein9b"})
+# Civitai の単一ファイル checkpoint を読める系統（diffusers_single_file）。
+# これ以外の checkpoint は保存して、動かせないと状態で言う。
+SINGLE_FILE_FAMILIES = frozenset({
+    "sd15", "sd20", "sd21", "sdxl", "pony", "illustrious", "noobai", "sd3", "sd35",
+})
 
 
 def normalize_base_model(value: str) -> str:

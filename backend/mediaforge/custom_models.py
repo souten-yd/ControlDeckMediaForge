@@ -29,6 +29,12 @@ from typing import Any
 import httpx
 
 from .civitai import CivitaiError, CivitaiSource
+from .credentials import CredentialStore, token_for
+from .models.generation_defaults import (
+    LORA_BASE_FAMILIES,
+    SINGLE_FILE_FAMILIES,
+    normalize_base_model,
+)
 
 
 _REPO_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,95}/[A-Za-z0-9][A-Za-z0-9._-]{0,95}$")
@@ -140,6 +146,11 @@ class CustomModelResolution:
     warnings: tuple[str, ...] = field(default=())
     # 手元のフォルダから取り込んだときだけ入る。配布元から落とす経路では None。
     local_root: Path | None = field(default=None)
+    # checkpoint / lora / vae / embedding / other。取り込む種類を混ぜない。
+    asset_kind: str = "checkpoint"
+    # 載せる（動かす）土台がこの製品にあるか。無くても取り込んで保存はする。
+    # False のとき、利用者へは「土台がまだありません」と状態で言う。
+    base_available: bool = True
 
     @property
     def within_download_cap(self) -> bool:
@@ -165,8 +176,25 @@ class CustomModelResolution:
             "max_download_bytes": self.max_download_bytes,
             "within_download_cap": self.within_download_cap,
             "usable_for_generation": self.usable_for_generation,
+            "asset_kind": self.asset_kind,
+            "base_available": self.base_available,
             "warnings": list(self.warnings),
         }
+
+
+def _hf_base_model(repo_id: str, pipeline_class: str) -> str:
+    """Hugging Face の repository が名乗る系統。LoRA の照合と Z-Image の既定に使う。
+
+    Z-Image は pipeline クラスで決まる。FLUX.2 Klein は 4B と 9B で重みの形が違い、
+    クラスでは分からないので repository 名の「4B」「9B」を読む。読めなければ空にする
+    （当てずっぽうの系統を記録すると、載らない LoRA を載ると言うことになる）。
+    """
+    if pipeline_class in ("ZImagePipeline", "ZImageOmniPipeline"):
+        return "Z-Image"
+    if pipeline_class == "Flux2KleinPipeline":
+        found = re.search(r"(?<![0-9])(4|9)b(?![a-z0-9])", repo_id.lower())
+        return f"Flux.2 Klein {found.group(1)}B" if found else ""
+    return ""
 
 
 def _adapter_for(
@@ -558,8 +586,6 @@ _SINGLE_FILE_NATIVE = {
 
 
 def single_file_runtime_options(base_model: str) -> dict[str, Any]:
-    from worker_packs.image.adapters.diffusers_single_file import normalize_base_model
-
     side = _SINGLE_FILE_NATIVE.get(normalize_base_model(base_model))
     if side is None:
         raise CustomModelError(
@@ -586,10 +612,14 @@ class CustomModelCatalog(CatalogSearchMixin):
         transport: httpx.AsyncBaseTransport | None = None,
         timeout_sec: float = 20.0,
         max_download_bytes: int = 32_000_000_000,
+        credentials: CredentialStore | None = None,
     ):
         self.path = path
         self.origin = origin.rstrip("/")
-        self.civitai = CivitaiSource(transport=transport, timeout_sec=timeout_sec)
+        self.credentials = credentials
+        self.civitai = CivitaiSource(
+            transport=transport, timeout_sec=timeout_sec, credentials=credentials
+        )
         self.transport = transport
         self.timeout_sec = timeout_sec
         # installer と同じ上限。取得を始めてから落とすより先に伝える。
@@ -660,30 +690,88 @@ class CustomModelCatalog(CatalogSearchMixin):
         )
         if version.model_type == "lora":
             return self._lora_resolution(repo_id, revision, version, weight)
-        return CustomModelResolution(
-            repo_id=repo_id,
-            revision=str(version.version_id),
-            requested_revision=str(revision or ""),
-            license="配布元の表記に従う",
-            license_notice=(
-                "Civitai の配布物です。利用条件は配布元のページで確認してください。"
-            ),
-            gated=False,
-            pipeline_tag="text-to-image",
-            library_name="single-file",
-            weights=(weight,),
-            required_files=(),
-            total_bytes=version.file.size_bytes,
-            runtime_adapter="diffusers.sdxl-single-file",
-            capabilities=("image.text_to_image",),
-            max_download_bytes=self.max_download_bytes,
-            runtime_options=single_file_runtime_options(version.base_model),
+        if version.model_type != "checkpoint":
+            return self._other_resolution(repo_id, revision, version, weight)
+        family = normalize_base_model(version.base_model)
+        if family not in SINGLE_FILE_FAMILIES:
+            # 動かす土台がまだ無い系統（FLUX.1・Qwen・Hunyuan など）。拒否せず保存し、
+            # 動かせないことを状態で言う。後から土台ができれば、入れ直さずに使える。
+            return self._civitai_resolution(
+                repo_id, revision, version, weight,
+                # capability は HF の未対応と同じく宣言だけ残す（adapter が無いので
+                # 実行はできず、実験扱いのまま routing にも入らない）。
+                adapter=UNSUPPORTED_ADAPTER, capabilities=("image.text_to_image",),
+                kind="checkpoint", runtime_options={"base_model": version.base_model},
+                base_available=False,
+                warnings=(
+                    f"この checkpoint を動かす土台がまだありません（{version.base_model}）。"
+                    "取り込んで保存はしますが、生成には使えません。",
+                ),
+            )
+        return self._civitai_resolution(
+            repo_id, revision, version, weight,
+            adapter="diffusers.sdxl-single-file", capabilities=("image.text_to_image",),
+            kind="checkpoint", runtime_options=single_file_runtime_options(version.base_model),
+            base_available=True,
             warnings=(
                 f"{version.base_model} として読み込みます。"
                 "実行経路は未計測なので、使う前に「評価」で確かめてください。",
             ),
         )
 
+    def _civitai_resolution(
+        self, repo_id: str, revision: str, version: Any, weight: ResolvedWeight, *,
+        adapter: str, capabilities: tuple[str, ...], kind: str,
+        runtime_options: dict[str, Any], base_available: bool,
+        warnings: tuple[str, ...], library_name: str = "single-file",
+    ) -> CustomModelResolution:
+        """Civitai の 1 版を、種類に依らず同じ形の resolution にする。"""
+        return CustomModelResolution(
+            repo_id=repo_id,
+            revision=str(version.version_id),
+            requested_revision=str(revision or ""),
+            license="配布元の表記に従う",
+            license_notice="Civitai の配布物です。利用条件は配布元のページで確認してください。",
+            gated=False,
+            pipeline_tag="text-to-image",
+            library_name=library_name,
+            weights=(weight,),
+            required_files=(),
+            total_bytes=weight.size_bytes,
+            runtime_adapter=adapter,
+            capabilities=capabilities,
+            max_download_bytes=self.max_download_bytes,
+            runtime_options=runtime_options,
+            warnings=warnings,
+            asset_kind=kind,
+            base_available=base_available,
+        )
+
+    def _other_resolution(
+        self, repo_id: str, revision: str, version: Any, weight: ResolvedWeight
+    ) -> CustomModelResolution:
+        """VAE・embedding・その他。取り込んで種類を区別して保存する。
+
+        いまの生成経路はこれらを読み込まない。生成の本体として選ばれないよう
+        capability を `image.vae` などにして routing の候補から外し、動かせない
+        ことを状態で言う。
+        """
+        kind = version.model_type
+        capability = {"vae": "image.vae", "embedding": "image.embedding"}.get(kind, "asset.other")
+        label = {"vae": "VAE", "embedding": "embedding", "other": "この種類"}[kind]
+        options: dict[str, Any] = {"base_model": version.base_model} if version.base_model else {}
+        if version.trigger_words:
+            options["trigger_words"] = list(version.trigger_words)
+        return self._civitai_resolution(
+            repo_id, revision, version, weight,
+            adapter=UNSUPPORTED_ADAPTER, capabilities=(capability,), kind=kind,
+            runtime_options=options, base_available=False,
+            warnings=(
+                f"{label} として保存します。いまの生成経路にはまだ組み込まれていないため、"
+                "生成には使われません（載せる土台がまだありません）。",
+            ),
+            library_name=kind,
+        )
 
     def _lora_resolution(
         self, repo_id: str, revision: str, version: Any, weight: ResolvedWeight
@@ -694,40 +782,29 @@ class CustomModelCatalog(CatalogSearchMixin):
         入れない（`capability in item.capabilities` で絞るため）。旗を立てて
         後から除外する作りにすると、除外を書き忘れた経路が 1 つでもあれば
         LoRA が本体として選ばれる。
-        """
-        from worker_packs.image.adapters.diffusers_single_file import normalize_base_model
 
+        載せる土台が製品に無い系統でも拒否しない。保存して、状態で伝える。
+        """
         family = normalize_base_model(version.base_model)
-        if not family:
-            raise CustomModelError(
-                "custom_model_family_unknown",
-                f"{version.base_model} 用の LoRA を載せられる系統が分かりません",
+        base_available = family in LORA_BASE_FAMILIES
+        triggers = ("起動語を prompt に入れないと効きません。"
+                    if version.trigger_words else "起動語の指定はありません。")
+        if base_available:
+            warnings = (f"{version.base_model} の checkpoint に載せる LoRA です。" + triggers,)
+        else:
+            warnings = (
+                f"この LoRA を載せる土台がまだありません（{version.base_model}）。"
+                "取り込んで保存はしますが、土台ができるまで生成には使えません。" + triggers,
             )
-        return CustomModelResolution(
-            repo_id=repo_id,
-            revision=str(version.version_id),
-            requested_revision=str(revision or ""),
-            license="配布元の表記に従う",
-            license_notice="Civitai の配布物です。利用条件は配布元のページで確認してください。",
-            gated=False,
-            pipeline_tag="text-to-image",
-            library_name="lora",
-            weights=(weight,),
-            required_files=(),
-            total_bytes=weight.size_bytes,
-            runtime_adapter="lora.diffusers",
-            capabilities=("image.lora",),
-            max_download_bytes=self.max_download_bytes,
+        return self._civitai_resolution(
+            repo_id, revision, version, weight,
+            adapter="lora.diffusers", capabilities=("image.lora",), kind="lora",
             runtime_options={
                 "base_model": version.base_model,
                 **({"trigger_words": list(version.trigger_words)}
                    if version.trigger_words else {}),
             },
-            warnings=(
-                f"{version.base_model} の checkpoint に載せる LoRA です。"
-                + ("起動語を prompt に入れないと効きません。"
-                   if version.trigger_words else "起動語の指定はありません。"),
-            ),
+            base_available=base_available, warnings=warnings, library_name="lora",
         )
 
     async def lora_base_requirement(self, base_model: str, installed_families: set[str]) -> dict[str, Any]:
@@ -736,12 +813,28 @@ class CustomModelCatalog(CatalogSearchMixin):
         無いなら、何を一緒に落とすことになるのかを押す前に見せる。LoRA は
         40MB 前後だが土台は 2〜7GB あるので、黙って始めると 40MB のつもりが
         7GB 落ちてくる。
-        """
-        from worker_packs.image.adapters.diffusers_single_file import normalize_base_model
 
+        土台そのものが製品に無い系統（no_base_yet）と、土台はあるが Civitai の
+        単一ファイルでは取れない系統（manual_base: Z-Image・FLUX.2 Klein は
+        diffusers 形式を Hugging Face から別に取り込む）は、候補を引かない。
+        引くと、動かせない checkpoint を「必要な土台」として落とさせてしまう。
+        """
         family = normalize_base_model(base_model)
-        if family and family in installed_families:
+        if family in installed_families and family in LORA_BASE_FAMILIES:
             return {"satisfied": True, "family": family, "candidate": None}
+        if family not in LORA_BASE_FAMILIES:
+            return {
+                "satisfied": False, "family": family, "candidate": None, "no_base_yet": True,
+                "message": f"この LoRA を載せる土台がまだありません（{base_model or '系統不明'}）",
+            }
+        if family not in SINGLE_FILE_FAMILIES:
+            return {
+                "satisfied": False, "family": family, "candidate": None, "manual_base": True,
+                "message": (
+                    f"土台（{base_model}）は Hugging Face の diffusers 形式のモデルを"
+                    "別に取り込んでください"
+                ),
+            }
         candidate = None
         try:
             candidate = await self.civitai.base_candidate(base_model)
@@ -763,6 +856,14 @@ class CustomModelCatalog(CatalogSearchMixin):
         pipeline_class = await self._pipeline_class(repo_id, str(payload.get("sha") or ""))
         return self._resolution(repo_id, revision, payload, pipeline_class)
 
+    def _hf_headers(self) -> dict[str, str]:
+        """Hugging Face の鍵は Hugging Face にだけ送る（この関数は HF の origin 専用）。
+
+        gated な repository は、鍵が無いと 401 を返し「許可が要ります」になる。
+        """
+        token = token_for(self.credentials, "huggingface")
+        return {"Authorization": f"Bearer {token}"} if token else {}
+
     async def _pipeline_class(self, repo_id: str, revision: str) -> str:
         """Read `_class_name` from the repository's own model_index.json.
 
@@ -777,7 +878,7 @@ class CustomModelCatalog(CatalogSearchMixin):
             async with httpx.AsyncClient(
                 transport=self.transport, timeout=self.timeout_sec, follow_redirects=True
             ) as client:
-                response = await client.get(url)
+                response = await client.get(url, headers=self._hf_headers())
             if response.status_code != 200 or len(response.content) > MAX_METADATA_BYTES:
                 return ""
             document = response.json()
@@ -794,7 +895,9 @@ class CustomModelCatalog(CatalogSearchMixin):
             async with httpx.AsyncClient(
                 transport=self.transport, timeout=self.timeout_sec, follow_redirects=True
             ) as client:
-                response = await client.get(url, params={"blobs": "true"})
+                response = await client.get(
+                    url, params={"blobs": "true"}, headers=self._hf_headers()
+                )
         except httpx.HTTPError as exc:
             raise CustomModelError(
                 "custom_model_source_unreachable", "モデル情報を取得できませんでした"
@@ -899,10 +1002,12 @@ class CustomModelCatalog(CatalogSearchMixin):
                 f"この repository の重みは合計 {total_bytes:,} バイトあり、"
                 f"取り込み上限 {self.max_download_bytes:,} バイトを超えています。",
             )
+        base_model = _hf_base_model(repo_id, pipeline_class)
         return CustomModelResolution(
             repo_id=repo_id,
             revision=commit,
             requested_revision=requested,
+            runtime_options={"base_model": base_model} if base_model else {},
             license=license_name or "unknown",
             license_notice=(
                 f"ライセンス: {license_name or '不明'}。配布元のモデルカードを読んでから使ってください。"

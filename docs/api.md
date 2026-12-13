@@ -82,7 +82,15 @@ subject, because the sandboxed view has no browser storage; they reject unknown
 keys and payloads above 4 KiB. `jobs.watch` / `jobs.unwatch` push
 `{"type": "event", "event": "job.changed"}` frames for up to ten jobs per
 connection, coalesced to at most one frame per job every 200 ms, so progress is
-no longer polled from a single panel. None of these appear in the public API,
+no longer polled from a single panel. `credentials.get` / `credentials.set` /
+`credentials.delete` (standalone: `GET|PUT|DELETE /workspace-api/credentials[/{name}]`,
+`name` = `civitai` or `huggingface`) manage the keys used to fetch gated models.
+The value is accepted only on `set`, stored in `<data_dir>/secrets/<name>_token`
+(directory 0700, file 0600), and never returned: every response is
+`{"credentials": {"civitai": {"configured": bool}, "huggingface": {"configured": bool}}}`.
+`CIVITAI_TOKEN` / `HF_TOKEN` in the environment take priority over a saved key, and each
+key is sent only to its own source. The model entry `kind` in `schemas/model.json`
+gained `vae`, `embedding` and `other` (additive). None of these appear in the public API,
 `schemas/`, or `addon.json`.
 
 Model Management also stays on this private transport. `models.catalog`

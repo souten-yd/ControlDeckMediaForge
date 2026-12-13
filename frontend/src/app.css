@@ -257,3 +257,8 @@ dialog:not(.fk-sheet)::backdrop { background: rgb(0 0 0 / 0.45); }
   #viewer-bar .viewer-meta { flex: 1 1 100%; order: -2; }
   #viewer-bar .viewer-actions { flex: 1 1 auto; justify-content: flex-end; gap: 4px; }
 }
+
+/* 配布元の鍵。値は出さず、状態と操作だけ。 */
+.credential-row { display: flex; flex-wrap: wrap; align-items: center; gap: calc(var(--fk-unit) * 2); margin-top: calc(var(--fk-unit) * 2); }
+.credential-row label { display: flex; flex-direction: column; gap: var(--fk-unit); min-width: 220px; }
+.credential-row .credential-note:empty { display: none; }

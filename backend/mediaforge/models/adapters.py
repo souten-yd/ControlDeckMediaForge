@@ -36,6 +36,14 @@ IMAGE_ADAPTERS = frozenset({
     "native.stable-diffusion-cpp-anima",
 })
 
+# 土台の系統（base_model）を受け取る adapter。worker はこれを LoRA の系統照合と、
+# 単一ファイルの pipeline 選びに使う。受け取らない adapter へ送ると要求ごと弾かれる。
+BASE_MODEL_ADAPTERS = frozenset({
+    "diffusers.sdxl",
+    "diffusers.sdxl-single-file",
+    "diffusers.flux2-klein",
+})
+
 # 別に build した Vulkan の sd-cli（runtimes/stable-diffusion-vulkan/README.md）を要る adapter。
 # 重みがあっても build が無ければ選べない。build は 1 つで、これらが共有する。
 NATIVE_VULKAN_ADAPTERS = frozenset({

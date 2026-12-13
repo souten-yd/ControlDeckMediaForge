@@ -12,6 +12,7 @@ from urllib.parse import quote
 
 import httpx
 
+from .credentials import CredentialStore, token_for
 from .custom_models import CustomModelCatalog
 from .models import (
     ModelDescriptor,
@@ -47,6 +48,9 @@ logger = logging.getLogger("uvicorn.error")
 class ModelOperationManager:
     """Durable, catalog-only installer for Media-Forge-owned model snapshots."""
 
+    # __new__ だけで作る試験でも env の鍵は効く。
+    credentials: CredentialStore | None = None
+
     def __init__(
         self,
         store: Store,
@@ -61,7 +65,9 @@ class ModelOperationManager:
         transport: httpx.AsyncBaseTransport | None = None,
         custom_models: "CustomModelCatalog | None" = None,
         runtime_available: Callable[[str], bool] = is_runnable,
+        credentials: CredentialStore | None = None,
     ):
+        self.credentials = credentials
         self.store = store
         self.model_manifest = model_manifest
         self.catalog_manifest = catalog_manifest
@@ -342,11 +348,11 @@ class ModelOperationManager:
         headers = {"Accept-Encoding": "identity"}
         if source is not None and source.kind == "civitai":
             headers["User-Agent"] = CIVITAI_USER_AGENT
-            token = os.environ.get("CIVITAI_TOKEN")
+            token = token_for(self.credentials, "civitai")
             if token:
                 headers["Authorization"] = f"Bearer {token}"
             return headers
-        token = os.environ.get("HF_TOKEN")
+        token = token_for(self.credentials, "huggingface")
         if token:
             headers["Authorization"] = f"Bearer {token}"
         return headers

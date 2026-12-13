@@ -20460,3 +20460,28 @@ setup Host credential維持、全実行中I/O、ゲームエンジン導入、�
 MCP `media.sprite.postprocess|vfx|generate|animate`、画面用 `/api/v1/sprite/*`、CLI `./mf.sh sprite`。後処理 4 方式の比較は設計 §8.6。
 NOT TESTED（GPU の合図の後）: klein 実出力での格子復元・生成の一貫性・シートの見た目・LoRA（2A/2B）・Wan（3B）。
 実機の証跡はここへ追記する。
+
+## どのモデル・LoRA でも取れる（2026-12-13・ux1/model-fetch-any）
+
+実装（GPU・ネット不使用。試験は `tests/test_model_fetch_any.py`、httpx の模擬と偽 pipeline）:
+
+* 配布元の鍵: `credentials.py`。`<data_dir>/secrets/{civitai,huggingface}_token`（親 0700・本体 0600）。
+  env（CIVITAI_TOKEN / HF_TOKEN）が優先。応答は `{configured}` だけ。HTTP `/workspace-api/credentials[/{name}]`
+  と RPC `credentials.*`、設定画面（エキスパート）にパスワード欄。鍵は自分の配布元にだけ送る
+  （Civitai の API・取得は Civitai、HF の metadata・取得は HF）。
+* 系統の表を拡張（core `generation_defaults._FAMILY_PREFIXES` と worker `FAMILY_PREFIXES` は同一。試験で照合）。
+  Z-Image・FLUX.2 Klein 4B/9B・FLUX.1 D/S/Krea/Kontext・Qwen Image/Edit・Hunyuan 系・Anima ほか。
+* 土台が無い系統の checkpoint / LoRA は拒否せず保存し、「この LoRA を載せる土台がまだありません（<系統>）」
+  と状態（resolve の `base_available`・`warnings`・`lora_base_requirement` の `no_base_yet` / `manual_base`）で知らせる。
+  種類（checkpoint / lora / vae / embedding / other）を区別して保存（capability `image.vae` など・public `kind`）。
+* LoRA: Z-Image（`diffusers_sd`）と FLUX.2 Klein（`diffusers_flux2`）に `apply_loras`（`lora.swap_loras`）。
+  `load_lora_weights` + `set_adapters`、強さ指定、2 本まで、系統違いは当てずに理由を返す。
+  Klein は transformer を int8 にしたままでは差せないので、LoRA が要るときだけ worker が量子化なしで読み直す。
+* Z-Image の既定: bf16・guidance 0・9 歩（`ZImagePipeline`）。runtime option `dtype`（bf16/fp16 のみ・fp32 は拒否）。
+* 既存の不具合を 1 件直した: jobs が worker へ `base_model` を送っておらず、単一ファイル checkpoint の
+  pipeline 選びと LoRA の系統照合に届いていなかった（今は対応 adapter にだけ送る）。
+
+NOT TESTED（実機の合図の後）: Z-Image Turbo / Klein 4B・9B の実生成と LoRA の効き、bf16 での速度・品質、
+Klein の量子化なし読み直しの VRAM、Civitai の Z-Image/Klein 単一ファイル checkpoint を読む経路（未実装・保存のみ）、
+実際の鍵つきダウンロード（Civitai 401 → 鍵 → 成功）、画面の実表示（`scripts/ui_e2e.mjs` は未実施）。
+Z-Image Base は Turbo と同じクラスなので既定 9 歩・CFG なしが当たる（Base は歩数・guidance を要求側で上げる）。
