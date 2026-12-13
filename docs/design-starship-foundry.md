@@ -1,0 +1,110 @@
+# 艦船工廠（Starship Foundry）の設計
+
+2026-12-13 作成。ブランチ `ux1/starship-foundry`（backend・道具・CLI）と `ux1/starship-ui`（画面）。
+この文書が両方の担い手の契約の正。変えるときはここを先に直す。
+
+## 1. 目的と範囲
+
+ゲーム用の宇宙艦船を「勢力の設計思想 × 艦級 × 視点」で揃えて作り、取り付け位置（砲塔・推進器・灯火など）を付けて
+2D のゲーム素材として書き出す。画面・CLI・OpenCode（MCP の agent tool）の 3 経路が同じ backend 関数を呼ぶ。
+
+含む（第 1 段）:
+- 勢力・艦級・視点のカタログ（JSON）と、そこから指示文を組む決定論の関数
+- 艦隊の一括生成（勢力 1 つ × 艦級 n × 枚数 k）。既存の image.generate job を使う
+- 取り付け位置（hardpoints）の JSON 形式・検証・保存
+- 書き出し: 透過 PNG（既存の matte/cutout）＋ hardpoints JSON ＋ 任意で sprite 用の縮小（既存 sprite_outputs）
+- SF 原画プリセット（frontend/src/game2d-concept.tsx の originals）を同じカタログへ移す統廃合（§6）
+
+含まない（後の段）: 4 視点の LoRA（klein の LoRA 経路が未実装）、Blender での 3D 船体、動画。
+
+## 2. 決めたこと
+
+- **既存作品の再現をしない。** 特定作品の艦（銀河英雄伝説・ガンダム・ヤマト等）を学習した LoRA は組み込まない。
+  プリセットの文に作品名・固有名を書かない。勢力は独自の設計思想として書く。
+- **生成モデル**: 原画は Z-Image Turbo（Tongyi-MAI/Z-Image-Turbo、Apache-2.0）を第一候補とし、導入済みなら
+  `model_policy: "manual"` で指名する。未導入なら `auto`（既定の Klein 4B など）。公開 API ではモデル名を必須にしない
+  （`model_id` は任意のヒント）。参照つきの描き直しは既存の image.edit（Klein 4B）。
+- **新しい基盤を作らない**: job・batch・素材の保存・背景除去・sprite 出力は既存を使う（AGENTS.md）。
+- **契約は追加のみ**: schemas/・addon.json・agent tool は追加だけ。既存の `SpriteGenerateRequest.subject` に
+  `"ship"` を足すのは追加として扱う。
+
+## 3. カタログ（creative/starship.json）
+
+```json
+{
+  "version": 1,
+  "factions": [{"id": "imperial", "label": {"ja": "銀河帝国型", "en": "Imperial"},
+                "doctrine": {"ja": "白銀装甲・流麗な長船体・高貴な外観", "en": "..."},
+                "prompt": "英語の設計思想の文（船体の言語・材質・配色・兵装の様式・推進器・発光色）",
+                "palette": ["#e8e6df", "#c9a64a", "#2b3440"], "emissive": "#7fd6ff"}],
+  "classes":  [{"id": "battleship", "label": {...}, "prompt": "艦級の文（長さの比・砲塔の数・艦橋・格納庫）",
+                "length_m": 900, "hardpoints": {"turret": [4, 8], "engine": [3, 6], "light": [4, 12]}}],
+  "views":    [{"id": "three_quarter", "label": {...}, "prompt": "...", "width": 1344, "height": 768}],
+  "common":   {"prompt": "共通の後置き（original design, full ship visible, plain neutral background, no text, no planets, no other ships）"}
+}
+```
+
+- 勢力 8: imperial（銀河帝国型）・federation（惑星連邦型）・dictatorship（軍事独裁型）・advanced（先進技術文明型）・
+  bio（生体異星文明型）・precursor（古代超文明型）・pirate（宇宙海賊型）・machine（機械知性文明型）。
+- 艦級 6: corvette・destroyer・cruiser・battleship・carrier・dreadnought（旗艦）。
+- 視点 3: three_quarter（鑑賞用の斜め）・top_down（艦隊戦用の真上。艦首を上）・side（横スクロール用の真横。艦首を右）。
+- 文言の鍵は ja/en を JSON に持つ（画面は locale で選ぶ）。
+
+## 4. backend（ux1/starship-foundry）
+
+モジュール `backend/mediaforge/starship.py`（純粋関数と検証）と、既存の job/batch を呼ぶ薄い run 関数。
+
+| 関数 | 入力 | 出力 |
+|---|---|---|
+| `catalog()` | — | §3 の JSON（検証済み） |
+| `brief(faction, ship_class, view, extra="")` | id 3 つ＋自由文（≤1500 字） | `{"prompt", "width", "height"}`。同じ入力は同じ文（決定論） |
+| `fleet_requests(faction, classes, view, count, seed, extra, model_id=None)` | classes 1〜6・count 1〜4 | JobRequest の列（seed は seed+i で決定論） |
+| `validate_hardpoints(doc, width, height)` | §5 | 正規化した doc か StarshipError |
+
+HTTP（画面用 `/api/v1/starship/*`、agent 用 `/addon/v1/agent/starship/*`、同じ本体を呼ぶ）:
+- `GET  catalog` → catalog
+- `POST brief` `{faction, ship_class, view, extra?}` → brief
+- `POST fleet` `{faction, classes[], view, count, seed?, extra?, model_id?}` → `{batch_id, jobs:[{job_id, ship_class, index}]}`
+- `POST hardpoints` `{asset_id, doc}` → 保存した doc（素材の lineage に紐付けて保存。素材は grant ではなく自分の asset_id）
+- `POST export` `{items:[{asset_id, hardpoints?}], sizes?, formats?}` → 書き出しの asset_id 群（PNG・JSON・任意で sheet）
+
+agent tool（addon.json に追加・schemas/starship-*.json）: `media.starship.catalog`・`media.starship.fleet`・`media.starship.export`。
+CLI（`./mf.sh starship ...`、backend/mediaforge/starship_cli.py）: `catalog`・`brief --faction --class --view`・
+`hardpoints validate FILE --width --height`。生成（GPU）は CLI に出さない（既存の sprite CLI と同じ方針）。
+
+## 5. 取り付け位置（hardpoints v1）
+
+Pixelship（MIT）の「ポーズごとの取り付け位置」の考え方を借りる。座標は画像の左上を原点とする px、角度は度（0 が右、時計回り）。
+
+```json
+{"version": 1, "width": 1344, "height": 768, "bow": [1200, 384],
+ "points": [{"id": "t1", "kind": "turret", "x": 820, "y": 300, "angle": 0, "size": 24, "arc": 270},
+            {"id": "e1", "kind": "engine", "x": 140, "y": 384, "angle": 180, "size": 40}]}
+```
+
+kind は turret・missile・engine・light・bridge・hangar・shield の 7 種。points は 0〜64 件、id は英数と - _ で一意、
+座標は画像内、size 1〜512、arc 0〜360（turret・missile のみ）。bow は艦首の位置（向きの基準）。
+
+## 6. 統廃合（評価してから仕上げる）
+
+| 既存 | 扱い | 仕上げる条件 |
+|---|---|---|
+| `game2d-concept.tsx` の `originals`（SF 原画 7 種の英文） | `creative/concepts.json` へ移し、`catalog` と同じ口から配る。画面は口から読む | 7 種×4 段の指示文が移す前とバイト一致（試験で比較）。画面の E2E が通る |
+| `sprite_workspace.py` の ship 題材 | 生成時の様式が人物（`generate_request` の既定 "character"）になっている不具合を直し、ship は object の様式で描く | 直す前後の指示文の差を試験で固定。実生成で人物の語が消えたことを確認 |
+| MCP の `subject`（character/object/effect） | `"ship"` を追加（追加のみ） | 契約の試験が通る |
+| 2D 素材の ship の生成 | 艦船工廠の top_down の brief を使う選択肢を足す（置き換えは評価の後） | 実モデルで両方を各 4 枚作り、HTML で並べて利用者の目で選ぶ |
+
+## 7. 画面（ux1/starship-ui・Fable）
+
+「作る」→「ゲーム素材（2D）」の中の入口（SF 原画と並ぶボタン）から開く 1 画面。§4 の HTTP だけを使う。
+流れ: 勢力を選ぶ（8 枚のカード・配色の見本）→ 艦級を選ぶ（複数・大きさの梯子）→ 視点 → 追加の指定 → 生成 →
+結果の並び（艦級ごとの列）→ 1 枚を開いて取り付け位置を置く（画像の上をクリック・種類の切り替え・角度）→ 書き出し。
+決まり: React + @forge/kit、frontend/src/ に新しいファイル、文は t() で日英、普段使わない設定は expert、
+iframe 内で localStorage を使わない、320 px 幅で横にはみ出さない。
+
+## 8. 完了の定義
+
+- `./mf.sh test` と Node 試験・`node frontend/build.mjs --check` の合格
+- 別ポート・別 data dir の実画面で、生成（fake worker）→ 取り付け位置 → 書き出しを 320・1280 px で通す
+- 実モデル（Z-Image Turbo、未導入なら Klein 4B）で 8 勢力 × 1 艦級を作り、HTML のギャラリーで確認できるようにする
+- 実測と NOT TESTED を docs/implementation-status.md に記録
