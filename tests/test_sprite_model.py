@@ -66,6 +66,7 @@ def test_example_bare_name_resolves() -> None:
         sprite_model.examples("../../etc/passwd")
 
 
+@needs_kiln
 def test_schema_and_examples() -> None:
     assert "json_schema" in sprite_model.schema()
     assert "Spec reference" in sprite_model.schema("spec")["text"]

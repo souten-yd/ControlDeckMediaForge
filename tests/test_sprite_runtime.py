@@ -33,6 +33,8 @@ def test_a_ready_stamp_is_reported_ready(monkeypatch, tmp_path: Path):
 def test_missing_tools_answer_503_with_the_install_hint(monkeypatch, tmp_path: Path):
     monkeypatch.setattr(vfx, "NODE_EXECUTABLE", tmp_path / "none" / "node")
     monkeypatch.setattr(sprite_model, "PYTHON", tmp_path / "none" / "python")
+    # schema() reads the installed data directory directly, without starting Python.
+    monkeypatch.setattr(sprite_model, "RUNTIME_ROOT", tmp_path / "none")
     client, headers, _ = host_client(tmp_path)
     with client:
         vfx_reply = client.post("/addon/v1/agent/sprite/vfx", json={"input": {"preset": "explosion-small"}}, headers=headers)
