@@ -43,7 +43,7 @@ function useJobs(client: StarshipClient): void {
 
 /* ── 小さな部品 ─────────────────────────────────────────────────────────── */
 /** カード型の 1 つ選ぶ選択肢。矢印キーで隣へ移る（radio と同じ操作）。 */
-function RadioCards<T extends { id: string }>({ label, items, value, onChange, className, render }: {
+export function RadioCards<T extends { id: string }>({ label, items, value, onChange, className, render }: {
   label: string; items: T[]; value: string; onChange: (id: string) => void; className: string; render: (item: T) => ReactNode;
 }) {
   const onKey = (event: KeyboardEvent<HTMLDivElement>) => {
@@ -68,9 +68,10 @@ function RadioCards<T extends { id: string }>({ label, items, value, onChange, c
   );
 }
 
-const Num = ({ n }: { n: number }) => <span className="g2d-num" aria-hidden="true">{n}</span>;
+export const Num = ({ n }: { n: number }) => <span className="g2d-num" aria-hidden="true">{n}</span>;
 
-function Steps({ current, reach, onGo }: { current: number; reach: number; onGo: (step: number) => void }) {
+/** 手順の帯。段の数と言葉の鍵（`<prefix>.steps`・`<prefix>.step.<n>`）は呼ぶ側が決める（メカ工房は 5 段）。 */
+export function Steps({ current, reach, onGo, total = 4, prefix = "starship" }: { current: number; reach: number; onGo: (step: number) => void; total?: number; prefix?: string }) {
   const ref = useRef<HTMLOListElement>(null);
   useEffect(() => {
     const strip = ref.current;
@@ -78,12 +79,12 @@ function Steps({ current, reach, onGo }: { current: number; reach: number; onGo:
     if (strip && node) strip.scrollLeft = Math.max(0, node.offsetLeft - strip.offsetLeft - (strip.clientWidth - node.offsetWidth) / 2);
   }, [current]);
   return (
-    <ol ref={ref} className="g2d-steps sf-steps" aria-label={t("starship.steps")}>
-      {[1, 2, 3, 4].map((step) => (
+    <ol ref={ref} className="g2d-steps sf-steps" aria-label={t(`${prefix}.steps`)}>
+      {Array.from({ length: total }, (_, index) => index + 1).map((step) => (
         <li key={step}>
           <button type="button" data-step={step} data-state={step === current ? "current" : step < current ? "done" : "todo"}
             aria-current={step === current ? "step" : undefined} disabled={step > reach} onClick={() => onGo(step)}>
-            <b>{step}</b><span>{t(`starship.step.${step}`)}</span>
+            <b>{step}</b><span>{t(`${prefix}.step.${step}`)}</span>
           </button>
         </li>
       ))}
@@ -109,7 +110,7 @@ function ViewGlyph({ view }: { view: ShipView }) {
   );
 }
 
-function Palette({ faction }: { faction: Faction }) {
+export function Palette({ faction }: { faction: Pick<Faction, "palette" | "emissive"> }) {
   return (
     <span className="sf-palette" aria-hidden="true">
       {(faction.palette ?? []).slice(0, 5).map((color, index) => <i key={`${color}-${index}`} style={{ background: color }} />)}

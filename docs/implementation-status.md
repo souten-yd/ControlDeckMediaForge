@@ -1,5 +1,14 @@
 # Media Forge implementation status
 
+## 2026-12-14 メカ工房の画面の試作と契約（ux1/mech-workshop）
+
+- 設計は `docs/design-mech-workshop.md`。部品の目録 `creative/parts.json`（枠 9・系統 6・型 5・部品の型 66）、継ぎ手（hardpoints v1 に kind `socket` を追加）、設計図 v1、関節設定 v1 への書き出し。backend の口（`/api/v1/mech/*`・`mech.*`・`media.mech.*`・`./mf.sh mech`）は**未実装**で、画面は模擬の応答で動かした。
+- 「ゲーム素材（2D）」に入口「メカ工房」。文明と型 → 部品（候補・入れ替え・ロック・作り直し）→ 組み立て（継ぎ手・描く順）→ 動き（4 動作・コマ送り・質の目安）→ 書き出し、部品の在庫。
+- `renderRig` に任意の引数 `layers`（層ごとの絵）を追加。省いた呼び出しは不変。
+- `CHROME_BIN=/usr/bin/google-chrome node scripts/mech_workshop_ui_e2e.mjs` → 合格 158・不合格 0（1280 px 二脚・320 px 四脚・390 px 英語ダーク戦車・口の無いサーバー）。`node scripts/starship_ui_e2e.mjs` → 合格 149・不合格 0（共有した部品の退行なし）。
+- `node --test tests/mech-logic.test.mjs tests/game2d-rig.test.mjs tests/starship-logic.test.mjs tests/game2d-logic.test.mjs` → 33 合格。`node frontend/build.mjs --check` 合格（辞書 890 件・過不足なし）、`node frontend/i18n-tool.cjs missing` は `[]`。
+- NOT TESTED: 実モデルでの部品の生成、実 backend との結合、ControlDeck の埋め込み、実機（iPhone）。`tests/model-animation.test.mjs` は three が node_modules に無く、この差分の前から失敗している。
+
 ## 2026-12-13 艦船工廠の画面（ux1/starship-ui）
 
 - 「ゲーム素材（2D）」に入口「艦船工廠」を追加。設計（勢力・艦級・視点・追加の指定・枚数）→ 艦隊（艦級ごとの列・進み具合・失敗と作り直し）→ 取り付け位置（置く・ドラッグ・矢印キー・向き / 大きさ / 射界・取り消し・一覧）→ 書き出し。画面は docs/design-starship-foundry.md §4 の口だけを使う（単体表示は HTTP、埋め込みは同じ名前の RPC `starship.*` を呼ぶ作り）。backend・addon.json・schemas は変更なし。

@@ -12,6 +12,8 @@ import {
 } from "@forge/kit";
 import { ReviewFrames } from "./game2d-review";
 import { ConceptArt } from "./game2d-concept";
+import { MechWorkshop } from "./mech-workshop";
+import { workshop } from "./mech-store";
 import { StarshipFoundry } from "./starship-foundry";
 import { foundry } from "./starship-store";
 import { game2dClient, game2dUsable } from "./game2d-client";
@@ -730,6 +732,7 @@ export function Game2dStudio() {
   const open = ui.use((state) => state.game2dOpen);
   const usable = game2dUsable();
   const starship = foundry.use((state) => state.open);
+  const mech = workshop.use((state) => state.open);
   const [review, setReview] = useState(false);
   const [concept, setConcept] = useState(false);
   const [tick, setTick] = useState(0);
@@ -771,6 +774,8 @@ export function Game2dStudio() {
 
   // 艦船工廠は 1 画面まるごと（設計 → 艦隊 → 取り付け位置 → 書き出し）。開いている間は 2D 素材の画面と入れ替える。
   if (starship) return <StarshipFoundry onClose={() => foundry.set({ open: false })} />;
+  // メカ工房も 1 画面まるごと（文明と型 → 部品 → 組み立て → 動き → 書き出し）。
+  if (mech) return <MechWorkshop onClose={() => workshop.set({ open: false })} />;
   if (!usable) {
     return (
       <div className="fk-stack g2d" data-g2d="unavailable">
@@ -801,6 +806,7 @@ export function Game2dStudio() {
         <Button data-concept-open aria-expanded={concept} onClick={() => setConcept(!concept)}>{t("mech.concept")}</Button>
         <Button data-review-open aria-expanded={review} onClick={() => setReview(!review)}>{t("mech.review")}</Button>
         <Button data-starship-open onClick={() => foundry.set({ open: true })}>{t("starship.open")}</Button>
+        <Button data-mechws-open onClick={() => workshop.set({ open: true })}>{t("mechws.open")}</Button>
       </Row>}
       {!onProject && review && <ReviewFrames />}
       {!onProject && concept && <ConceptArt />}

@@ -119,17 +119,20 @@ export function pose(r: Rig, action: Motion, frame: number) {
   return {root,pitch,legs,arms,eye:anchor(r.eye),power:Math.min(1,prep*.71+recoil)};
 }
 
-export function renderRig(source: HTMLCanvasElement, rig: Rig, action: Motion) {
+/** 層ごとの絵（任意）。部品を別々の絵で持つとき（メカ工房）に渡す。どれも source と同じ大きさ・同じ座標で、その層の絵だけを描いたもの。
+ *  渡した層は source の代わりにその絵から切り抜くので、重なりの下に隠れた絵を失わない。省いた層と、渡さない呼び出しは今までどおり。 */
+export type RigLayerImages = { body?: CanvasImageSource; legs?: { upper?: CanvasImageSource; lower?: CanvasImageSource; foot?: CanvasImageSource }[]; arms?: { upper?: CanvasImageSource; lower?: CanvasImageSource }[] };
+export function renderRig(source: HTMLCanvasElement, rig: Rig, action: Motion, layers?: RigLayerImages) {
   const w=rig.width+rig.margin*2, h=rig.height+rig.margin*2;
   const sheet=document.createElement("canvas");
   sheet.width=w*4; sheet.height=h*4;
   const ctx=sheet.getContext("2d",{willReadFrequently:true})!;
   const paths=new Map<string,Path2D>();
-  function draw(mask: string, from: Point, to: Point, turn: number) {
+  function draw(mask: string, from: Point, to: Point, turn: number, image: CanvasImageSource = source) {
     if (!paths.has(mask)) paths.set(mask,new Path2D(mask));
     ctx.save();
     ctx.translate(...to); ctx.rotate(turn); ctx.translate(-from[0],-from[1]);
-    ctx.clip(paths.get(mask)!,"evenodd"); ctx.drawImage(source,0,0);
+    ctx.clip(paths.get(mask)!,"evenodd"); ctx.drawImage(image,0,0);
     ctx.restore();
   }
   function link(a: Point,b: Point) {
@@ -144,22 +147,22 @@ export function renderRig(source: HTMLCanvasElement, rig: Rig, action: Motion) {
     ctx.save(); ctx.translate(i%4*w,Math.floor(i/4)*h);
     ctx.beginPath(); ctx.rect(0,0,w,h); ctx.clip(); ctx.translate(rig.margin,rig.margin);
     for(const behind of [true,false]){
-      if(!behind) draw(rig.body,rig.origin,p.root,p.pitch);
+      if(!behind) draw(rig.body,rig.origin,p.root,p.pitch,layers?.body);
       rig.legs.forEach((l,j)=>{
         if(l.behind!==behind) return;
         const v=p.legs[j];
         link(v.hip,v.hip);
         link(v.knee,move(l.knee,l.ankle,v.foot,v.lower));
-        draw(l.foot,l.footPivot ?? l.ankle,v.foot,0);
-        draw(l.lower,l.ankle,v.foot,v.lower);
-        draw(l.upper,l.hip,v.hip,v.upper);
+        draw(l.foot,l.footPivot ?? l.ankle,v.foot,0,layers?.legs?.[j]?.foot);
+        draw(l.lower,l.ankle,v.foot,v.lower,layers?.legs?.[j]?.lower);
+        draw(l.upper,l.hip,v.hip,v.upper,layers?.legs?.[j]?.upper);
       });
       rig.arms.forEach((a,j)=>{
         if(a.behind!==behind) return;
         const v=p.arms[j];
         link(v.shoulder,v.elbow);
-        draw(a.lower,a.elbow,v.elbow,v.lower);
-        draw(a.upper,a.shoulder,v.shoulder,v.upper);
+        draw(a.lower,a.elbow,v.elbow,v.lower,layers?.arms?.[j]?.lower);
+        draw(a.upper,a.shoulder,v.shoulder,v.upper,layers?.arms?.[j]?.upper);
       });
     }
     if(p.power){
