@@ -47,14 +47,19 @@ test("idle and attack hold feet still, including the release and recovery", () =
   assert.deepEqual(pose(rig,"attack",0),pose(rig,"attack",15));
 });
 
-test("moving attacks preserve the full leg pose and blend at the walk boundaries", () => {
+test("moving attacks keep the walking feet, keep hips on the torso and blend at the walk boundaries", () => {
   assert.ok(attacks("walkAttack") && walks("walkAttack"));
   for (const n of [2, 4]) for (const step of [-2, 2]) {
     const r = parse({ ...fixture, step, legs: Array(n).fill(leg) });
     for (let i = 0; i < count; i++) {
       const walk = pose(r, "walk", i);
       const moving = pose(r, "walkAttack", i);
-      assert.deepEqual(moving.legs, walk.legs);
+      assert.deepEqual(moving.legs.map(l => l.foot), walk.legs.map(l => l.foot));
+      moving.legs.forEach((l, j) => {
+        const [x, y] = [r.legs[j].hip[0]-r.origin[0], r.legs[j].hip[1]-r.origin[1]];
+        const body = [moving.root[0]+x*Math.cos(moving.pitch)-y*Math.sin(moving.pitch), moving.root[1]+x*Math.sin(moving.pitch)+y*Math.cos(moving.pitch)];
+        assert.ok(Math.hypot(body[0]-l.hip[0], body[1]-l.hip[1]) < 1e-9);
+      });
       if (i === 0 || i === count - 1) assert.deepEqual(moving, walk);
       if (i === release) {
         assert.equal(moving.power, 1);

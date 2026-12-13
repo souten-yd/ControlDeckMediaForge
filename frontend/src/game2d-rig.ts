@@ -97,7 +97,9 @@ export function pose(r: Rig, action: Motion, frame: number) {
     const dx = walking ? stride*(smooth(u)-t-(1-1/r.legs.length)/2) : 0;
     const lift = walking && u < 1 ? r.lift*sin(PI*u)**2 : 0;
     const foot: Point = [l.ankle[0]+dx,l.ankle[1]-lift];
-    const hip = walking ? move(l.hip,r.origin,base,sway) : anchor(l.hip);
+    // Hips ride the torso so the thigh stays on the body; feet keep the gait path and IK re-solves the knee.
+    // During a plain walk root=base and pitch=sway, so this is the same hip as the gait alone.
+    const hip = anchor(l.hip);
     // Solve the two links, retaining the bend side. The connector covers piston travel at full reach.
     const a = length(l.hip,l.knee), b = length(l.knee,l.ankle);
     const d = Math.max(.001,length(hip,foot));
