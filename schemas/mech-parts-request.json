@@ -1,0 +1,145 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://media-forge.local/schemas/mech-parts-request.json",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "civilization",
+    "items"
+  ],
+  "properties": {
+    "civilization": {
+      "enum": [
+        "imperial",
+        "federation",
+        "dictatorship",
+        "advanced",
+        "bio",
+        "precursor",
+        "pirate",
+        "machine",
+        "frontier",
+        "corporate",
+        "far_future",
+        "ancient_colossus",
+        "clockwork",
+        "crystalline",
+        "hive",
+        "abyssal",
+        "mycelial",
+        "verdant"
+      ],
+      "description": "Design doctrine of the whole machine. See media.mech.catalog."
+    },
+    "items": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 12,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "template"
+        ],
+        "properties": {
+          "template": {
+            "enum": [
+              "head_simple",
+              "head_standard",
+              "head_heavy",
+              "head_bio",
+              "head_advanced",
+              "head_experimental",
+              "torso_upright_simple",
+              "torso_upright_standard",
+              "torso_upright_heavy",
+              "torso_upright_bio",
+              "torso_upright_advanced",
+              "torso_upright_experimental",
+              "torso_long_standard",
+              "torso_long_heavy",
+              "torso_long_bio",
+              "arm_simple",
+              "arm_standard",
+              "arm_heavy",
+              "arm_bio",
+              "arm_advanced",
+              "arm_experimental",
+              "leg_biped_simple",
+              "leg_biped_standard",
+              "leg_biped_heavy",
+              "leg_biped_bio",
+              "leg_biped_advanced",
+              "leg_reverse_standard",
+              "leg_reverse_bio",
+              "leg_reverse_advanced",
+              "leg_reverse_experimental",
+              "leg_quad_standard",
+              "leg_quad_heavy",
+              "leg_quad_bio",
+              "leg_tank_simple",
+              "leg_tank_heavy",
+              "leg_hover_advanced",
+              "leg_hover_experimental",
+              "back_simple",
+              "back_standard",
+              "back_heavy",
+              "back_advanced",
+              "back_experimental",
+              "weapon_ballistic_simple",
+              "weapon_ballistic_standard",
+              "weapon_ballistic_heavy",
+              "weapon_cannon_standard",
+              "weapon_cannon_heavy",
+              "weapon_missile_standard",
+              "weapon_missile_heavy",
+              "weapon_missile_experimental",
+              "weapon_optical_advanced",
+              "weapon_optical_experimental",
+              "weapon_melee_simple",
+              "weapon_melee_standard",
+              "weapon_melee_bio",
+              "weapon_melee_advanced",
+              "turret_simple",
+              "turret_standard",
+              "turret_heavy",
+              "turret_advanced",
+              "bio_tail",
+              "bio_sac",
+              "bio_spines",
+              "special_resonator",
+              "special_anchor",
+              "special_rack"
+            ],
+            "description": "Part template id (slot x variant x family). See media.mech.catalog parts[]."
+          },
+          "count": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 3,
+            "default": 1,
+            "description": "Candidates to draw for this template."
+          }
+        }
+      }
+    },
+    "seed": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 2147482648,
+      "description": "First seed. The i-th part uses seed+i. Leave it out for a different picture every call."
+    },
+    "extra": {
+      "type": "string",
+      "maxLength": 1500,
+      "description": "Optional extra direction in plain English added to every part."
+    },
+    "model_id": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 200,
+      "description": "Optional. Name an installed image model to force it; leave it out to let Media Forge choose."
+    }
+  },
+  "description": "Draw machine parts for a game mech, one image job per part (a plain flat background that Media Forge cuts out, then split into joint segments). The result lists each part with its part_id, state (ready or failed) and segment asset ids. Use media.mech.catalog first for the ids. Put the ready part_ids into a blueprint and call media.mech.assemble. Parts are kept and can be reused in other machines."
+}

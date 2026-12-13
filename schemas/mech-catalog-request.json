@@ -1,0 +1,8 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://media-forge.local/schemas/mech-catalog-request.json",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {},
+  "description": "List the mech workshop catalog: 18 civilizations (design doctrines, each with a group: human, future, ancient or alien), 5 frames (biped, reverse, quad, tank, hover; each lists its mounts, which part slot goes where), 9 part slots, 6 build families and every part template (id, slot, family, joint segments). Call it first to learn the ids that media.mech.parts and the blueprint need. It takes no input, changes nothing and draws nothing; to draw parts call media.mech.parts, to join parts into a machine call media.mech.assemble, and to write the sprite sheets call media.mech.export."
+}

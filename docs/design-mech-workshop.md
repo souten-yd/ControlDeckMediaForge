@@ -16,7 +16,7 @@ idle / walk / attack / walkAttack）で動かす**。部品は入れ替えられ
 - 契約は追加のみ（§9 に一覧）。
 
 この段で作ったもの: 目録 `creative/parts.json`、画面（backend は模擬）、組み立てと関節設定への変換（純粋な関数・試験つき）。
-作っていないもの: backend の口・agent tool・CLI・実モデルでの生成（§10 引き継ぎ）。
+作っていないもの（この段）: backend の口・agent tool・CLI・実モデルでの生成。→ 2026-12-14 に backend（口・agent tool・CLI・schemas・pose/renderRig の移植）を実装した（§7・§10・§12）。実モデルでの生成は未。
 
 ## 2. 言葉
 
@@ -151,7 +151,7 @@ idle / walk / attack / walkAttack）で動かす**。部品は入れ替えられ
 - 動きの質の目安（`motionReport(rig, arcs)`・4 動作 × 16 コマ）: `slip`（接地した足の滑り・px・目標 0）、`reach`（脚が届かない長さ。0 より大きいと関節が離れる）、
   `exceeded`（回転の範囲 `arc` を超えた関節）、`seam` / `peak`（ループの継ぎ目の動きと、ほかのコマ間の最大の動き）。
 
-## 7. backend の口（未実装・この形で作る）
+## 7. backend の口（実装済み: `backend/mediaforge/mech.py`・`mech_outputs.py`・`mech_rig.py`・`mech_cli.py`）
 
 モジュール `backend/mediaforge/mech.py`（純粋な関数と検証）と薄い run 関数。艦船工廠と同じく、画面用 `/api/v1/mech/*`・agent 用 `/addon/v1/agent/mech/*`・
 埋め込みの RPC `mech.*` が同じ本体を呼ぶ。
@@ -178,8 +178,25 @@ idle / walk / attack / walkAttack）で動かす**。部品は入れ替えられ
 - 保存: 新しい台帳を作らない。部品の記録と継ぎ手は、艦船工廠の hardpoints と同じく元素材の子（operation `mech.part`）として登録し、在庫は素材の検索で出す。
 - 書き出しの zip: `blueprint.json`・`parts/<mount>.<segment>.png` と `parts.json`（継ぎ手）・`rig.json`・`rest.png`・`layers/*.png`・
   `sheet_<action>.png`（16 コマ・4 列）と `sheet.json`。`sizes` があれば縮めた版。
-- エラー（`detail.code`）: 422 `invalid_mech_request`・`unknown_civilization`・`unknown_part_template`・`unknown_frame`・`invalid_hardpoints`・`invalid_blueprint`・
-  `mech_catalog_invalid`、404 `part_not_found`・`asset_not_found`。画面は 404/422 の形の無い応答に `mech_unavailable`・`mech_invalid_request` を自分で付ける。
+- エラー（`detail.code`・`detail.message`。艦船工廠と同じ形）。画面は 404/422 の形の無い応答に `mech_unavailable`・`mech_invalid_request` を自分で付ける。
+
+  | HTTP | code | いつ |
+  |---|---|---|
+  | 422 | `invalid_mech_request` | 入力の形・範囲の誤り（鍵の過不足・`extra` 1500 字超・`items` 1〜12・`count` 1〜3・`part_id` や `civilization` の形・ホストの path）。応答の形の無い入力も |
+  | 422 | `unknown_civilization` / `unknown_part_template` / `unknown_frame` | 目録に無い id |
+  | 422 | `invalid_hardpoints` | 継ぎ手の検証（§4）に通らない・絵の大きさと違う・節の指定の誤り |
+  | 422 | `invalid_blueprint` | 設計図の形の誤り（未知の取り付け口・写しの取り付け口・範囲外の値）。export では、必須の枠が無い・部品が未完成・継ぎ手が無いとき（`missing`・`not_ready`・`no_socket`・`no_plug`） |
+  | 422 | `mech_catalog_invalid` | 同梱の目録が壊れている（配らず拒む） |
+  | 404 | `part_not_found` | その部品が無い（生成の job も無い）。継ぎ手の保存では、できていない部品（generating・failed）にも |
+  | 404 | `asset_not_found` | 部品の絵の素材が無い |
+
+  部品の記録の `state` が `failed` のとき、記録に `error: {code}` が付く（`media_job_failed` など job の失敗の code、背景を抜いたあとに何も残らなければ `part_empty`）。
+- 応答の細部（実装で決まったもの）: `parts` は各件に `part_id`（`part_` + 32 桁の 16 進）・`template`・`index`・`seed`・`job_id`・`status`。agent 版は 1 件ずつ終わりまで待ち、`state` と節の `asset_id` も返す。
+  `assemble` は `{blueprint, rig?, problems, asset_ids: [rest.png, zip], job_id}`（`problems` は組み立ての問題と関節設定の問題を 1 つの一覧にしたもの）。
+  `export` は `{png_asset_id, bundle_asset_id, files, job_id, rig, problems}`。`brief` は `{prompt, width, height, recipe, mech_prompt}`（生成の大きさは 768×768）。
+- 保存の実体（新しい台帳は無い）: 部品の節 1 枚 = 元素材（生成 job の成果物）の子の素材 2 つ（画像と、`hardpoints.json` の zip）。operation `mech.part`・`parameters.mech` に記録（部品の id・型・文明・節・版 `revision`・継ぎ手）。
+  継ぎ手の保存は同じ operation の新しい版で、読むときは節ごとに最新の版・絵は最初の版の id。設計図は operation `mech.blueprint`（組んだ絵 + `blueprint.json`）、書き出しは `mech.export`。どれも部品の絵が親。
+  生成 job が終わった部品は、最初の `part.get`（または agent の `parts`）で節に分けて登録する（job の中の後段ではなく、取りに来たときに 1 回だけ。同じ記録は 2 度作らない）。
 - **agent tool**（addon.json・`schemas/mech-*.json`。追加のみ）: `media.mech.catalog`・`media.mech.parts`・`media.mech.assemble`・`media.mech.export`。
 - **CLI**（`./mf.sh mech ...`・`backend/mediaforge/mech_cli.py`）: `catalog`・`brief --civilization --part`・`blueprint validate FILE [--out]`・`rig FILE --out`。
   生成（GPU）は CLI に出さない（艦船工廠と同じ方針）。
@@ -215,14 +232,15 @@ localStorage を使わない、320 px で横にはみ出さない、押す的は
 | `starship-foundry.tsx` | `RadioCards`・`Num`・`Palette`・`Steps` を export。`Steps` に段の数と鍵の接頭辞（既定は今までの値） | 同上 |
 | `creative/parts.json` | 新規 | — |
 
-## 10. backend の担当への引き継ぎ・決めること
+## 10. backend の引き継ぎ・決めたこと（2026-12-14 実装・状態を併記）
 
-1. `mech.py`: `parts.json` の読み込みと検証、`brief`、`assemble`・`to_rig`・`motion_report` の移植。**TS の `mech-logic.ts` が正**で、
+1. **実装済み** `mech.py`: `parts.json` の読み込みと検証、`brief`、`assemble`・`to_rig`・`motion_report` の移植。**TS の `mech-logic.ts` が正**で、
    `tests/mech-logic.test.mjs` と同じ値になること（TS で作った結果を fixture にして Python と突き合わせる。艦船工廠の concept_briefs と同じやり方）。
-2. `validate_hardpoints` に socket を足す（§4）。既存の試験が変わらないこと。
-3. `pose()` と `renderRig()` の Python への移植（書き出しの sheet を backend で描くため）。層ごとの絵で描く。TS の pose の値を fixture にして合わせる。
-4. 生成の後段（背景を抜く → 節に分ける → 大きさを揃える）。**節に分ける方法は未評価**（mech-flow の D 案の評価が先）。
-5. **決めること**: (a) 戦車・ホバーを Rig に入れるか（脚 0 本を許す・車台の層）。今は設計図と sheet だけ。(b) 文明の `mech_prompt` を部品の文にどう使うか（§3 の案は motifs）。
+2. **実装済み** `validate_hardpoints` に socket を足した（§4・既存の試験は変えずに通る）。
+3. **実装済み** `pose()` と `renderRig()` の Python への移植（`mech_rig.py`・Pillow だけ。Chrome との差は試験 `test_mech_render.py` で測る）（書き出しの sheet を backend で描くため）。層ごとの絵で描く。TS の pose の値を fixture にして合わせる。
+4. 生成の後段（背景を抜く → 節に分ける → 大きさを揃える）。背景は既存の後処理（`alpha_intent: required`）、節への分割は **仮の方法**（切り詰めた絵を縦に節の高さの比で分ける。`mech_outputs.split_part`）。**実モデルの絵での評価は未**（mech-flow の D 案の評価が先）。
+5. **決めたこと（司令塔・実装済み）**: (a) 戦車・ホバー（脚 0 本）は Rig に入れない（`compatible: false`・書き出しから `rig.json` を外し、設計図・部品・sheet だけ）。(b) 部品の文は `motifs`、`mech_prompt` は全体の参照画と基準画（brief が別に返す）。(c) 部品の絵は canvas 512・縮尺 0.6 のまま。(d) `recipe_table` は `default` の 1 行のまま。
+   旧い書き方（参考）: (a) 戦車・ホバーを Rig に入れるか。(b) 文明の `mech_prompt` を部品の文にどう使うか。
    (c) 部品の絵の大きさ（今の目録は canvas 512・縮尺 0.6 を前提にした値。実モデルの出力に合わせて直す）。(d) `recipe_table` の中身（評価の後）。
 6. 目録の継ぎ手の位置は**見本の絵に合わせた仮の値**。実モデルの絵では合わないので、初期値の出し方（重なりの帯から推定・mech-flow §2）を評価する。
 
@@ -233,4 +251,14 @@ localStorage を使わない、320 px で横にはみ出さない、押す的は
   戦車・ホバー、動きの目安。
 - `scripts/mech_workshop_ui_e2e.mjs`（Chrome・backend は page.route の模擬・別ポート）: 1280（二脚）と 320（四脚）で通し、390 の英語・ダーク（戦車 → 二脚）、口の無いサーバー。
 - `node frontend/build.mjs --check`（型・辞書・成果物）、`node frontend/i18n-tool.cjs missing`。
-- NOT TESTED: 実モデルでの部品の生成と質、実 backend との結合、ControlDeck の埋め込み（RPC）での動作、iPhone の実機、スクリーンリーダーでの読み上げ。
+- backend（2026-12-14）: `tests/test_mech.py`（TS の fixture `tests/fixtures/mech/logic.json` との突き合わせ・目録・指示文・socket・設計図・CLI・契約）、`tests/test_mech_render.py`（Chrome が描いた基準 `tests/fixtures/mech/render/` との画素の差）、
+  `tests/test_mech_api.py`（口 3 つの同一性・fake worker での生成 → 在庫 → 継ぎ手の保存 → 組み立て → 書き出し）。fixture は `node scripts/mech_fixture.mjs`、基準画像は `CHROME_BIN=/usr/bin/google-chrome node scripts/mech_render_fixture.mjs` で作り直す（TS を変えたら作り直す。古くなると試験が落ちる）。
+- `scripts/mech_workshop_live_e2e.mjs`（画面 → 本物の backend → 偽の生成器）: 部品の生成・継ぎ手の保存・組み立て・動き・書き出しを 1280 px と 320 px で通す。
+- NOT TESTED: 実モデルでの部品の生成と質（節への分割は仮）、ControlDeck の埋め込み（RPC）での動作（Host stub の WebSocket のみ）、iPhone の実機、スクリーンリーダーでの読み上げ。
+
+## 12. backend の実装メモ（2026-12-14）
+
+- Python の assemble / to_rig / motion_report / pose は TS の写しで、同じ fixture で突き合わせる（座標は 0.011 px 以内・pose は 1e-9）。描画（renderRig）は Pillow で、Chrome とは縁の補間が違う（試験は差の平均 2.0 / 255 未満・大きな差の画素 1.5 % 未満）。
+- hardpoints の検証は艦船工廠と同じ関数（`starship.validate_hardpoints`）に socket を足した。socket の `arc` は無ければ補わない（制限なし = 360 の意味）。既存の 7 種の既定は変えていない。
+- 部品の登録は job の外（最初の `part.get`）で 1 回。節への分割は仮（§10 の 4）。実モデルの絵で評価してから置き換える。`recipe_table` の `sheet` / `reference` の組は文を作るだけで、部品シートの分解・参照編集はまだ繋いでいない。
+- 戦車・ホバーの sheet は、Rig に無い車台を各コマの奥に描き足す（画面と同じ）。`rig.json` と `layers/` は出さない。

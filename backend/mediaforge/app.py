@@ -147,7 +147,8 @@ from .sprite_recipes import SpriteRecipeError, run_animate, run_generate, run_va
 from .sam3_server import Sam3Server
 from .sprite_mask import MaskError
 from . import sprite_model
-from . import starship
+from . import mech, starship
+from . import mech_outputs
 from .starship_outputs import export_items as starship_export, load_hardpoints as starship_load_hardpoints, save_hardpoints as starship_save_hardpoints
 from . import sprite_runtime
 from .sprite_workspace import SpriteWorkspace, SpriteWorkspaceError
@@ -3459,6 +3460,187 @@ def create_app(
         await authorize_host(request)
         return await run_starship_export(await request.json())
 
+    # ── メカ工房（docs/design-mech-workshop.md）。画面 /api/v1/mech/*・agent /addon/v1/agent/mech/*・RPC mech.* は同じ本体 ──
+    def mech_http(exc: mech.MechError) -> HTTPException:
+        status = 404 if exc.code in {"part_not_found", "asset_not_found"} else 422
+        return HTTPException(status_code=status, detail={"code": exc.code, "message": str(exc)[:300]})
+
+    def mech_input(payload: object) -> dict[str, Any]:
+        value = payload.get("input", payload) if isinstance(payload, dict) else None
+        if isinstance(payload, dict):
+            reject_host_paths(payload)
+        if not isinstance(value, dict):
+            raise HTTPException(status_code=422, detail={"code": "invalid_mech_request"})
+        return value
+
+    async def mech_call(function: Callable[[], Any]) -> Any:
+        try:
+            return await asyncio.to_thread(function)
+        except mech.MechError as exc:
+            raise mech_http(exc) from exc
+        except PixelArtError as exc:
+            raise HTTPException(status_code=422, detail={"code": exc.code}) from exc
+
+    def run_mech_catalog() -> dict[str, Any]:
+        try:
+            return mech.catalog()
+        except mech.MechError as exc:
+            raise mech_http(exc) from exc
+
+    async def run_mech_brief(payload: object) -> dict[str, Any]:
+        try:
+            value = mech.parse_request(mech.BriefRequest, mech_input(payload))
+            return mech.brief(value.civilization, value.template, value.extra)
+        except mech.MechError as exc:
+            raise mech_http(exc) from exc
+
+    async def run_mech_parts(payload: object, identity: HostIdentity | None, wait: bool = True) -> dict[str, Any]:
+        """部品を image.generate の job として 1 部品 1 件で投入する。画面は投入だけして job の列を返す。
+        agent（identity あり）は generate/batch と同じく Host の lease 付きで 1 件ずつ終わりまで待ち、できた部品の記録まで返す。"""
+        try:
+            value = mech.parse_request(mech.PartsRequest, mech_input(payload))
+            batch_id = f"mech_{uuid.uuid4().hex}"
+            pieces = mech.part_requests(value.civilization, [item.model_dump() for item in value.items], value.seed, value.extra, value.model_id, batch_id=batch_id)
+        except mech.MechError as exc:
+            raise mech_http(exc) from exc
+        jobs: list[dict[str, Any]] = []
+        async with manager.keep_worker_warm():
+            for piece in pieces:
+                entry: dict[str, Any] = {"part_id": piece.part_id, "template": piece.template, "index": piece.index, "seed": piece.seed}
+                try:
+                    if identity is not None:
+                        job = await submit_hosted(piece.request, identity, workload_class="agent-interactive" if wait else "interactive")
+                        if not wait:  # 埋め込みの画面（/ws）: 投入だけして返す。進みは jobs.get
+                            entry.update(job_id=job["id"], status=job.get("status", "queued"))
+                            jobs.append(entry)
+                            continue
+                        terminal = await wait_for_terminal(job["id"], timeout=resolved.worker_timeout_sec + 60.0)
+                        await manager.wait_cleanup(job["id"])
+                        entry.update(job_id=terminal["id"], status=terminal["status"], asset_ids=terminal.get("asset_ids") or [])
+                        if terminal["status"] != "succeeded":
+                            entry["error"] = {"code": str((terminal.get("error") or {}).get("code") or "media_job_failed")}
+                        else:
+                            record = await mech_call(lambda part_id=piece.part_id: mech_outputs.load_part(store, part_id))
+                            entry.update(state=record["state"], segments=[{"id": s["id"], "asset_id": s["asset_id"]} for s in record["segments"]])
+                    else:
+                        require_model_runtime(piece.request)
+                        submitted = manager.submit(apply_asset_brief(piece.request))
+                        entry.update(job_id=submitted.id, status=submitted.status.value)
+                except HTTPException as exc:
+                    detail = exc.detail if isinstance(exc.detail, dict) else {}
+                    entry.update(job_id=None, status="failed", error={"code": str(detail.get("code") or "media_job_failed")})
+                except (AssetBriefError, ProfileResolutionError) as exc:
+                    entry.update(job_id=None, status="failed", error={"code": getattr(exc, "code", "invalid_job_request")})
+                except TimeoutError:
+                    entry.update(status="failed", error={"code": "job_cleanup_timeout"})
+                jobs.append(entry)
+        return {"batch_id": batch_id, "civilization": value.civilization, "jobs": jobs}
+
+    async def run_mech_part_get(part_id: object) -> dict[str, Any]:
+        if not isinstance(part_id, str) or not re.fullmatch(mech.PART_ID, part_id):
+            raise HTTPException(status_code=422, detail={"code": "invalid_mech_request", "message": "part_id is required"})
+        return await mech_call(lambda: mech_outputs.load_part(store, part_id))
+
+    async def run_mech_part_save(payload: object) -> dict[str, Any]:
+        try:
+            value = mech.parse_request(mech.PartSaveRequest, mech_input(payload))
+        except mech.MechError as exc:
+            raise mech_http(exc) from exc
+        segments = [item.model_dump() for item in value.segments]
+        return await mech_call(lambda: mech_outputs.save_part(store, value.part_id, segments))
+
+    async def run_mech_inventory(civilization: object, slot: object) -> dict[str, Any]:
+        for name, item in (("civilization", civilization), ("slot", slot)):
+            if item is not None and (not isinstance(item, str) or not re.fullmatch(mech.ID, item)):
+                raise HTTPException(status_code=422, detail={"code": "invalid_mech_request", "message": f"{name} must be an id"})
+        return await mech_call(lambda: mech_outputs.inventory(store, civilization or None, slot or None))
+
+    async def run_mech_assemble(payload: object) -> dict[str, Any]:
+        try:
+            value = mech.parse_request(mech.AssembleRequest, mech_input(payload))
+        except mech.MechError as exc:
+            raise mech_http(exc) from exc
+        return await mech_call(lambda: mech_outputs.assemble_blueprint(store, value.blueprint))
+
+    async def run_mech_export(payload: object) -> dict[str, Any]:
+        try:
+            value = mech.parse_request(mech.ExportRequest, mech_input(payload))
+        except mech.MechError as exc:
+            raise mech_http(exc) from exc
+        return await mech_call(lambda: mech_outputs.export_blueprint(store, value.blueprint, value.actions, value.sizes, value.formats))
+
+    async def mech_rpc(name: str, params: dict[str, Any], identity: HostIdentity) -> dict[str, Any]:
+        """埋め込みの画面（/ws の mech.<name>）。引数と応答は HTTP と同じ（同じ run_mech_* を呼ぶ）。"""
+        if name == "catalog":
+            return run_mech_catalog()
+        if name == "brief":
+            return await run_mech_brief(params)
+        if name == "parts":
+            return await run_mech_parts(params, identity, wait=False)
+        if name == "part.get":
+            return await run_mech_part_get(params.get("part_id"))
+        if name == "part":
+            return await run_mech_part_save(params)
+        if name == "inventory":
+            return await run_mech_inventory(params.get("civilization"), params.get("slot"))
+        if name == "assemble":
+            return await run_mech_assemble(params)
+        if name == "export":
+            return await run_mech_export(params)
+        raise ValueError("mech method is not supported")
+
+    @app.get("/api/v1/mech/catalog")
+    async def api_mech_catalog() -> dict[str, Any]:
+        return run_mech_catalog()
+
+    @app.post("/api/v1/mech/brief")
+    async def api_mech_brief(request: Request) -> dict[str, Any]:
+        return await run_mech_brief(await request.json())
+
+    @app.post("/api/v1/mech/parts")
+    async def api_mech_parts(request: Request) -> dict[str, Any]:
+        return await run_mech_parts(await request.json(), None)
+
+    @app.get("/api/v1/mech/part")
+    async def api_mech_part_get(part_id: str | None = None) -> dict[str, Any]:
+        return await run_mech_part_get(part_id)
+
+    @app.post("/api/v1/mech/part")
+    async def api_mech_part_save(request: Request) -> dict[str, Any]:
+        return await run_mech_part_save(await request.json())
+
+    @app.get("/api/v1/mech/inventory")
+    async def api_mech_inventory(civilization: str | None = None, slot: str | None = None) -> dict[str, Any]:
+        return await run_mech_inventory(civilization, slot)
+
+    @app.post("/api/v1/mech/assemble")
+    async def api_mech_assemble(request: Request) -> dict[str, Any]:
+        return await run_mech_assemble(await request.json())
+
+    @app.post("/api/v1/mech/export")
+    async def api_mech_export(request: Request) -> dict[str, Any]:
+        return await run_mech_export(await request.json())
+
+    @app.post("/addon/v1/agent/mech/catalog")
+    async def agent_mech_catalog(request: Request) -> dict[str, Any]:
+        await authorize_host(request)
+        return run_mech_catalog()
+
+    @app.post("/addon/v1/agent/mech/parts")
+    async def agent_mech_parts(request: Request) -> dict[str, Any]:
+        identity = await authorize_host(request)
+        return await run_mech_parts(await request.json(), identity)
+
+    @app.post("/addon/v1/agent/mech/assemble")
+    async def agent_mech_assemble(request: Request) -> dict[str, Any]:
+        await authorize_host(request)
+        return await run_mech_assemble(await request.json())
+
+    @app.post("/addon/v1/agent/mech/export")
+    async def agent_mech_export(request: Request) -> dict[str, Any]:
+        await authorize_host(request)
+        return await run_mech_export(await request.json())
+
     @app.get("/api/v1/sprite/runtime")
     async def api_sprite_runtime() -> dict[str, Any]:
         """Node・SpriteKiln の入っている状態（ready / installing / failed / missing）。"""
@@ -4015,6 +4197,8 @@ def create_app(
                         # Keep receiving so disconnect can cancel preparation.
                         # Only this new bounded operation is dispatched async.
                         continue
+                    elif method.startswith("mech."):
+                        result = await mech_rpc(method.removeprefix("mech."), params, identity)
                     elif method.startswith("starship."):
                         result = await starship_rpc(method.removeprefix("starship."), params, identity)
                     elif method.startswith("sprites."):

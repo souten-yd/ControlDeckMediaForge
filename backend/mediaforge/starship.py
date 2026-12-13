@@ -388,12 +388,16 @@ Number = Annotated[float, Field(strict=True, allow_inf_nan=False)]
 
 class Point(_Strict):
     id: str = Field(pattern=r"^[A-Za-z0-9_-]{1,32}$")
-    kind: Literal["turret", "missile", "engine", "light", "bridge", "hangar", "shield"]
+    # "socket" はメカ工房の継ぎ手（設計書 design-mech-workshop §4）。艦の画面は出さないが、検証は同じ入れ物で行う（追加のみ）。
+    kind: Literal["turret", "missile", "engine", "light", "bridge", "hangar", "shield", "socket"]
     x: Number
     y: Number
     angle: Number = 0
     size: Number = Field(default=16, ge=1, le=512)
     arc: Number | None = Field(default=None, ge=0, le=360)
+    role: Literal["plug", "socket"] | None = None
+    accepts: list[Annotated[str, Field(pattern=r"^[a-z][a-z0-9_.]{0,63}$")]] | None = Field(default=None, min_length=1, max_length=16)
+    layer: Literal["over", "under"] | None = None
 
 
 class Hardpoints(_Strict):
@@ -433,20 +437,37 @@ def validate_hardpoints(doc: Any, width: int, height: int) -> dict[str, Any]:
         raise StarshipError("hardpoint_out_of_image", "bow is outside the image")
     seen: set[str] = set()
     points: list[dict[str, Any]] = []
+    plugs = 0
     for point in value.points:
         if point.id in seen:
             raise StarshipError("duplicate_hardpoint_id", point.id)
         seen.add(point.id)
         if not inside(point.x, point.y):
             raise StarshipError("hardpoint_out_of_image", f"{point.id} is outside the image")
-        if point.arc is not None and point.kind not in ARC_KINDS:
-            raise StarshipError("invalid_hardpoints", f"arc is only for {' and '.join(ARC_KINDS)} ({point.id})")
+        if point.arc is not None and point.kind not in ARC_KINDS and point.kind != "socket":
+            raise StarshipError("invalid_hardpoints", f"arc is only for {' and '.join(ARC_KINDS)} and socket ({point.id})")
+        if point.kind == "socket":
+            if point.role is None:
+                raise StarshipError("invalid_hardpoints", f"a socket needs role plug or socket ({point.id})")
+            plugs += point.role == "plug"
+            if plugs > 1:
+                raise StarshipError("invalid_hardpoints", f"at most one plug per image ({point.id})")
+        elif point.role is not None or point.accepts is not None or point.layer is not None:
+            raise StarshipError("invalid_hardpoints", f"role, accepts and layer are only for kind socket ({point.id})")
         entry: dict[str, Any] = {
             "id": point.id, "kind": point.kind, "x": _num(point.x), "y": _num(point.y),
             "angle": int(math.floor(point.angle + 0.5)) % 360, "size": _num(point.size),
         }
         if point.kind in ARC_KINDS:
             entry["arc"] = _num(360 if point.arc is None else point.arc)
+        if point.kind == "socket":
+            entry["role"] = point.role
+            if point.arc is not None:
+                entry["arc"] = _num(point.arc)
+            if point.accepts is not None:
+                entry["accepts"] = list(point.accepts)
+            if point.layer is not None:
+                entry["layer"] = point.layer
         points.append(entry)
     return {"version": 1, "width": width, "height": height,
             "bow": [_num(value.bow[0]), _num(value.bow[1])], "points": points}

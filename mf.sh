@@ -649,6 +649,7 @@ Usage:
   ./mf.sh bundle build <version> <output-dir>
   ./mf.sh sprite postprocess|model|grid|palettes ...   (pixel-art post-processing, no GPU; --help)
   ./mf.sh starship catalog|brief|hardpoints validate ...   (starship catalog and hardpoints, no GPU; --help)
+  ./mf.sh mech catalog|brief|blueprint validate|rig ...   (mech workshop catalog, blueprint and rig, no GPU; --help)
   ./mf.sh test
   ./mf.sh tests run|report|failures|catalog ...   (test harness: ledger, cordon; see testharness.toml)
 EOF
@@ -681,6 +682,12 @@ main() {
       shift
       [ -x "$VENV/bin/python" ] || die "先に ./mf.sh test などで .venv を作ってください"
       PYTHONPATH="$REPO_ROOT/backend${PYTHONPATH:+:$PYTHONPATH}" exec "$VENV/bin/python" -m mediaforge.starship_cli "$@"
+      ;;
+    # メカ工房の決定論の部分（目録・指示文・設計図の検証・関節設定）。生成は MCP の media.mech.parts / 画面から。
+    mech)
+      shift
+      [ -x "$VENV/bin/python" ] || die "先に ./mf.sh test などで .venv を作ってください"
+      PYTHONPATH="$REPO_ROOT/backend${PYTHONPATH:+:$PYTHONPATH}" exec "$VENV/bin/python" -m mediaforge.mech_cli "$@"
       ;;
     test) [ "$#" -eq 1 ] || die "test takes no arguments"; export_cache_paths yes; ensure_env "$VENV" "$REPO_ROOT/requirements.txt" "core"; "$VENV/bin/python" -m pytest ;;
     env)

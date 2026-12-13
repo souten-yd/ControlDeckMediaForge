@@ -1,0 +1,447 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://media-forge.local/schemas/mech-assemble-request.json",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "blueprint"
+  ],
+  "properties": {
+    "blueprint": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "version",
+        "civilization",
+        "frame",
+        "mounts",
+        "motion"
+      ],
+      "properties": {
+        "version": {
+          "const": 1
+        },
+        "id": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9_-]{1,64}$",
+          "description": "Set by Media Forge when the blueprint is saved; send it back to keep one blueprint."
+        },
+        "name": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "civilization": {
+          "enum": [
+            "imperial",
+            "federation",
+            "dictatorship",
+            "advanced",
+            "bio",
+            "precursor",
+            "pirate",
+            "machine",
+            "frontier",
+            "corporate",
+            "far_future",
+            "ancient_colossus",
+            "clockwork",
+            "crystalline",
+            "hive",
+            "abyssal",
+            "mycelial",
+            "verdant"
+          ]
+        },
+        "frame": {
+          "enum": [
+            "biped",
+            "reverse",
+            "quad",
+            "tank",
+            "hover"
+          ],
+          "description": "biped, reverse (reverse-jointed legs) and quad (four legs) can be animated. tank and hover (no legs) are exported as blueprint, parts and sheet frames, but without rig.json."
+        },
+        "mounts": {
+          "type": "object",
+          "description": "Part per mount of the frame (mirrored limbs follow their source). A mount that is left out is empty. The mounts of each frame are in media.mech.catalog frames[].mounts.",
+          "additionalProperties": false,
+          "properties": {
+            "arm": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "part"
+              ],
+              "properties": {
+                "part": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "pattern": "^[A-Za-z0-9_-]{1,64}$",
+                  "description": "part_id from media.mech.parts, or null for no part."
+                },
+                "angle": {
+                  "type": "number",
+                  "minimum": -360,
+                  "maximum": 360,
+                  "description": "Degrees added to the joint angle at the mount."
+                },
+                "scale": {
+                  "type": "number",
+                  "exclusiveMinimum": 0,
+                  "maximum": 4
+                },
+                "behind": {
+                  "type": "boolean",
+                  "description": "Draw a limb behind the body."
+                },
+                "z": {
+                  "type": "number",
+                  "minimum": -1000,
+                  "maximum": 1000,
+                  "description": "Draw order override."
+                }
+              }
+            },
+            "back": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "part"
+              ],
+              "properties": {
+                "part": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "pattern": "^[A-Za-z0-9_-]{1,64}$",
+                  "description": "part_id from media.mech.parts, or null for no part."
+                },
+                "angle": {
+                  "type": "number",
+                  "minimum": -360,
+                  "maximum": 360,
+                  "description": "Degrees added to the joint angle at the mount."
+                },
+                "scale": {
+                  "type": "number",
+                  "exclusiveMinimum": 0,
+                  "maximum": 4
+                },
+                "behind": {
+                  "type": "boolean",
+                  "description": "Draw a limb behind the body."
+                },
+                "z": {
+                  "type": "number",
+                  "minimum": -1000,
+                  "maximum": 1000,
+                  "description": "Draw order override."
+                }
+              }
+            },
+            "bio": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "part"
+              ],
+              "properties": {
+                "part": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "pattern": "^[A-Za-z0-9_-]{1,64}$",
+                  "description": "part_id from media.mech.parts, or null for no part."
+                },
+                "angle": {
+                  "type": "number",
+                  "minimum": -360,
+                  "maximum": 360,
+                  "description": "Degrees added to the joint angle at the mount."
+                },
+                "scale": {
+                  "type": "number",
+                  "exclusiveMinimum": 0,
+                  "maximum": 4
+                },
+                "behind": {
+                  "type": "boolean",
+                  "description": "Draw a limb behind the body."
+                },
+                "z": {
+                  "type": "number",
+                  "minimum": -1000,
+                  "maximum": 1000,
+                  "description": "Draw order override."
+                }
+              }
+            },
+            "head": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "part"
+              ],
+              "properties": {
+                "part": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "pattern": "^[A-Za-z0-9_-]{1,64}$",
+                  "description": "part_id from media.mech.parts, or null for no part."
+                },
+                "angle": {
+                  "type": "number",
+                  "minimum": -360,
+                  "maximum": 360,
+                  "description": "Degrees added to the joint angle at the mount."
+                },
+                "scale": {
+                  "type": "number",
+                  "exclusiveMinimum": 0,
+                  "maximum": 4
+                },
+                "behind": {
+                  "type": "boolean",
+                  "description": "Draw a limb behind the body."
+                },
+                "z": {
+                  "type": "number",
+                  "minimum": -1000,
+                  "maximum": 1000,
+                  "description": "Draw order override."
+                }
+              }
+            },
+            "leg": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "part"
+              ],
+              "properties": {
+                "part": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "pattern": "^[A-Za-z0-9_-]{1,64}$",
+                  "description": "part_id from media.mech.parts, or null for no part."
+                },
+                "angle": {
+                  "type": "number",
+                  "minimum": -360,
+                  "maximum": 360,
+                  "description": "Degrees added to the joint angle at the mount."
+                },
+                "scale": {
+                  "type": "number",
+                  "exclusiveMinimum": 0,
+                  "maximum": 4
+                },
+                "behind": {
+                  "type": "boolean",
+                  "description": "Draw a limb behind the body."
+                },
+                "z": {
+                  "type": "number",
+                  "minimum": -1000,
+                  "maximum": 1000,
+                  "description": "Draw order override."
+                }
+              }
+            },
+            "special": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "part"
+              ],
+              "properties": {
+                "part": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "pattern": "^[A-Za-z0-9_-]{1,64}$",
+                  "description": "part_id from media.mech.parts, or null for no part."
+                },
+                "angle": {
+                  "type": "number",
+                  "minimum": -360,
+                  "maximum": 360,
+                  "description": "Degrees added to the joint angle at the mount."
+                },
+                "scale": {
+                  "type": "number",
+                  "exclusiveMinimum": 0,
+                  "maximum": 4
+                },
+                "behind": {
+                  "type": "boolean",
+                  "description": "Draw a limb behind the body."
+                },
+                "z": {
+                  "type": "number",
+                  "minimum": -1000,
+                  "maximum": 1000,
+                  "description": "Draw order override."
+                }
+              }
+            },
+            "torso": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "part"
+              ],
+              "properties": {
+                "part": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "pattern": "^[A-Za-z0-9_-]{1,64}$",
+                  "description": "part_id from media.mech.parts, or null for no part."
+                },
+                "angle": {
+                  "type": "number",
+                  "minimum": -360,
+                  "maximum": 360,
+                  "description": "Degrees added to the joint angle at the mount."
+                },
+                "scale": {
+                  "type": "number",
+                  "exclusiveMinimum": 0,
+                  "maximum": 4
+                },
+                "behind": {
+                  "type": "boolean",
+                  "description": "Draw a limb behind the body."
+                },
+                "z": {
+                  "type": "number",
+                  "minimum": -1000,
+                  "maximum": 1000,
+                  "description": "Draw order override."
+                }
+              }
+            },
+            "turret": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "part"
+              ],
+              "properties": {
+                "part": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "pattern": "^[A-Za-z0-9_-]{1,64}$",
+                  "description": "part_id from media.mech.parts, or null for no part."
+                },
+                "angle": {
+                  "type": "number",
+                  "minimum": -360,
+                  "maximum": 360,
+                  "description": "Degrees added to the joint angle at the mount."
+                },
+                "scale": {
+                  "type": "number",
+                  "exclusiveMinimum": 0,
+                  "maximum": 4
+                },
+                "behind": {
+                  "type": "boolean",
+                  "description": "Draw a limb behind the body."
+                },
+                "z": {
+                  "type": "number",
+                  "minimum": -1000,
+                  "maximum": 1000,
+                  "description": "Draw order override."
+                }
+              }
+            },
+            "weapon": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "part"
+              ],
+              "properties": {
+                "part": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "pattern": "^[A-Za-z0-9_-]{1,64}$",
+                  "description": "part_id from media.mech.parts, or null for no part."
+                },
+                "angle": {
+                  "type": "number",
+                  "minimum": -360,
+                  "maximum": 360,
+                  "description": "Degrees added to the joint angle at the mount."
+                },
+                "scale": {
+                  "type": "number",
+                  "exclusiveMinimum": 0,
+                  "maximum": 4
+                },
+                "behind": {
+                  "type": "boolean",
+                  "description": "Draw a limb behind the body."
+                },
+                "z": {
+                  "type": "number",
+                  "minimum": -1000,
+                  "maximum": 1000,
+                  "description": "Draw order override."
+                }
+              }
+            }
+          }
+        },
+        "motion": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "step",
+            "lift",
+            "joint"
+          ],
+          "properties": {
+            "step": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 64,
+              "description": "Stride per frame in px."
+            },
+            "lift": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 512,
+              "description": "How high a foot is lifted in px."
+            },
+            "joint": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 80,
+              "description": "Joint thickness in px."
+            }
+          }
+        }
+      }
+    }
+  },
+  "description": "Join parts into a machine: check the blueprint, place every part on its joint, save it, and return the normalized blueprint (with its id), a Rig v1 'rig' when the machine can be animated (two or four legs), and problems (missing, not_ready, rejected, outside, uneven_feet, segments, legs). Nothing is drawn by a model. Next call media.mech.export for the sprite sheets."
+}

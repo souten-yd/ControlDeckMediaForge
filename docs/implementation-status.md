@@ -1,5 +1,20 @@
 # Media Forge implementation status
 
+## 2026-12-14 メカ工房の backend（ux1/mech-workshop）
+
+実装: `backend/mediaforge/mech.py`（目録の検証・brief・設計図・assemble・to_rig・motion_report・生成の要求）、`mech_rig.py`（pose・renderRig・parseRig の移植）、`mech_outputs.py`（描画・節への分割・部品の保存と在庫・設計図の保存・書き出し）、`mech_cli.py`。
+口: HTTP `/api/v1/mech/{catalog,brief,parts,part,inventory,assemble,export}`、RPC `mech.*`（`mech.part.get`）、agent `/addon/v1/agent/mech/{catalog,parts,assemble,export}`（道具 `media.mech.*`・`schemas/mech-*-request.json`）、`./mf.sh mech catalog|brief|blueprint validate|rig`。
+`starship.validate_hardpoints` に kind `socket`（role・accepts・layer・arc）を足した。`store` に素材の検索 `provenance_by_operation` と job の引き当て `job_by_constraint` を足した（新しい台帳は無い）。
+
+実測:
+- `./mf.sh tests run --suite backend` → 全 2825: 合格 2796・失敗 0・飛ばし 29・揺れ 0。判定は不合格だが理由は期限切れの隔離 #32（backend 1 件）・#33（node 1 件）だけ。新規の試験: test_mech.py 66（parametrize 込み）・test_mech_render.py 10・test_mech_api.py 12。
+- `./mf.sh tests run --suite node` → 全 41: 合格 40・失敗 1（#33 の model-animation）。`node --test tests/mech-logic.test.mjs tests/game2d-rig.test.mjs tests/starship-logic.test.mjs tests/game2d-logic.test.mjs` → 33 合格。`node frontend/build.mjs --check` 合格（frontend は変更なし）。
+- `scripts/mech_workshop_ui_e2e.mjs`（模擬）→ 合格 158・不合格 0。`scripts/mech_workshop_live_e2e.mjs`（本物の backend + 偽の生成器）→ 合格 24・不合格 0。
+- Python と Chrome の描画の差（実測）: 平均 0.4〜1.1 / 255、大きな差の画素 0.4〜0.7 %（3 本: 二脚 walkAttack・四脚 walk・ホバー walk）。
+
+NOT TESTED: 実モデルでの部品の生成と、背景抜き・節への分割の質（分割は仮の方法）、ControlDeck の埋め込み（RPC）の実機、`recipe_table` の sheet / reference の組の生成。9130 の本番・本番の data には触っていない。
+
+
 ## 2026-12-14 メカ工房の画面の試作と契約（ux1/mech-workshop）
 
 - 設計は `docs/design-mech-workshop.md`。部品の目録 `creative/parts.json`（枠 9・系統 6・型 5・部品の型 66）、継ぎ手（hardpoints v1 に kind `socket` を追加）、設計図 v1、関節設定 v1 への書き出し。backend の口（`/api/v1/mech/*`・`mech.*`・`media.mech.*`・`./mf.sh mech`）は**未実装**で、画面は模擬の応答で動かした。
