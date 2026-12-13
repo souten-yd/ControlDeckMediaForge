@@ -1,5 +1,18 @@
 # Media Forge implementation status
 
+## 2026-12-13 SF の原画とコマ比較（ux1/mech-motion）
+
+- 画面の「ゲーム素材（2D）」から工業機・混成機・異星機・岩殻生物・人物の 7 種の指示を、通常の画像の入力欄へ渡す。自動送信、モデル変更、元画像の再構築はしない。既存の 2D 素材の手順、API、推論経路に変更なし。
+- 別データで起動したローカルサーバーの /api/v1/capabilities で sprite.generate と image.single_reference_edit が available。/workspace-api/sprites/options と /workspace-api/sprites/list の POST は 200。CHROME_BIN=/usr/bin/google-chrome node scripts/mech_ui_e2e.mjs http://127.0.0.1:19148/ で幅 1280・320 の両方が OK。入力と下書き確認、寸法の不一致、ファイル名の順、重ね表示、差分、再生、PNG・JSON・HTML の保存と HTML の停止を確認した。
+- モデル単体の実測。Linux CPU、ソケット作成を拒否、保存済みの FLUX.2 [klein] 4B（4 ステップ、ガイダンス 1）で機体・生物 768 角 seed 312 と人物 512 角 seed 113。7 プリセットの文字列は推論に用いたものと一致。画像見本は目視して言語化した。モデルに見本を読み込ませていない。比較用に同じ 512 角・seed 113 の探索機と人物を Anima Turbo 1.1（8 ステップ、ガイダンス 1）と klein に渡した。Anima は指定した右向きに 2 例ともならなかった。少数例なのでモデルの優劣は確定していない。
+- 別の四脚機の原画から、同じ seed で真横と接地を個別に編集した。512 角の出力間で RGB のいずれかが 32/255 を超えて変化した画素はゼロ。ブラウザでも 390 幅で 0.00% と注意を確認。脚も向きも狙いどおり変わらず、この設定での自動歩行は不合格。比較と書き出しは利用者が選んだ絵だけを使う。
+- node frontend/build.mjs --check 成功。node --experimental-strip-types --test で 2D の試験が通過。全 Node 試験は手元の共有 node_modules に three が無く、別のローカル配置の three 0.186.0 を一時的に解決して 20 件合格。3D 固定版 0.185.1 での再検証は未実施。
+- 既存の SpriteKiln 試験は、未導入時に schema を読むケースと、導入時に未導入を模擬できないケースを確認した。前者に既存の前提条件を付け、後者ではデータディレクトリもテスト用の空の場所に切り替えた。0.4.0 導入状態で test_sprite_model.py と test_sprite_runtime.py は計 23 件成功。
+- NOT TESTED　ControlDeck 埋め込み、署名版への反映、画面から画像生成ジョブを送る通し試験、実機スマホ、GPU 速度、ゲーム内再生。モデルの追加・学習なし。
+
+- PNG 1 枚の画面で光源を指示し、工業機・異星機・混成機の 3 枚を各 16 コマ、6 fps に出力。先頭と元の RGB 差は全画素ゼロ。全 48 コマで発光指定範囲（クリックの丸めに 4 px の余裕）の外の RGB と全域の透明度が不変。透明な部分の保持は別途テスト画像でも確認。各 HTML の全コマの表示位置と JSON が一致した。発光以外の部位は動かない。
+- ./mf.sh test は最終全体実行で 2625 件成功・14 件スキップ・1 件失敗。Blender の test_registry_wait_does_not_publish_or_replace_runtime[False-repair] で .staging に残りがあった。変更なしで PYTEST_ADDOPTS=--lf の 1 件と test_blender_publication_lock の全 6 件が再実行で成功。先行の試験で発生した Blender の通知とアイドル判定の失敗もそれぞれ再実行で成功。全体の一括成功は未確認。
+
 ## 2026-12-10 JoyAI-Image-Edit-Plus 16B の組み込み（PR・branch feat/joyai-integrate）
 
 実機評価（2026-12-10・利用者の手元の評価ノート）の結果を MediaForge に入れた。設計は `docs/design-sprite-forge-diffusion.md` §3.1、使い方は `docs/game2d-howto.md`。

@@ -10,6 +10,8 @@ import {
   Row, Section, Select, setExpert, Stack, Switch, t, Tabs, TextArea, TextInput, ToggleChips, useExpert, useLocale,
   type JobView,
 } from "@forge/kit";
+import { ReviewFrames } from "./game2d-review";
+import { ConceptArt } from "./game2d-concept";
 import { game2dClient, game2dUsable } from "./game2d-client";
 import {
   actionsFor, directionKeys, fpsToMs, frameAt, integerScale, moveFrame, parsePalette, playable, presetActions, requestProblem, uniformFps,
@@ -725,6 +727,8 @@ export function Game2dStudio() {
   const picking = studio.use((state) => state.picking);
   const open = ui.use((state) => state.game2dOpen);
   const usable = game2dUsable();
+  const [review, setReview] = useState(false);
+  const [concept, setConcept] = useState(false);
   const [tick, setTick] = useState(0);
   const refreshing = useRef(false);
 
@@ -788,6 +792,12 @@ export function Game2dStudio() {
   return (
     <div className="fk-stack g2d" data-gap="5" data-g2d={onProject ? "project" : "form"} data-g2d-demo={client.demo ? "true" : undefined}>
       {client.demo && <Notice tone="info"><span data-g2d-demo-note>{t("game2d.demo.note")}</span></Notice>}
+      {!onProject && <Row wrap>
+        <Button data-concept-open aria-expanded={concept} onClick={() => setConcept(!concept)}>{t("mech.concept")}</Button>
+        <Button data-review-open aria-expanded={review} onClick={() => setReview(!review)}>{t("mech.review")}</Button>
+      </Row>}
+      {!onProject && review && <ReviewFrames />}
+      {!onProject && concept && <ConceptArt />}
       <Steps current={current} reach={reach} onGo={go} />
       {onProject
         ? <ProjectScreen client={client} options={options} project={project} />

@@ -1,0 +1,193 @@
+import { useEffect, useRef, useState } from "react";
+import { Button, Card, Chips, Field, Notice, Row, Stack, Switch, t } from "@forge/kit";
+
+import { LightEditor, lightSheet, LIGHT_FRAMES, type Lamp } from "./game2d-lights";
+import { frameDifference } from "./game2d-difference.ts";
+
+type Strip = { changes: number[]; sheet: HTMLCanvasElement; columns: number; width: number; height: number; names: string[] };
+const MAX_FRAMES = 16;
+const MAX_SIDE = 1024;
+
+// Accept a bounded sequence of equal-sized PNGs. No resize, palette conversion or server upload.
+async function readStrip(files: File[]): Promise<Strip> {
+  if (files.length < 1 || files.length > MAX_FRAMES) throw Error("count");
+  const names: string[] = [];
+  const sheet = document.createElement("canvas");
+  const columns = Math.ceil(Math.sqrt(files.length));
+  const ctx = sheet.getContext("2d", { willReadFrequently: true })!;
+  let width = 0, height = 0;
+  for (const file of files.sort((a, b) => a.name.localeCompare(b.name, "en", { numeric: true }))) {
+    if (file.size > 8 * 1024 * 1024) throw Error("file");
+    const header = new DataView(await file.slice(0, 24).arrayBuffer());
+    if (header.getUint32(0) !== 0x89504e47 || header.getUint32(4) !== 0x0d0a1a0a ||
+        header.getUint32(12) !== 0x49484452) throw Error("png");
+    const w = header.getUint32(16), h = header.getUint32(20);
+    if (!w || !h || w > MAX_SIDE || h > MAX_SIDE) throw Error("size");
+    if (!names.length) {
+      width = w;
+      height = h;
+      sheet.width = w * columns;
+      sheet.height = h * Math.ceil(files.length / columns);
+    } else if (w !== width || h !== height) throw Error("mismatch");
+    const image = await createImageBitmap(file);
+    try {
+      if (image.width !== w || image.height !== h) throw Error("orientation");
+      ctx.drawImage(image, names.length % columns * w, Math.floor(names.length / columns) * h);
+    } finally {
+      image.close();
+    }
+    names.push(file.name);
+  }
+  return analyze(sheet, columns, width, height, names);
+}
+
+function analyze(sheet: HTMLCanvasElement, columns: number, width: number, height: number, names: string[]): Strip {
+  const ctx = sheet.getContext("2d", { willReadFrequently: true })!;
+  // Compare each adjacent pair once, including the wrap back to frame zero.
+  const read = (i: number) => ctx.getImageData(i % columns * width, Math.floor(i / columns) * height, width, height).data;
+  let last = read(names.length - 1);
+  const changes = names.map((_, i) => {
+    const current = read(i);
+    const ratio = frameDifference(last, current);
+    last = current;
+    return ratio;
+  });
+  return { sheet, columns, width, height, names, changes };
+}
+
+// Standalone flipbook. Only generated numeric geometry and PNG pixels go into HTML.
+// In particular, neither local filenames nor user-entered text are executable markup.
+function flipbook(strip: Strip, fps: number): string {
+  const { width, height, columns, sheet, names } = strip;
+  const frames = names.map((_, i) => {
+    const x = -(i % columns) * 100 / columns;
+    const y = -Math.floor(i / columns) * 100 * height / sheet.height;
+    return `${100 * i / names.length}%{transform:translate(${x}%,${y}%)}`;
+  });
+  return `<!doctype html><html lang="en"><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>MediaForge · Motion</title><style>
+body{color:#ecf1fe;background:#111724;font:16px system-ui;margin:3vh auto;width:min(94vw,${width}px)}
+main{aspect-ratio:${width}/${height};overflow:hidden;background:#252d3c;margin-top:12px}
+img{display:block;width:${columns * 100}%;animation:play ${names.length / fps}s steps(1,end) infinite}
+@keyframes play{${frames.join("")}100%{transform:translate(0,0)}}
+input:checked~main img{animation-play-state:paused}
+</style><input id="hold" type="checkbox"><label for="hold">Pause · ${fps} fps</label>
+<main><img alt="Animation" src="${sheet.toDataURL()}"></main></html>`;
+}
+
+type Format = "png" | "json" | "html";
+
+function download(strip: Strip, fps: number, format: Format) {
+  const { sheet, width, height, columns, names } = strip;
+  const frames = names.map((name, i) => ({
+    name, x: i % columns * width, y: Math.floor(i / columns) * height, width, height,
+  }));
+  const link = document.createElement("a");
+  link.download = "motion." + format;
+  let data: Blob;
+  if (format === "png") {
+    link.href = sheet.toDataURL();
+    link.click();
+    return;
+  }
+  if (format === "json") {
+    data = new Blob([JSON.stringify({ image: "motion.png", fps, frames }, null, 2)], { type: "application/json" });
+  } else {
+    data = new Blob([flipbook(strip, fps)], { type: "text/html;charset=utf-8" });
+  }
+  const url = URL.createObjectURL(data);
+  link.href = url;
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(url), 30000);
+}
+
+function ReviewPlayer({ strip, idle = false }: { strip: Strip; idle?: boolean }) {
+  const { sheet, width, height, names, columns } = strip;
+  const canvas = useRef<HTMLCanvasElement>(null);
+  const [playing, setPlaying] = useState(idle);
+  const [overlay, setOverlay] = useState(false);
+  const [fps, setFps] = useState(6);
+  const [index, setIndex] = useState(idle ? 0 : 1);
+  useEffect(() => {
+    if (!playing) return;
+    const timer = setInterval(() => setIndex(i => (i + 1) % names.length), 1000 / fps);
+    return () => clearInterval(timer);
+  }, [playing, fps, names]);
+  useEffect(() => {
+    const ctx = canvas.current!.getContext("2d")!;
+    ctx.clearRect(0, 0, width, height);
+    ctx.drawImage(sheet, index % columns * width, Math.floor(index / columns) * height, width, height, 0, 0, width, height);
+    if (overlay && index !== 0) {
+      ctx.globalAlpha = 0.5;
+      ctx.drawImage(sheet, 0, 0, width, height, 0, 0, width, height);
+      ctx.globalAlpha = 1;
+    }
+  }, [index, overlay, sheet, columns, width, height]);
+  return (
+    <Stack>
+      <div className="g2d-stage" style={{ gridTemplateColumns: "minmax(0, 1fr)" }} data-review-frame={index}>
+        <canvas ref={canvas} aria-label={names[index]} width={width} height={height} style={{ maxWidth: "100%", maxHeight: "60dvh", objectFit: "contain" }} />
+      </div>
+      <span className="fk-hint" style={{overflowWrap: "anywhere"}}>{index + 1} / {names.length} · {names[index]}</span>
+      <span data-review-diff className="fk-hint">{t("mech.difference", { percent: (strip.changes[index] * 100).toFixed(2) })}</span>
+      {strip.changes.every(n => n === 0) && <Notice tone="warn"><span data-review-similar>{t("mech.similar")}</span></Notice>}
+      <Row wrap>
+        <Button data-review-play onClick={() => setPlaying(!playing)}>{playing ? t("game2d.editor.pause") : t("fk.play")}</Button>
+        <Button data-review-step onClick={() => { setPlaying(false); setIndex((index + 1) % names.length); }}>{t("mech.step")}</Button>
+        <Switch label={t("mech.overlay")} checked={overlay} onChange={setOverlay} />
+      </Row>
+      <Chips label={t("game2d.editor.speed")} value={fps} choices={[2, 6, 12, 24].map(value => ({value, label: value + " fps"}))} onChange={setFps} />
+      <Row wrap>
+        {(["png", "json", "html"] as const).map(ext =>
+          <Button key={ext} icon="download" data-review-save={ext} onClick={() => download(strip, fps, ext)}>{ext.toUpperCase()}</Button>)}
+      </Row>
+    </Stack>
+  );
+}
+
+export function ReviewFrames() {
+  const [strip, setStrip] = useState<Strip | null>(null);
+  const [idle, setIdle] = useState<Strip | null>(null);
+  function bake(lamps: Lamp[]) {
+    if (!strip) return;
+    try {
+      const sheet = lightSheet(strip.sheet, lamps);
+      const names = Array.from({ length: LIGHT_FRAMES }, (_, i) => "idle-" + String(i).padStart(2, "0") + ".png");
+      setIdle(analyze(sheet, 4, strip.width, strip.height, names));
+      setFailed(false);
+    } catch { setFailed(true); }
+  }
+  const [busy, setBusy] = useState(false);
+  const [failed, setFailed] = useState(false);
+  async function load(files: File[]) {
+    setBusy(true);
+    setFailed(false);
+    setStrip(null);
+    setIdle(null);
+    try { setStrip(await readStrip(files)); }
+    catch { setFailed(true); }
+    finally { setBusy(false); }
+  }
+  return <Card>
+    <Stack>
+      <Field label={t("mech.review")} htmlFor="review-files" hint={t("mech.files")}>
+        <input id="review-files" type="file" accept="image/png" multiple disabled={busy} style={{maxWidth: "100%"}}
+          onChange={event => {
+            const files = Array.from(event.target.files ?? []);
+            event.target.value = "";
+            if (files.length) void load(files);
+          }} />
+      </Field>
+      {failed && <Notice tone="warn"><span data-review-error>{t("mech.failed")}</span></Notice>}
+      {strip && strip.names.length > 1 && <ReviewPlayer strip={strip} />}
+      {strip && strip.names.length === 1 && <>
+        <div hidden={!!idle}><LightEditor source={strip.sheet} bake={bake} /></div>
+        {idle && <>
+          <Button onClick={() => setIdle(null)}>{t("mech.adjust")}</Button>
+          <ReviewPlayer strip={idle} idle />
+        </>}
+      </>}
+    </Stack>
+  </Card>;
+}
