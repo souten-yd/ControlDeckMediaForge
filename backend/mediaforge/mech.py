@@ -584,6 +584,8 @@ def validate_blueprint(value: Any) -> tuple[dict[str, Any], dict[str, Any]]:
     for mount_id in own:
         item = model.mounts.get(mount_id)
         mounts[mount_id] = {"part": None} if item is None else item.model_dump(mode="json", exclude_none=True)
+        # An empty mount still needs its required part key in exported blueprints.
+        mounts[mount_id].setdefault("part", None)
     out: dict[str, Any] = {"version": 1, "id": model.id, "name": model.name, "civilization": model.civilization, "frame": frame["id"],
                            "mounts": mounts, "motion": model.motion.model_dump(mode="json")}
     if out["id"] is None:

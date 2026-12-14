@@ -488,3 +488,13 @@ def test_the_manifest_adds_four_mech_tools_with_schemas_that_match_the_catalog()
     assert list(jsonschema.Draft202012Validator(parts).iter_errors({"civilization": "bio", "items": []}))
     # 既存の道具は消えていない（追加のみ）
     assert {"media.sprite.generate", "media.generate.batch", "media.starship.fleet"} <= set(tools)
+
+
+
+def test_normalized_blueprint_with_empty_mount_round_trips_through_export_json():
+    initial = {**BLUEPRINT, "mounts": {**BLUEPRINT["mounts"], "turret": {"part": None}}}
+    normalized, _ = mech.validate_blueprint(initial)
+    payload = json.loads(mech.to_json(normalized))
+    assert payload["mounts"]["turret"] == {"part": None}
+    reread, _ = mech.validate_blueprint(payload)
+    assert reread == normalized
