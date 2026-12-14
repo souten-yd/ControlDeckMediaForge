@@ -500,7 +500,7 @@ def test_image_worker_diagnostic_content_cannot_reach_local_api_logs_or_owned_ho
                     "JOIN owned_job_terminals o ON o.job_id=j.id WHERE j.id = ?", (job.id,),
                 ).fetchone()
             assert sent == 1
-            assert json.loads(error) == doc["error"]
+            assert {k: v for k, v in json.loads(error).items() if not k.startswith("_")} == doc["error"]
             assert reports[-1][0] == "failed"
             assert reports[-1][1]["error"] == json.loads(terminal)["error"] == doc["error"]["message"]
             observed = " ".join([response.text, error, terminal, json.dumps(reports[-1]), caplog.text])
@@ -540,6 +540,38 @@ def test_legacy_worker_diagnostics_are_filtered_at_api_and_pending_host_replay(t
             if not sent:
                 store.acknowledge_owned_job_terminal(job.id, outbox["payload"], sent=True)
                 assert store.owned_job_terminal(job.id)["sent"]
+
+
+def test_legacy_unknown_worker_codes_and_oom_do_not_escape_but_safe_application_class_survives(tmp_path):
+    import sqlite3
+
+    from mediaforge.domain import ErrorDetail, JobStatus
+
+    app = create_app(fake_settings(tmp_path))
+    marker = "SYNTHETIC_UNCLASSIFIED_PRIVATE_6B2"
+    cases = [
+        ("resource_oom", "resource_oom", "memory"),
+        (marker, "worker_error", "worker failed"),
+        ("service_restarted", "service_restarted", "failure code"),
+    ]
+    with TestClient(app) as local:
+        store = local.app.state.jobs.store
+        for index, (old_code, new_code, hint) in enumerate(cases):
+            job = store.create_job(JobRequest.model_validate(request()), host_managed=True,
+                                   initial_status=JobStatus.FAILED,
+                                   owned_host_binding=(f"legacy-classification-{index}", "media-forge"))
+            with sqlite3.connect(store.db_path) as db:
+                db.execute("UPDATE jobs SET error_json=? WHERE id=?",
+                           (ErrorDetail(code=old_code, message=marker).model_dump_json(), job.id))
+                db.execute("UPDATE owned_job_terminals SET terminal_json=? WHERE job_id=?",
+                           (json.dumps({"status": "failed", "error": marker}, sort_keys=True), job.id))
+            response = local.get(f"/api/v1/jobs/{job.id}").json()
+            outbox = store.owned_job_terminal(job.id)
+            assert response["error"]["code"] == new_code and hint in response["error"]["message"]
+            assert outbox["payload"]["error"] == response["error"]["message"]
+            assert marker not in json.dumps(response) + json.dumps(outbox)
+            store.acknowledge_owned_job_terminal(job.id, outbox["payload"], sent=True)
+            assert store.owned_job_terminal(job.id)["sent"]
 
 
 def test_resource_oom_message_says_the_gpu_is_shared_and_how_to_wait_or_free_it():

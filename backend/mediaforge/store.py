@@ -64,19 +64,49 @@ _SAFE_WORKER_ERROR = re.compile(
 )
 
 
-def _public_stored_error(error: ErrorDetail | None) -> ErrorDetail | None:
+_WORKER_JOB_OPERATIONS = {"image.generate", "image.edit", "video.generate"}
+# Legacy rows did not record whether a code/message came from the application or
+# its worker. Keep known application classifications, but don't reuse legacy text
+# from an image/video job unless it is a fixed, already-safe diagnostic.
+_LEGACY_APP_ERROR_CODES = frozenset("""
+alpha_missing alpha_unexpected artifact_integrity_failed artifact_too_large asset_not_found canvas_mismatch capability_unavailable
+creative_evaluation_unavailable creative_validation_failed host_context_lost
+host_lease_required host_resource_release_failed host_unreachable host_request_rejected
+internal_error invalid_constraint invalid_dimensions invalid_edit_mask invalid_guidance_scale
+invalid_host_response invalid_loras invalid_model_policy invalid_reference_count invalid_reference_set invalid_steps
+job_record_unreadable lora_base_unavailable lora_family_unknown lora_incompatible
+lora_no_base_yet lora_not_installed m5_validation_failed manual_model_required model_not_installed
+model_registry_invalid model_unavailable outpaint_invariant_failed resource_limit
+resource_unavailable semantic_review_exhausted service_restarted service_stopped
+strict_edit_invariant_failed unsupported_output_format unsupported_profile unsupported_reference
+worker_not_installed worker_output_too_large worker_timeout
+""".split())
+_LEGACY_RESOURCE_OOM = "the image worker did not have enough memory; wait for shared GPU memory or reduce the workload"
+
+
+def _public_stored_error(error: ErrorDetail | None, operation: str, *, schema: int | None = None) -> ErrorDetail | None:
     if error is None:
         return None
     if error.code == "artifact_integrity_failed":
         return error.model_copy(update={"message": "worker output files could not be validated"})
-    if _OLD_WORKER_TAIL not in error.message:
-        if error.code not in {"worker_error", "worker_crash"} or _SAFE_WORKER_ERROR.fullmatch(error.message):
+    if operation not in _WORKER_JOB_OPERATIONS and _OLD_WORKER_TAIL not in error.message:
+        return error
+    if schema == 1 and _OLD_WORKER_TAIL not in error.message:
+        return error  # The current application, not a raw worker response, committed this diagnostic.
+    if error.code == "resource_oom":
+        return ErrorDetail(code="resource_oom", message=_LEGACY_RESOURCE_OOM)
+    if error.code in _LEGACY_APP_ERROR_CODES:
+        # Preserve class (for example Host admission, restart, invalid dimensions), not ambiguous old prose.
+        return ErrorDetail(code=error.code, message="job did not complete; see its failure code")
+    if error.code in {"worker_error", "worker_crash"}:
+        if _SAFE_WORKER_ERROR.fullmatch(error.message):
             return error
-    before = error.message.split(_OLD_WORKER_TAIL, 1)[0]
-    # An old structured crash report may contain arbitrary text even without a tail separator.
-    match = _OLD_EXIT.fullmatch(before)
-    status = match.group(1) if match else "worker exit status unknown"
-    return error.model_copy(update={"message": f"the image worker stopped before reporting a result ({status})"})
+        before = error.message.split(_OLD_WORKER_TAIL, 1)[0]
+        match = _OLD_EXIT.fullmatch(before)
+        status = match.group(1) if match else "worker exit status unknown"
+        return ErrorDetail(code=error.code, message=f"the image worker stopped before reporting a result ({status})")
+    # The old worker could supply arbitrary code strings as well as arbitrary text.
+    return ErrorDetail(code="worker_error", message="image worker failed; try again or review the model and runtime setup")
 
 
 class AssetInUse(RuntimeError):
@@ -639,25 +669,30 @@ class Store:
         """Capture settled local truth, including after loss before outbox creation."""
         with self._lock, self._connect() as connection:
             row = connection.execute(
-                """SELECT t.*, j.status,j.asset_ids_json,j.error_json FROM owned_job_terminals t
+                """SELECT t.*, j.status,j.asset_ids_json,j.error_json,
+                          CASE WHEN json_valid(j.request_json) THEN json_extract(j.request_json,'$.operation') END AS operation
+                   FROM owned_job_terminals t
                    JOIN jobs j ON j.id=t.job_id WHERE t.job_id=?""", (job_id,),
             ).fetchone()
             if row is None or row["status"] not in {"succeeded", "failed", "canceled"}:
                 return None
             encoded = row["terminal_json"]
+            saved_error = json.loads(row["error_json"]) if row["error_json"] else {}
+            code = saved_error.get("code", "worker_error")
+            error_schema = saved_error.get("_public_error_schema")
+            operation = str(row["operation"] or "")
             if encoded is None:
                 payload: dict[str, Any] = {"status": row["status"]}
                 if row["status"] == "succeeded":
                     payload["result"] = {"asset_ids": json.loads(row["asset_ids_json"])}
                 if row["error_json"]:
-                    error = _public_stored_error(ErrorDetail.model_validate_json(row["error_json"]))
+                    error = _public_stored_error(ErrorDetail.model_validate(saved_error), operation, schema=error_schema)
                     payload["error"] = error.message[:2000]
             else:
                 payload = json.loads(encoded)
                 old_message = payload.get("error")
                 if isinstance(old_message, str):
-                    classification = ErrorDetail.model_validate_json(row["error_json"]).code if row["error_json"] else "worker_error"
-                    error = _public_stored_error(ErrorDetail(code=classification, message=old_message))
+                    error = _public_stored_error(ErrorDetail(code=code, message=old_message), operation, schema=error_schema)
                     payload["error"] = error.message[:2000]
             public = json.dumps(payload, sort_keys=True)
             # An outstanding old payload may be sanitized in-place, so ack compares
@@ -941,7 +976,7 @@ class Store:
             values["progress"] = progress
         if asset_ids is not None:
             values["asset_ids_json"] = json.dumps(asset_ids)
-        values["error_json"] = error.model_dump_json() if error else None
+        values["error_json"] = json.dumps({**error.model_dump(), "_public_error_schema": 1}) if error else None
         assignments = ", ".join(f"{name} = ?" for name in values)
         with self._lock, self._connect() as connection:
             guard = " AND status NOT IN ('succeeded','failed','canceled')" if preserve_terminal else ""
@@ -3235,8 +3270,10 @@ class Store:
 
     @staticmethod
     def _job(row: sqlite3.Row) -> Job:
-        error = _public_stored_error(ErrorDetail.model_validate_json(row["error_json"])) if row["error_json"] else None
         request, record_state = Store._job_request(row["request_json"], job_id=str(row["id"]))
+        encoded = json.loads(row["error_json"]) if row["error_json"] else None
+        error = (_public_stored_error(ErrorDetail.model_validate(encoded), request.operation,
+                                      schema=encoded.get("_public_error_schema")) if encoded else None)
         return Job(
             id=row["id"],
             status=row["status"],

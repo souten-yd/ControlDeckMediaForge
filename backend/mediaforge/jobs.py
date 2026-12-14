@@ -550,14 +550,14 @@ class JobManager:
                     status=JobStatus.FAILED,
                     error=ErrorDetail(code=exc.code, message=str(exc)[:300]),
                 )
-        except Exception as exc:  # final isolation boundary; runner must survive a job defect
+        except Exception:  # final isolation boundary; runner must survive a job defect
             try:
                 current = self.store.get_job(job_id)
                 if current.status not in {JobStatus.CANCELED, JobStatus.SUCCEEDED, JobStatus.FAILED}:
                     self.store.update_job(
                         job_id,
                         status=JobStatus.FAILED,
-                        error=ErrorDetail(code="internal_error", message=str(exc)[:300]),
+                        error=ErrorDetail(code="internal_error", message="job did not complete because of an internal error"),
                     )
             except KeyError:
                 pass
