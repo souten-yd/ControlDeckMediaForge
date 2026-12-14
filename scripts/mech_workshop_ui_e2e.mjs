@@ -299,7 +299,7 @@ async function flow(tag, viewport, frameId) {
 
   /* ① 文明と型 */
   await page.waitForSelector("[data-mw='design']");
-  check(`${tag}: 目録は口から読む（文明 18・型 5）`, calls.catalog === 1 && (await page.locator(".mw-civilizations [role=radio]").count()) === 18 && (await page.locator(".mw-frames [role=radio]").count()) === 5);
+  check(`${tag}: 目録は口から読む（文明 19・型 5）`, calls.catalog === 1 && (await page.locator(".mw-civilizations [role=radio]").count()) === 19 && (await page.locator(".mw-frames [role=radio]").count()) === 5);
   check(`${tag}: 既定値が入っている（先頭の文明・二脚）`, (await chosen(page, ".mw-civilizations [role=radio]")).join() === "imperial" && (await chosen(page, ".mw-frames [role=radio]")).join() === "biped");
   check(`${tag}: 手順の帯に 5 段。いまは 1 段目`, (await page.locator(".sf-steps [data-step]").count()) === 5 && (await page.getAttribute(".sf-steps [data-step='1']", "data-state")) === "current");
   check(`${tag}: 「部品を作る」は最初の画面の中に見えている`, await page.locator("[data-mw-generate]").evaluate((node) => { const rect = node.getBoundingClientRect(); return rect.top >= 0 && rect.bottom <= window.innerHeight; }));

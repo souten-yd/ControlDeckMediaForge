@@ -16,7 +16,7 @@ import threading
 import uuid
 from typing import Any
 
-from PIL import Image
+from PIL import Image, ImageStat
 
 from . import mech, mech_fit, mech_rig
 from .domain import AssetInput, JobRequest, JobStatus
@@ -147,9 +147,43 @@ def fit_cell(sheet: Image.Image, width: int, height: int, long_side: int) -> Ima
 
 # ── 生成した絵 → 節ごとの絵 ───────────────────────────────────────────────
 def _trim(image: Image.Image) -> Image.Image:
-    box = image.getchannel("A").point(lambda v: 255 if v > ALPHA_FLOOR else 0).getbbox()
+    alpha = image.getchannel("A")
+    mask = alpha.point(lambda v: 255 if v > ALPHA_FLOOR else 0)
+    box = mask.getbbox()
     if box is None:
         raise MechError("part_empty", "the generated image has no visible part")
+    # 1 節を描いた実モデル画像に接地影だけが離れて残ることがある。縦の空行で
+    # 離れた下の帯に限定し、薄暗い半透明の横長の影だけを枠から外す。
+    # 連続した輪郭・不透明な別部品・光る部品には触らない。
+    runs = []
+    start = None
+    for y, visible in enumerate([*mask.getprojection()[1], 0]):
+        if visible and start is None:
+            start = y
+        elif not visible and start is not None:
+            runs.append((start, y))
+            start = None
+    if len(runs) < 2:
+        return image.crop(box)
+    top, end = max(runs, key=lambda run: run[1] - run[0])
+    main_height = end - top
+    main_x0, _, main_x1, _ = mask.crop((0, top, image.width, end)).getbbox()
+    while runs[-1][0] > end:
+        first, last = runs[-1]
+        if first - end < max(3, round(0.035 * main_height)) or last - first > 0.17 * main_height:
+            break
+        area = (0, first, image.width, last)
+        band = mask.crop(area)
+        left, _, right, _ = band.getbbox()
+        if right - left < 3 * (last - first) or not main_x0 <= (left + right) / 2 <= main_x1:
+            break
+        opacity = ImageStat.Stat(alpha.crop(area), band).median[0]
+        luminance = ImageStat.Stat(image.crop(area).convert("L"), band).median[0]
+        if opacity > 165 or luminance > 72:
+            break
+        runs.pop()
+    if runs[-1][1] != box[3]:
+        box = mask.crop((0, 0, image.width, runs[-1][1])).getbbox()
     return image.crop(box)
 
 

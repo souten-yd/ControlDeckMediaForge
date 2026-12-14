@@ -396,6 +396,28 @@
       "ship_prompt": "a verdant plant-based civilization doctrine: a hull of layered living-wood bark armor with visible grain, coiling vines wrapped along the length, large petal-like panels that open to reveal weapons and sensors, leaf canopy sails, root-like tendrils as landing gear, flowering blossoms in soft pink along the bow, warm sap-colored amber glow in the veins, grown rather than built",
       "mech_prompt": "a verdant plant-based guardian: a humanoid body of layered living-wood bark armor with visible grain, coiling vines wrapped around the limbs, petal-like panels that open to reveal weapons, a leafy crest, root-like tendrils for feet, soft pink blossoms on the shoulders, warm sap-colored amber glow in the veins",
       "projectile": "a bark-wound seed-pod launcher that fires thorn bolts"
+    },
+    {
+      "id": "fieldwork",
+      "group": "human",
+      "label": {
+        "ja": "作業機・サルベージ型",
+        "en": "Fieldwork & salvage"
+      },
+      "doctrine": {
+        "ja": "太い脚と一枚ずつ読める装甲。象牙・濃紺・琥珀で揃えた横視点の作業メカと回収船。",
+        "en": "Readable rigid panels and a grounded silhouette, with ivory, navy, and amber across utility walkers and salvage craft."
+      },
+      "palette": [
+        "#e4d5b3",
+        "#283743",
+        "#ed861e"
+      ],
+      "emissive": "#ffbb55",
+      "motifs": "rigid ivory panels over a charcoal navy chassis, matte metal, one small amber light and two small orange safety stripes; readable broad flat color clusters, one stable upper-left light, clean silhouette at game-sprite scale, positive space between separate components, no organic anatomy, no tentacles, no random cables, no mirrored stray parts, no blooming glow",
+      "ship_prompt": "an original civilian orbital recovery craft, strict orthodox side-elevation profile, one long boxy charcoal navy hull and three ivory cargo sections with clear seams, a short squared enclosed bridge at the right-facing bow, amber portholes, orange safety stripes, a compact paired engine block at the left-facing stern, no organic shapes or decorative spikes, one coherent side silhouette that remains readable as a small 2D game sprite",
+      "mech_prompt": "an original upright biped utility walker for a side-scrolling game, precise right-facing orthographic side profile, one short sealed rectangular helmet, wide trapezoidal chest, near arm with a compact tool claw, exactly two distinguishable thick legs with broad flat feet at the same ground height, one circular rigid hinge per visible joint, ivory armored plates and a charcoal navy frame, compact amber visor and orange stripe accents, one whole upright silhouette, no organic anatomy, extra limbs, floating parts, or hanging cables",
+      "projectile": "an invented compact utility pulse module integrated into one rigid housing"
     }
   ]
 }
