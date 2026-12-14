@@ -58,7 +58,7 @@ def test_the_catalog_has_the_designed_shape_and_every_part_passes_the_hardpoint_
     assert [f["id"] for f in catalog["frames"]] == ["biped", "reverse", "quad", "tank", "hover"]
     assert [s["id"] for s in catalog["slots"]] == ["torso", "head", "arm", "leg", "back", "weapon", "turret", "bio", "special"]
     assert [f["id"] for f in catalog["families"]] == ["simple", "standard", "heavy", "bio", "advanced", "experimental"]
-    assert len(catalog["parts"]) == 66 and len(catalog["civilizations"]) == 18
+    assert len(catalog["parts"]) == 66 and len(catalog["civilizations"]) == 19
     assert set(catalog["civilizations"][0]) == {"id", "group", "label", "doctrine", "palette", "emissive"}  # 文の中身は brief が使う
     for part in catalog["parts"]:
         for segment in part["segments"]:
@@ -388,7 +388,7 @@ def test_a_bad_blueprint_is_refused_with_a_code(change, code):
 def test_the_cli_prints_the_catalog_a_brief_and_validates_and_writes_a_rig(tmp_path, capsys):
     assert mech_cli.main(["catalog", "--ids"]) == 0
     ids = json.loads(capsys.readouterr().out)
-    assert len(ids["civilizations"]) == 18 and len(ids["parts"]) == 66 and ids["frames"][0] == "biped"
+    assert len(ids["civilizations"]) == 19 and len(ids["parts"]) == 66 and ids["frames"][0] == "biped"
     assert mech_cli.main(["brief", "--civilization", "bio", "--part", "leg_biped_standard", "--extra", "scarred"]) == 0
     assert json.loads(capsys.readouterr().out) == mech.brief("bio", "leg_biped_standard", "scarred")
     blueprint = {**BLUEPRINT, "mounts": {"torso": {"part": "torso_upright_standard"}, "head": {"part": "head_standard"}, "leg": {"part": "leg_biped_standard"},

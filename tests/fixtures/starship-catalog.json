@@ -342,6 +342,25 @@
         "#e9a8c4"
       ],
       "emissive": "#ffd84a"
+    },
+    {
+      "id": "fieldwork",
+      "group": "human",
+      "label": {
+        "ja": "作業機・サルベージ型",
+        "en": "Fieldwork & salvage"
+      },
+      "doctrine": {
+        "ja": "太い脚と一枚ずつ読める装甲。象牙・濃紺・琥珀で揃えた横視点の作業メカと回収船。",
+        "en": "Readable rigid panels and a grounded silhouette, with ivory, navy, and amber across utility walkers and salvage craft."
+      },
+      "prompt": "an original civilian orbital recovery craft, strict orthodox side-elevation profile, one long boxy charcoal navy hull and three ivory cargo sections with clear seams, a short squared enclosed bridge at the right-facing bow, amber portholes, orange safety stripes, a compact paired engine block at the left-facing stern, no organic shapes or decorative spikes, one coherent side silhouette that remains readable as a small 2D game sprite",
+      "palette": [
+        "#e4d5b3",
+        "#283743",
+        "#ed861e"
+      ],
+      "emissive": "#ffbb55"
     }
   ],
   "types": [

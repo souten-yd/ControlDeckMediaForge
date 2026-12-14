@@ -67,6 +67,18 @@ def test_prepare_segment_trims_aligns_and_fits_the_segment_box():
     assert box[3] - box[1] >= arm["height"] - 2  # 細い断片にならず、節の高さいっぱいに収まる
 
 
+def test_prepare_segment_removes_only_a_detached_dark_translucent_floor_shadow():
+    segment = next(item for item in CAT["parts"] if item["slot"] == "head")["segments"][0]
+    plain = block(180, 190, (45, 20, 134, 120))
+    shadow = plain.copy()
+    ImageDraw.Draw(shadow).ellipse((55, 155, 125, 165), fill=(42, 28, 38, 110))
+    assert mech_outputs.prepare_segment(shadow, segment).tobytes() == mech_outputs.prepare_segment(plain, segment).tobytes()
+    for color in ((42, 28, 38, 255), (240, 162, 24, 120)):
+        detached = plain.copy()
+        ImageDraw.Draw(detached).ellipse((55, 155, 125, 165), fill=color)
+        assert mech_outputs.prepare_segment(detached, segment).tobytes() != mech_outputs.prepare_segment(plain, segment).tobytes()
+
+
 # ── 継ぎ手を輪郭へ置く ────────────────────────────────────────────────────
 def test_a_limb_segment_gets_its_plug_at_the_top_centre_and_its_socket_at_the_bottom_centre():
     arm = template("arm_standard")["segments"][0]  # 70 x 150
