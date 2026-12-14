@@ -3312,10 +3312,30 @@ class Store:
 
     @staticmethod
     def _model_operation(row: sqlite3.Row) -> ModelOperation:
+        code, message = row["error_code"], row["error_message"]
+        if row["action"] == ModelOperationAction.EVALUATE and row["state"] == ModelOperationState.FAILED:
+            # Historical evaluators stored raw child diagnostics. Normalize the
+            # administrative history view, not the underlying operation record.
+            allowed = {
+                "host_capability_not_granted", "host_context_lost", "host_unreachable", "host_request_rejected",
+                "invalid_host_response", "model_evaluation_failed", "model_evaluation_invalid_output",
+                "model_evaluation_timeout", "model_evaluation_unsupported", "model_evaluation_unmeasured",
+                "model_not_found", "model_runtime_unavailable", "model_verify_failed", "resource_oom",
+                "resource_unavailable", "service_restarted",
+            }
+            code = code if code in allowed else "model_evaluation_failed"
+            message = {
+                "resource_oom": "Model evaluation exceeded the available memory",
+                "model_evaluation_timeout": "Model evaluation timed out",
+                "model_evaluation_unsupported": "This model does not support evaluation",
+                "model_evaluation_invalid_output": "Model evaluation produced an invalid result",
+                "model_runtime_unavailable": "The model evaluation runtime is unavailable",
+                "service_restarted": "Model evaluation was interrupted by restart",
+            }.get(code, "Model evaluation did not complete; see its failure code")
         return ModelOperation(
             id=row["id"], model_id=row["model_id"], action=row["action"], state=row["state"],
             bytes_total=row["bytes_total"], bytes_done=row["bytes_done"],
-            error_code=row["error_code"], error_message=row["error_message"],
+            error_code=code, error_message=message,
             host_job_id=row["host_job_id"],
             result=json.loads(row["result_json"]) if row["result_json"] else None,
             cancel_requested=bool(row["cancel_requested"]), created_at=row["created_at"],

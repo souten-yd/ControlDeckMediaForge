@@ -574,6 +574,21 @@ def test_legacy_unknown_worker_codes_and_oom_do_not_escape_but_safe_application_
             assert store.owned_job_terminal(job.id)["sent"]
 
 
+def test_bounded_worker_read_error_retires_worker_and_does_not_leak_details(tmp_path, monkeypatch, caplog):
+    from mediaforge.jobs import JobManager
+
+    async def blocked_line(*_args, **_kwargs):
+        raise ValueError("SYNTHETIC_OVERSIZED_OUTPUT_PRIVATE_6B2")
+
+    monkeypatch.setattr(JobManager, "_exchange_while_progressing", blocked_line)
+    with TestClient(create_app(fake_settings(tmp_path))) as local:
+        job = local.post("/api/v1/jobs", json=request()).json()
+        failed = wait_terminal(local, job["id"])
+        assert local.app.state.jobs._warm_worker is None
+    assert failed["error"] == {"code": "worker_output_too_large", "message": "worker output exceeded its bound"}
+    assert "SYNTHETIC_OVERSIZED_OUTPUT_PRIVATE_6B2" not in caplog.text
+
+
 def test_resource_oom_message_says_the_gpu_is_shared_and_how_to_wait_or_free_it():
     from mediaforge.jobs import OOM_USER_HINT
 

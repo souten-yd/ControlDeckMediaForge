@@ -2566,6 +2566,14 @@ class JobManager:
                 error=ErrorDetail(code="worker_timeout", message="image worker exceeded its timeout"),
             )
             return
+        except ValueError:
+            # StreamReader.readline translates a bounded line overflow to ValueError.
+            await self._retire_warm_worker()
+            await self._update(
+                job_id, reporter, status=JobStatus.FAILED, phase="generating",
+                error=ErrorDetail(code="worker_output_too_large", message="worker output exceeded its bound"),
+            )
+            return
         except (BrokenPipeError, ConnectionResetError):
             # 使い回そうとした相手が既に死んでいた。作り直して次の job で拾う。
             await self._retire_warm_worker()

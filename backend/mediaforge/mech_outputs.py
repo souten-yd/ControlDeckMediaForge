@@ -400,7 +400,7 @@ def load_part(store: Any, part_id: str) -> dict[str, Any]:
         try:
             finalize_part(store, jobs)
         except Exception as exc:
-            logger.exception("failed to publish mech part %s", part_id)
+            logger.warning("mech part publication failed part=%s", part_id)
             store.update_job(job.id, phase=_FINALIZE_FAILED)
             return {**base, "state": "failed", "error": {"code": exc.code if isinstance(exc, MechError) else "part_incomplete"}}
         store.update_job(job.id, phase=_FINALIZE_PUBLISHED)
