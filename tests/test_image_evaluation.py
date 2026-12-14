@@ -194,3 +194,31 @@ def test_a_shrinking_card_never_reports_a_negative_need():
     sampler.samples = [5_000_000_000]
 
     assert sampler.increment(20_000_000_000) == 0
+
+
+
+@pytest.mark.parametrize("returncode", [19, 0])
+def test_measurement_failure_does_not_show_worker_stderr_or_reported_messages(tmp_path, monkeypatch, returncode):
+    marker = b"SYNTHETIC_EVALUATION_PRIVATE_6B2"
+    runtime = tmp_path / "fake-python"
+    runtime.touch()
+
+    class Fake:
+        async def communicate(self, _payload):
+            return b'{"ok":false,"error":{"code":"' + marker + b'","message":"' + marker + b'"}}', marker
+
+    async def spawn(*_args, **kwargs):
+        assert kwargs["stderr"] == asyncio.subprocess.DEVNULL
+        worker = Fake()
+        worker.returncode = returncode
+        return worker
+
+    monkeypatch.setattr("mediaforge.image_evaluation.device_used_bytes", lambda: 0)
+    monkeypatch.setattr(asyncio, "create_subprocess_exec", spawn)
+    with pytest.raises(ImageEvaluationError) as result:
+        asyncio.run(measure_image_model(descriptor(), runtime_python=runtime, work_root=tmp_path,
+                                        repository_root=tmp_path))
+    assert result.value.code == "model_evaluation_failed"
+    assert marker.decode() not in str(result.value)
+    if returncode:
+        assert str(returncode) in str(result.value)

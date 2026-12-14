@@ -2598,6 +2598,7 @@ class JobManager:
             await self._finish_canceled(job_id, reporter)
             return
         if len(stdout) > 1024 * 1024:
+            await self._retire_warm_worker()
             await self._update(
                 job_id,
                 reporter,
@@ -2606,11 +2607,17 @@ class JobManager:
                 error=ErrorDetail(code="worker_output_too_large", message="worker output exceeded its bound"),
             )
             return
-        response: dict[str, Any] = {}
         try:
-            response = json.loads(stdout)
+            response = json.loads(stdout) if stdout else {}
         except (json.JSONDecodeError, UnicodeDecodeError):
-            pass
+            response = None
+        if not isinstance(response, dict) or (stdout and not response):
+            await self._retire_warm_worker()
+            await self._update(
+                job_id, reporter, status=JobStatus.FAILED, phase="generating",
+                error=ErrorDetail(code="worker_error", message="image worker returned an invalid response"),
+            )
+            return
         if not stdout:
             # EOF is a failure even if a child mistakenly exits zero.
             error = _safe_worker_failure(None, process.returncode)
@@ -2624,6 +2631,7 @@ class JobManager:
                 detail = response.get("error", {})
                 error = _safe_worker_failure(detail if isinstance(detail, dict) else {}, process.returncode)
                 error_code = error.code
+                await self._retire_warm_worker()
                 if error_code == "resource_oom":
                     self._record_oom(selected)
                     lighter = _LIGHTER_MODE.get(payload["model"]["runtime_options"]["device_mode"])
@@ -2632,7 +2640,6 @@ class JobManager:
                         # ので、事前に言い当てられない。落ちたら軽い載せ方で
                         # 走り直す。RAM のみなら VRAM の空きに左右されない。
                         self._downgraded[job_id] = lighter
-                        await self._retire_warm_worker()
                         await self._update(job_id, reporter, phase="generating", progress=0.06)
                         await self._execute_worker(
                             job_id, reporter, execution=execution, maintenance=maintenance
@@ -2737,24 +2744,27 @@ class JobManager:
         try:
             asset_ids = await self._register_outputs(job, response, job_root)
         except CreativeEvaluationError as exc:
+            await self._end_linger(retire=True)
             await self._update(
                 job_id,
                 reporter,
                 status=JobStatus.FAILED,
                 phase="semantic_review",
-                error=ErrorDetail(code=exc.code, message=str(exc)[:300]),
+                error=ErrorDetail(code=exc.code, message="image output review did not complete"),
             )
             return
         except WorkerFailure as exc:
+            await self._end_linger(retire=True)
             await self._update(
                 job_id,
                 reporter,
                 status=JobStatus.FAILED,
                 phase="semantic_review",
-                error=ErrorDetail(code=exc.code, message=str(exc)[:300]),
+                error=ErrorDetail(code=exc.code, message="image output did not pass validation"),
             )
             return
-        except StrictEditError as exc:
+        except StrictEditError:
+            await self._end_linger(retire=True)
             code = (
                 "outpaint_invariant_failed"
                 if job.request.constraints.get("edit_mode") == "outpaint"
@@ -2765,32 +2775,30 @@ class JobManager:
                 reporter,
                 status=JobStatus.FAILED,
                 phase="validate",
-                error=ErrorDetail(code=code, message=str(exc)[:300]),
+                error=ErrorDetail(code=code, message="the image did not preserve the required edit boundaries"),
             )
             return
         except BriefDefectError as exc:
+            await self._end_linger(retire=True)
             # 用途に対して客観的に誤っている。予算の話ではないので、成功として
             # 返さず理由を名指しで失敗させる。作り直しは A3 の範囲。
-            logger.info(
-                "job %s does not satisfy its brief: %s",
-                job_id,
-                [item.document() for item in exc.defects],
-            )
+            logger.info("job %s does not satisfy its brief (structured validation failed)", job_id)
             await self._update(
                 job_id,
                 reporter,
                 status=JobStatus.FAILED,
                 phase="validate",
-                error=ErrorDetail(code=exc.code, message=str(exc)[:300]),
+                error=ErrorDetail(code=exc.code, message="image output did not meet the brief requirements"),
             )
             return
-        except (KeyError, TypeError, ValueError, OSError) as exc:
+        except (KeyError, TypeError, ValueError, OSError):
+            await self._end_linger(retire=True)
             await self._update(
                 job_id,
                 reporter,
                 status=JobStatus.FAILED,
                 phase="validate",
-                error=ErrorDetail(code="artifact_integrity_failed", message=str(exc)[:300]),
+                error=ErrorDetail(code="artifact_integrity_failed", message="worker output files could not be validated"),
             )
             return
         # 完了を告げる前に降ろす。ここで抱えたままにすると、成功を受け取った

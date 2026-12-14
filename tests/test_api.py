@@ -510,6 +510,38 @@ def test_image_worker_diagnostic_content_cannot_reach_local_api_logs_or_owned_ho
     assert "exited with code 19" in caplog.text
 
 
+def test_legacy_worker_diagnostics_are_filtered_at_api_and_pending_host_replay(tmp_path):
+    import sqlite3
+
+    from mediaforge.domain import ErrorDetail, JobStatus
+
+    app = create_app(fake_settings(tmp_path))
+    marker = "SYNTHETIC_LEGACY_PRIVATE_6B2 /tmp/private-old"
+    legacy = f"worker exited with code 19\n--- worker stderr (tail) ---\n{marker}"
+    with TestClient(app) as local:
+        store = local.app.state.jobs.store
+        for sent in (0, 1):
+            job = store.create_job(JobRequest.model_validate(request()), host_managed=True,
+                                   initial_status=JobStatus.FAILED,
+                                   owned_host_binding=(f"fixture-legacy-{sent}", "media-forge"))
+            with sqlite3.connect(store.db_path) as db:
+                db.execute("UPDATE jobs SET error_json=? WHERE id=?", (ErrorDetail(code="worker_crash", message=legacy).model_dump_json(), job.id))
+                db.execute("UPDATE owned_job_terminals SET terminal_json=?,sent=? WHERE job_id=?",
+                           (json.dumps({"status": "failed", "error": legacy}, sort_keys=True), sent, job.id))
+            api = local.get(f"/api/v1/jobs/{job.id}").json()
+            outbox = store.owned_job_terminal(job.id)
+            assert api["id"] == job.id and api["status"] == outbox["payload"]["status"] == "failed"
+            assert api["error"]["message"] == outbox["payload"]["error"]
+            assert marker not in api["error"]["message"] and "exited with code 19" in api["error"]["message"]
+            with sqlite3.connect(store.db_path) as db:
+                historical, actual_sent = db.execute("SELECT terminal_json,sent FROM owned_job_terminals WHERE job_id=?", (job.id,)).fetchone()
+            assert actual_sent == sent
+            assert (marker in json.loads(historical)["error"]) == bool(sent)
+            if not sent:
+                store.acknowledge_owned_job_terminal(job.id, outbox["payload"], sent=True)
+                assert store.owned_job_terminal(job.id)["sent"]
+
+
 def test_resource_oom_message_says_the_gpu_is_shared_and_how_to_wait_or_free_it():
     from mediaforge.jobs import OOM_USER_HINT
 

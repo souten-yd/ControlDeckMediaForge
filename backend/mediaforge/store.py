@@ -54,6 +54,31 @@ from .scene_recipes import SceneTaskRecord
 logger = logging.getLogger("uvicorn.error")
 
 
+_OLD_WORKER_TAIL = "\n--- worker stderr (tail) ---\n"
+_EXIT_STATUS = r"worker (?:exited with code [0-9]{1,3}|was killed by SIG[A-Z0-9]{1,9}|exit status unknown)"
+_OLD_EXIT = re.compile(rf"(?:the worker exited before it answered \()?({_EXIT_STATUS})\)?")
+_SAFE_WORKER_ERROR = re.compile(
+    rf"(?:the image worker (?:did not reply|stopped before reporting a result) \({_EXIT_STATUS}\)"
+    r"|image worker returned an invalid response"
+    rf"|image worker failed; try again or review the model and runtime setup(?: \({_EXIT_STATUS}\))?)"
+)
+
+
+def _public_stored_error(error: ErrorDetail | None) -> ErrorDetail | None:
+    if error is None:
+        return None
+    if error.code == "artifact_integrity_failed":
+        return error.model_copy(update={"message": "worker output files could not be validated"})
+    if _OLD_WORKER_TAIL not in error.message:
+        if error.code not in {"worker_error", "worker_crash"} or _SAFE_WORKER_ERROR.fullmatch(error.message):
+            return error
+    before = error.message.split(_OLD_WORKER_TAIL, 1)[0]
+    # An old structured crash report may contain arbitrary text even without a tail separator.
+    match = _OLD_EXIT.fullmatch(before)
+    status = match.group(1) if match else "worker exit status unknown"
+    return error.model_copy(update={"message": f"the image worker stopped before reporting a result ({status})"})
+
+
 class AssetInUse(RuntimeError):
     """Another immutable asset or scene revision still references this asset."""
 
@@ -625,11 +650,22 @@ class Store:
                 if row["status"] == "succeeded":
                     payload["result"] = {"asset_ids": json.loads(row["asset_ids_json"])}
                 if row["error_json"]:
-                    payload["error"] = json.loads(row["error_json"])["message"][:2000]
-                encoded = json.dumps(payload, sort_keys=True)
-                connection.execute("UPDATE owned_job_terminals SET terminal_json=? WHERE job_id=?", (encoded, job_id))
+                    error = _public_stored_error(ErrorDetail.model_validate_json(row["error_json"]))
+                    payload["error"] = error.message[:2000]
+            else:
+                payload = json.loads(encoded)
+                old_message = payload.get("error")
+                if isinstance(old_message, str):
+                    classification = ErrorDetail.model_validate_json(row["error_json"]).code if row["error_json"] else "worker_error"
+                    error = _public_stored_error(ErrorDetail(code=classification, message=old_message))
+                    payload["error"] = error.message[:2000]
+            public = json.dumps(payload, sort_keys=True)
+            # An outstanding old payload may be sanitized in-place, so ack compares
+            # the payload actually forwarded. Do not mutate a sent historical entry.
+            if encoded != public and not row["sent"] and row["receipt_json"] is None:
+                connection.execute("UPDATE owned_job_terminals SET terminal_json=? WHERE job_id=?", (public, job_id))
             return {"job_id": job_id, "host_job_id": row["host_job_id"], "owner": row["owner"],
-                    "payload": json.loads(encoded), "sent": bool(row["sent"]),
+                    "payload": payload, "sent": bool(row["sent"]),
                     "receipt": json.loads(row["receipt_json"]) if row["receipt_json"] else None}
 
     def pending_owned_job_terminals(self, owner: str, after: str = "") -> list[str]:
@@ -3199,7 +3235,7 @@ class Store:
 
     @staticmethod
     def _job(row: sqlite3.Row) -> Job:
-        error = ErrorDetail.model_validate_json(row["error_json"]) if row["error_json"] else None
+        error = _public_stored_error(ErrorDetail.model_validate_json(row["error_json"])) if row["error_json"] else None
         request, record_state = Store._job_request(row["request_json"], job_id=str(row["id"]))
         return Job(
             id=row["id"],
