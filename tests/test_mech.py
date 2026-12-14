@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 import json
+import math
 import re
 import shutil
 import subprocess
@@ -305,6 +306,48 @@ def test_pose_equals_the_frontend_for_every_action_and_frame():
         for action, expected in actions.items():
             for frame, want in zip([0, 1, 4, 7, 8, 11, 15], expected):
                 close(snake(want), mech_rig.pose(rig, action, frame), 1e-9, f"{key}.{action}.{frame}")
+
+
+@pytest.mark.parametrize("key,step", [("biped/default", 17), ("reverse/default", 17), ("quad/default", 11)])
+def test_wide_walk_keeps_contact_and_fixed_link_lengths(key, step):
+    """2 節の装甲の長さを変えずに、横スクロールの足運び・境界コマを保つ。"""
+    rig = {**FIXTURE["cases"][key]["exported"]["rig"], "step": step}
+    arcs = FIXTURE["cases"][key]["exported"]["arcs"]
+    for report in mech.motion_report(rig, arcs):
+        if mech_rig.walks(report["action"]):
+            assert report["slip"] == report["reach"] == 0
+            assert report["seam"] <= report["peak"]
+    for frame in range(mech_rig.COUNT):
+        walk = mech_rig.pose(rig, "walk", frame)
+        moving = mech_rig.pose(rig, "walkAttack", frame)
+        assert [v["foot"] for v in moving["legs"]] == [v["foot"] for v in walk["legs"]]
+        if frame in (0, mech_rig.COUNT - 1):
+            assert moving == walk
+        for leg, rest in zip(moving["legs"], rig["legs"]):
+            assert math.dist(leg["hip"], leg["knee"]) == pytest.approx(math.dist(rest["hip"], rest["knee"]))
+            assert math.dist(leg["knee"], leg["foot"]) == pytest.approx(math.dist(rest["knee"], rest["ankle"]))
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="node is missing")
+def test_contact_correction_matches_canvas_pose_on_wide_steps():
+    """伸び切る付近も TS と Python で同じ姿勢になる（コマ全域）。"""
+    rigs = [{**FIXTURE["cases"][key]["exported"]["rig"], "step": step} for key, step in
+            [("biped/default", 17), ("quad/default", 11), ("reverse/default", 17), ("quad/default", 24)]]
+    program = """
+import {readFileSync} from 'node:fs';
+import {pose, count} from './frontend/src/game2d-rig.ts';
+const rigs = JSON.parse(readFileSync(0, 'utf8'));
+console.log(JSON.stringify(rigs.map(rig => ['walk', 'walkAttack'].map(action =>
+  Array.from({length: count}, (_, frame) => pose(rig, action, frame))))));
+"""
+    result = subprocess.run(["node", "--input-type=module", "-e", program], cwd=ROOT,
+                            input=json.dumps(rigs), stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                            check=True, text=True, timeout=60)
+    browser = json.loads(result.stdout)
+    for rig, actions in zip(rigs, browser):
+        for action, poses in zip(("walk", "walkAttack"), actions):
+            for frame, expected in enumerate(poses):
+                close(expected, mech_rig.pose(rig, action, frame), 1e-9, f"{action}.{frame}")
 
 
 def test_union_mask_equals_the_frontend():

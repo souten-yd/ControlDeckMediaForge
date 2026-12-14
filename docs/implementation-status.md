@@ -1,5 +1,20 @@
 # Media Forge implementation status
 
+## 2026-12-14 メカ工房の歩行・接地補正
+
+足先と横方向の歩幅・ゲーム側移動量を保ち、脚が届くよう胴を少し下げて 2 節を解き直す。画面の TS と書き出しの Python は同じ計算。
+待機や届いていた姿勢、部品・Rig v1、歩行と移動攻撃の境界コマは変えない。補正しきれない歩幅は引き続き警告する。
+
+比較（機体型の同じテスト部品、16 コマ、最大伸び超過 px）:
+- 二脚 step 17: 歩行 3.80 → 0、移動攻撃 8.48 → 0。
+- 逆関節 step 17: 歩行・移動攻撃とも 6.74 → 0。
+- 四脚 step 11: 歩行 4.96 → 0、移動攻撃 8.19 → 0。
+- 足の滑りは 0 px のまま。上腿・下腿の長さ不変。継ぎ目の移動は各動作の途中の最大移動以下。
+
+合格: 接地補正を入れた全 backend 2824 件（29 skip）。最終の丸め調整後は対象 backend 96 件、Node 17 件、frontend build/check、Chrome 1280/320 の画面 160 件・隔離した実 backend と偽の部品生成を通す 24 件。広い歩幅の 128 コマで TS/Python の姿勢差も 1e-9 px 以下。
+既存「アニメーション-2」は Wan Animate 2 Distilled の Motion Transfer（Wan2.2 TI2V 5B とは別）。既存 3 試写で 49 コマの始終輪郭 IoU は 0.926〜0.944。
+CPU の新しい試験用駆動動画は 16 コマを 3 周し、49 コマ目を 1 コマ目と同位相にした（圧縮後の始終輪郭 IoU: 歩行 0.9975、待機 0.9962）。新しい生成推論・本番・ゲーム実機は未検証。
+
 ## 2026-12-14 メカ工房の backend（ux1/mech-workshop）
 
 実装: `backend/mediaforge/mech.py`（目録の検証・brief・設計図・assemble・to_rig・motion_report・生成の要求）、`mech_rig.py`（pose・renderRig・parseRig の移植）、`mech_outputs.py`（描画・節への分割・部品の保存と在庫・設計図の保存・書き出し）、`mech_cli.py`。
