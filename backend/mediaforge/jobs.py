@@ -6,6 +6,7 @@ import json
 import logging
 import os
 import shutil
+import signal
 import sys
 import time
 import threading
@@ -118,6 +119,48 @@ class BriefDefectError(RuntimeError):
         super().__init__("; ".join(item.detail for item in defects)[:300])
         self.defects = defects
         self.code = defects[0].code if defects else "brief_defect"
+
+
+def describe_worker_exit(returncode: int | None) -> str:
+    """終了コード（負ならシグナル）を人が読める形にする。"""
+    if returncode is None:
+        return "worker exit status unknown"
+    if returncode < 0:
+        try:
+            name = signal.Signals(-returncode).name
+        except ValueError:
+            name = f"signal {-returncode}"
+        return f"worker was killed by {name}"
+    return f"worker exited with code {returncode}"
+
+
+OOM_USER_HINT = (
+    " GPU のメモリを他のもの（LLM・別の生成など）が使っているため、載せられませんでした。"
+    "少し待ってからもう一度試すか、ほかが使っている GPU を空けてください。"
+    "CPU 実行は数分以上かかるため自動では切り替えません。"
+)
+
+_WORKER_FAILURE_TEXT = {
+    "worker_error": "image worker failed; try again or review the model and runtime setup",
+    "unsupported_output_format": "the image worker does not support the requested output format",
+    "invalid_dimensions": "the image worker does not support the requested dimensions",
+    "resource_oom": "the image worker did not have enough memory" + OOM_USER_HINT,
+}
+
+
+def _safe_worker_failure(reported: object, returncode: int | None, *, no_reply: bool = False) -> ErrorDetail:
+    exit_status = describe_worker_exit(returncode)
+    if no_reply:
+        return ErrorDetail(code="worker_error", message=f"the image worker did not reply ({exit_status})")
+    if isinstance(reported, dict):
+        raw_code = reported.get("code")
+        code = raw_code if isinstance(raw_code, str) and raw_code in _WORKER_FAILURE_TEXT else "worker_error"
+        message = _WORKER_FAILURE_TEXT[code]
+        if returncode not in (None, 0):
+            message += f" ({exit_status})"
+        return ErrorDetail(code=code, message=message)
+    return ErrorDetail(code="worker_crash", message=f"the image worker stopped before reporting a result ({exit_status})")
+
 
 
 MAX_ARTIFACT_BYTES = 64 * 1024 * 1024
@@ -507,14 +550,14 @@ class JobManager:
                     status=JobStatus.FAILED,
                     error=ErrorDetail(code=exc.code, message=str(exc)[:300]),
                 )
-        except Exception as exc:  # final isolation boundary; runner must survive a job defect
+        except Exception:  # final isolation boundary; runner must survive a job defect
             try:
                 current = self.store.get_job(job_id)
                 if current.status not in {JobStatus.CANCELED, JobStatus.SUCCEEDED, JobStatus.FAILED}:
                     self.store.update_job(
                         job_id,
                         status=JobStatus.FAILED,
-                        error=ErrorDetail(code="internal_error", message=str(exc)[:300]),
+                        error=ErrorDetail(code="internal_error", message="job did not complete because of an internal error"),
                     )
             except KeyError:
                 pass
@@ -1967,7 +2010,7 @@ class JobManager:
             module,
             stdin=asyncio.subprocess.PIPE,
             stdout=asyncio.subprocess.PIPE,
-            stderr=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.DEVNULL,  # child text is not a diagnostic contract
             env=environment,
             start_new_session=True,
             # 応答は1行。既定の 64KiB では枚数が多いと readline が溢れる。
@@ -2277,52 +2320,27 @@ class JobManager:
         payload: bytes,
         output_dir: Path,
         idle_sec: float,
-    ) -> tuple[bytes, bytes]:
-        """1 要求を送り、1 応答行を受け取る。プロセスは残す。
-
-        打ち切りの数え方は communicate 版と同じで、出来上がった枚数が増えている
-        間は待つ。stderr は溜め込むと詰まるので、応答を待つ間に読み出す。
-        """
+    ) -> bytes:
+        """Send one request, read one response; extend the idle deadline while output advances."""
         assert process.stdin is not None and process.stdout is not None
-        errors: list[bytes] = []
-        drain = asyncio.create_task(self._drain_stderr(process, errors))
+        process.stdin.write(payload if payload.endswith(b"\n") else payload + b"\n")
+        await process.stdin.drain()
+        reply = asyncio.create_task(process.stdout.readline())
         try:
-            process.stdin.write(payload if payload.endswith(b"\n") else payload + b"\n")
-            await process.stdin.drain()
-            reply = asyncio.create_task(process.stdout.readline())
             produced = -1
             while True:
                 done, _ = await asyncio.wait({reply}, timeout=idle_sec)
                 if reply in done:
-                    return reply.result(), b"".join(errors)  # noqa: TRY300
+                    return reply.result()
                 advanced = self._produced_count(output_dir)
                 if advanced <= produced:
-                    reply.cancel()
-                    with suppress(asyncio.CancelledError):
-                        await reply
                     raise TimeoutError
                 produced = advanced
         finally:
-            drain.cancel()
-            with suppress(asyncio.CancelledError):
-                await drain
-
-    @staticmethod
-    async def _drain_stderr(
-        process: asyncio.subprocess.Process, sink: list[bytes]
-    ) -> None:
-        """stderr を読み続ける。読まないとパイプが詰まって worker が止まる。"""
-        if process.stderr is None:
-            return
-        total = 0
-        while True:
-            chunk = await process.stderr.readline()
-            if not chunk:
-                return
-            if total < 64 * 1024:
-                sink.append(chunk)
-                total += len(chunk)
-
+            if not reply.done():
+                reply.cancel()
+                with suppress(asyncio.CancelledError):
+                    await reply
 
     @staticmethod
     def _device_mode(selected: ModelDescriptor, execution: HostExecution | None) -> str:
@@ -2530,7 +2548,7 @@ class JobManager:
         process = await self._reuse_or_spawn_worker(signature, executable, module, environment)
         self._processes[job_id] = process
         try:
-            stdout, stderr = await self._exchange_while_progressing(
+            stdout = await self._exchange_while_progressing(
                 process, stdin_payload, output_dir, timeout_sec
             )
         except TimeoutError:
@@ -2548,22 +2566,30 @@ class JobManager:
                 error=ErrorDetail(code="worker_timeout", message="image worker exceeded its timeout"),
             )
             return
+        except ValueError:
+            # StreamReader.readline translates a bounded line overflow to ValueError.
+            await self._retire_warm_worker()
+            await self._update(
+                job_id, reporter, status=JobStatus.FAILED, phase="generating",
+                error=ErrorDetail(code="worker_output_too_large", message="worker output exceeded its bound"),
+            )
+            return
         except (BrokenPipeError, ConnectionResetError):
             # 使い回そうとした相手が既に死んでいた。作り直して次の job で拾う。
             await self._retire_warm_worker()
-            await self._update(
-                job_id,
-                reporter,
-                status=JobStatus.FAILED,
-                phase="generating",
-                error=ErrorDetail(code="worker_error", message="the worker exited before it answered"),
-            )
+            with suppress(Exception):
+                await asyncio.wait_for(process.wait(), timeout=5)
+            error = _safe_worker_failure(None, process.returncode, no_reply=True)
+            logger.error("%s before replying job=%s", describe_worker_exit(process.returncode), job_id)
+            await self._update(job_id, reporter, status=JobStatus.FAILED, phase="generating", error=error)
             return
         finally:
             self._processes.pop(job_id, None)
         if not stdout:
-            # 応答が無いまま stdout が閉じた = worker が落ちている。
+            # 応答が無いまま stdout が閉じた = worker が落ちている。終了コードを確定させる。
             await self._retire_warm_worker()
+            with suppress(Exception):
+                await asyncio.wait_for(process.wait(), timeout=5)
         if self._stopping:
             return
         host_failure = self._host_failures.get(job_id)
@@ -2579,7 +2605,8 @@ class JobManager:
         if self.store.cancel_requested(job_id):
             await self._finish_canceled(job_id, reporter)
             return
-        if len(stdout) > 1024 * 1024 or len(stderr) > 64 * 1024:
+        if len(stdout) > 1024 * 1024:
+            await self._retire_warm_worker()
             await self._update(
                 job_id,
                 reporter,
@@ -2588,17 +2615,31 @@ class JobManager:
                 error=ErrorDetail(code="worker_output_too_large", message="worker output exceeded its bound"),
             )
             return
-        response: dict[str, Any] = {}
         try:
-            response = json.loads(stdout)
+            response = json.loads(stdout) if stdout else {}
         except (json.JSONDecodeError, UnicodeDecodeError):
-            pass
+            response = None
+        if not isinstance(response, dict) or (stdout and not response):
+            await self._retire_warm_worker()
+            await self._update(
+                job_id, reporter, status=JobStatus.FAILED, phase="generating",
+                error=ErrorDetail(code="worker_error", message="image worker returned an invalid response"),
+            )
+            return
+        if not stdout:
+            # EOF is a failure even if a child mistakenly exits zero.
+            error = _safe_worker_failure(None, process.returncode)
+            logger.error("%s without a result job=%s", describe_worker_exit(process.returncode), job_id)
+            await self._update(job_id, reporter, status=JobStatus.FAILED, phase="generating", error=error)
+            return
         if selected is not None and isinstance(response, dict):
             if response.get("ok") is True and isinstance(response.get("result"), dict):
                 response = response["result"]
             elif response.get("ok") is False:
                 detail = response.get("error", {})
-                error_code = str(detail.get("code", "worker_error"))
+                error = _safe_worker_failure(detail if isinstance(detail, dict) else {}, process.returncode)
+                error_code = error.code
+                await self._retire_warm_worker()
                 if error_code == "resource_oom":
                     self._record_oom(selected)
                     lighter = _LIGHTER_MODE.get(payload["model"]["runtime_options"]["device_mode"])
@@ -2607,22 +2648,12 @@ class JobManager:
                         # ので、事前に言い当てられない。落ちたら軽い載せ方で
                         # 走り直す。RAM のみなら VRAM の空きに左右されない。
                         self._downgraded[job_id] = lighter
-                        await self._retire_warm_worker()
                         await self._update(job_id, reporter, phase="generating", progress=0.06)
                         await self._execute_worker(
                             job_id, reporter, execution=execution, maintenance=maintenance
                         )
                         return
-                await self._update(
-                    job_id,
-                    reporter,
-                    status=JobStatus.FAILED,
-                    phase="generating",
-                    error=ErrorDetail(
-                        code=error_code,
-                        message=str(detail.get("message", "image worker failed"))[:300],
-                    ),
-                )
+                await self._update(job_id, reporter, status=JobStatus.FAILED, phase="generating", error=error)
                 return
         # 失敗は応答の形で分かる。worker を残している間は returncode がまだ無いので、
         # 終了コードだけを見ると、error を返して抜けた worker を成功と取り違える。
@@ -2630,16 +2661,10 @@ class JobManager:
         if isinstance(reported, dict) or process.returncode not in (None, 0):
             # error を返した worker はその場で抜ける。使い回しの相手から外す。
             await self._retire_warm_worker()
-            detail = reported if isinstance(reported, dict) else {}
-            code = str(detail.get("code", "worker_crash"))
-            message = str(detail.get("message", f"worker exited with code {process.returncode}"))
-            await self._update(
-                job_id,
-                reporter,
-                status=JobStatus.FAILED,
-                phase="generating",
-                error=ErrorDetail(code=code, message=message[:300]),
-            )
+            error = _safe_worker_failure(reported, process.returncode)
+            if not isinstance(reported, dict):
+                logger.error("%s without a result job=%s", describe_worker_exit(process.returncode), job_id)
+            await self._update(job_id, reporter, status=JobStatus.FAILED, phase="generating", error=error)
             return
         # 応答が返った worker は、その model を載せたまま次を受けられる。次の
         # 要求で broker へ「重みは既に自分が持っている」と言えるように残す。
@@ -2727,24 +2752,27 @@ class JobManager:
         try:
             asset_ids = await self._register_outputs(job, response, job_root)
         except CreativeEvaluationError as exc:
+            await self._end_linger(retire=True)
             await self._update(
                 job_id,
                 reporter,
                 status=JobStatus.FAILED,
                 phase="semantic_review",
-                error=ErrorDetail(code=exc.code, message=str(exc)[:300]),
+                error=ErrorDetail(code=exc.code, message="image output review did not complete"),
             )
             return
         except WorkerFailure as exc:
+            await self._end_linger(retire=True)
             await self._update(
                 job_id,
                 reporter,
                 status=JobStatus.FAILED,
                 phase="semantic_review",
-                error=ErrorDetail(code=exc.code, message=str(exc)[:300]),
+                error=ErrorDetail(code=exc.code, message="image output did not pass validation"),
             )
             return
-        except StrictEditError as exc:
+        except StrictEditError:
+            await self._end_linger(retire=True)
             code = (
                 "outpaint_invariant_failed"
                 if job.request.constraints.get("edit_mode") == "outpaint"
@@ -2755,32 +2783,30 @@ class JobManager:
                 reporter,
                 status=JobStatus.FAILED,
                 phase="validate",
-                error=ErrorDetail(code=code, message=str(exc)[:300]),
+                error=ErrorDetail(code=code, message="the image did not preserve the required edit boundaries"),
             )
             return
         except BriefDefectError as exc:
+            await self._end_linger(retire=True)
             # 用途に対して客観的に誤っている。予算の話ではないので、成功として
             # 返さず理由を名指しで失敗させる。作り直しは A3 の範囲。
-            logger.info(
-                "job %s does not satisfy its brief: %s",
-                job_id,
-                [item.document() for item in exc.defects],
-            )
+            logger.info("job %s does not satisfy its brief (structured validation failed)", job_id)
             await self._update(
                 job_id,
                 reporter,
                 status=JobStatus.FAILED,
                 phase="validate",
-                error=ErrorDetail(code=exc.code, message=str(exc)[:300]),
+                error=ErrorDetail(code=exc.code, message="image output did not meet the brief requirements"),
             )
             return
-        except (KeyError, TypeError, ValueError, OSError) as exc:
+        except (KeyError, TypeError, ValueError, OSError):
+            await self._end_linger(retire=True)
             await self._update(
                 job_id,
                 reporter,
                 status=JobStatus.FAILED,
                 phase="validate",
-                error=ErrorDetail(code="artifact_integrity_failed", message=str(exc)[:300]),
+                error=ErrorDetail(code="artifact_integrity_failed", message="worker output files could not be validated"),
             )
             return
         # 完了を告げる前に降ろす。ここで抱えたままにすると、成功を受け取った

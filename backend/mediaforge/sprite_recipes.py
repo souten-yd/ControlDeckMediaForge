@@ -41,7 +41,9 @@ SUBJECT_PHRASE = {
     "object": "one object centered, whole object visible",
     "effect": "one effect centered, whole effect visible, no people, no character",
 }
-SUBJECT_NOUN = {"character": "character", "object": "object", "effect": "effect"}
+# ship（宇宙船）は物の様式で描く（人物の語を含まない）。既存の 3 つの文面は変えない。
+SUBJECT_PHRASE["ship"] = SUBJECT_PHRASE["object"]
+SUBJECT_NOUN = {"character": "character", "object": "object", "effect": "effect", "ship": "ship"}
 
 
 def style_for(subject: str = "character") -> str:

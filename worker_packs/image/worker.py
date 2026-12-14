@@ -256,6 +256,12 @@ class ImageWorker:
             if value not in {"none", "int8"}:
                 raise ValueError("worker model runtime options are invalid")
             family_options[key] = value
+        if device_mode == "cpu":
+            # int8（quanto）は CPU で動かない（_weight_int8pack_mm_cpu: A must be
+            # contiguous on the last dimension）。CPU 実行は bf16 のまま走らせる。
+            for key in ("text_encoder_quantization", "transformer_quantization"):
+                if key in family_options:
+                    family_options[key] = "none"
         if "guidance_scale" in runtime_options:
             value = runtime_options["guidance_scale"]
             # 0 は「CFG を使わない」という指示である。Turbo 系はそれを前提に

@@ -205,16 +205,18 @@ def test_unavailable_evaluator_preserves_deterministically_valid_asset(tmp_path:
     assert reviewer.calls == []
 
 
-def test_deterministic_failure_prevents_semantic_review(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+def test_deterministic_failure_prevents_semantic_review(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog):
     reviewer = Reviewer([True])
     app = create_app(fake_settings(tmp_path), creative_evaluator=reviewer)
 
     def fail_validation(_: Path):
-        raise ValueError("deterministic failure")
+        raise ValueError("SYNTHETIC_ARTIFACT_PRIVATE_6B2 /tmp/synthetic-private-file")
 
     monkeypatch.setattr("mediaforge.jobs.validate_png", fail_validation)
     with TestClient(app) as client:
         terminal = wait_terminal(client, client.post("/api/v1/jobs", json=request()).json()["id"])
+        assert client.app.state.jobs._warm_worker is None
     assert terminal["status"] == "failed"
-    assert terminal["error"]["code"] == "artifact_integrity_failed"
+    assert terminal["error"] == {"code": "artifact_integrity_failed", "message": "worker output files could not be validated"}
+    assert "SYNTHETIC_ARTIFACT_PRIVATE_6B2" not in caplog.text
     assert reviewer.calls == []

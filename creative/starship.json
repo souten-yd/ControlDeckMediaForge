@@ -1,0 +1,418 @@
+{
+  "version": 1,
+  "factions": [
+    "imperial",
+    "federation",
+    "dictatorship",
+    "advanced",
+    "bio",
+    "precursor",
+    "pirate",
+    "machine",
+    "frontier",
+    "corporate",
+    "far_future",
+    "ancient_colossus",
+    "clockwork",
+    "crystalline",
+    "hive",
+    "abyssal",
+    "mycelial",
+    "verdant",
+    "fieldwork"
+  ],
+  "types": [
+    {
+      "id": "space_warship",
+      "label": {
+        "ja": "宇宙戦闘艦",
+        "en": "Space warship"
+      },
+      "doctrine": {
+        "ja": "宇宙空間で戦う艦。標準の種類です。",
+        "en": "A ship that fights in open space. The standard type."
+      },
+      "prompt": "a spaceship that sails only in the vacuum of deep space, a spacecraft hull with engine nozzles and no keel or waterline, clearly NOT a seagoing naval warship and with no ocean, sea, water, waves or sky",
+      "classes": [
+        "corvette",
+        "destroyer",
+        "cruiser",
+        "battleship",
+        "carrier",
+        "dreadnought"
+      ],
+      "default_view": "three_quarter",
+      "hardpoint_hints": {}
+    },
+    {
+      "id": "interstellar",
+      "label": {
+        "ja": "恒星間航行艦",
+        "en": "Interstellar cruiser"
+      },
+      "doctrine": {
+        "ja": "長い航海のための艦。巨大な推進区画と居住環、遮蔽盾。",
+        "en": "Built for very long voyages: a huge drive section, habitat ring and radiation shield."
+      },
+      "prompt": "an interstellar long-voyage ship: an enormous propulsion section with oversized drive cones at the stern, a rotating habitat ring or stacked habitat drums, a large forward radiation and dust shield disc, long truss spine linking the sections, fuel tanks and radiator panels, defensive weapons small compared to the ship, built for decades of travel rather than battle",
+      "classes": [
+        "cruiser",
+        "battleship",
+        "carrier",
+        "dreadnought"
+      ],
+      "default_view": "three_quarter",
+      "hardpoint_hints": {
+        "engine": {
+          "ja": "推進区画の噴射口・燃料タンクの位置",
+          "en": "drive nozzles and fuel tank positions"
+        },
+        "shield": {
+          "ja": "前方の遮蔽盾の位置",
+          "en": "forward radiation shield position"
+        }
+      }
+    },
+    {
+      "id": "lander",
+      "label": {
+        "ja": "降下・揚陸艦",
+        "en": "Landing craft"
+      },
+      "doctrine": {
+        "ja": "大気圏へ降りて兵と物を下ろす艦。耐熱の底面と着陸脚。",
+        "en": "Descends through the atmosphere to unload troops and cargo: a heat-resistant belly and landing legs."
+      },
+      "prompt": "an atmospheric descent and landing craft: a blunt rugged hull with a broad heat-shield belly scorched by re-entry, sturdy telescoping landing legs with wide pads, large cargo and troop ramp doors, retro thruster clusters pointing downward, compact defensive turrets, grounded utilitarian look, shown in a landing stance",
+      "classes": [
+        "corvette",
+        "destroyer",
+        "cruiser"
+      ],
+      "default_view": "side",
+      "hardpoint_hints": {
+        "engine": {
+          "ja": "着陸用の逆噴射口の位置",
+          "en": "retro thruster positions"
+        },
+        "hangar": {
+          "ja": "積み下ろしの扉の位置",
+          "en": "unloading ramp door positions"
+        }
+      }
+    },
+    {
+      "id": "sky_ship",
+      "label": {
+        "ja": "大気圏内飛行艦",
+        "en": "Sky ship"
+      },
+      "doctrine": {
+        "ja": "雲の中を飛ぶ艦。揚力の翼や浮揚機関で空に浮く。",
+        "en": "Flies through clouds, held up by lifting wings or levitation engines."
+      },
+      "prompt": "an atmospheric flying ship: a streamlined hull held aloft by broad lifting wings or large levitation rotors and buoyant envelopes, tail fins and rudders, propellers or ducted fans, observation decks, weapons on sponsons along the sides, weathered by wind, drifting among clouds",
+      "classes": [
+        "corvette",
+        "destroyer",
+        "cruiser",
+        "battleship",
+        "carrier"
+      ],
+      "default_view": "three_quarter",
+      "hardpoint_hints": {
+        "engine": {
+          "ja": "翼・回転翼・浮揚機関の位置",
+          "en": "wing, rotor or levitation engine positions"
+        }
+      }
+    },
+    {
+      "id": "ground_battleship",
+      "label": {
+        "ja": "地上戦艦",
+        "en": "Land battleship"
+      },
+      "doctrine": {
+        "ja": "地上を進む巨大な戦闘車両。無限軌道や車輪、ホバーで動く。",
+        "en": "A huge ground-going war vehicle on tracks, wheels or hover skirts."
+      },
+      "prompt": "a ground-going land battleship: a massive armored hull riding on giant continuous tracks, rows of huge wheels or hover skirts, a low wide chassis, tiered turret decks with large main guns, thick sloped armor, exhaust stacks, dust and mud kicked up, built for fighting on the surface",
+      "classes": [
+        "destroyer",
+        "cruiser",
+        "battleship",
+        "dreadnought"
+      ],
+      "default_view": "side",
+      "hardpoint_hints": {
+        "engine": {
+          "ja": "無限軌道・車輪・ホバーの位置（推進器の代わり）",
+          "en": "track, wheel or hover skirt positions (in place of thrusters)"
+        }
+      }
+    },
+    {
+      "id": "mobile_fortress",
+      "label": {
+        "ja": "移動要塞",
+        "en": "Mobile fortress"
+      },
+      "doctrine": {
+        "ja": "歩行脚や這う軌道で動く城塞。城壁と多層の砲台。",
+        "en": "A walking or crawling fortress with curtain walls and layered gun emplacements."
+      },
+      "prompt": "a mobile walking fortress: a towering castle-like structure carried on huge articulated walking legs or giant crawler tracks, thick curtain walls and bastions, many tiers of gun batteries and missile silos, a central keep tower, gate and ramp openings, vast scale with tiny structures on its surface",
+      "classes": [
+        "battleship",
+        "carrier",
+        "dreadnought"
+      ],
+      "default_view": "side",
+      "hardpoint_hints": {
+        "engine": {
+          "ja": "歩行脚・巨大な軌道の位置（推進器の代わり）",
+          "en": "walking leg or crawler positions (in place of thrusters)"
+        },
+        "turret": {
+          "ja": "城壁や多層の砲台の位置",
+          "en": "wall and tiered battery positions"
+        }
+      }
+    },
+    {
+      "id": "space_fortress",
+      "label": {
+        "ja": "宇宙要塞・基地",
+        "en": "Space fortress"
+      },
+      "doctrine": {
+        "ja": "宇宙に停留する巨大な構造。ドック・環・砲台。",
+        "en": "A huge stationary structure in space with docks, rings and gun batteries."
+      },
+      "prompt": "a stationary space fortress and orbital base: a vast structure of connected modules, giant rotating rings, open docking bays and gantries with small ships docked, heavy gun batteries and defense turrets studding the surface, a central core tower, solar and radiator arrays, no engines of its own beyond station-keeping thrusters",
+      "classes": [
+        "battleship",
+        "carrier",
+        "dreadnought"
+      ],
+      "default_view": "three_quarter",
+      "hardpoint_hints": {
+        "hangar": {
+          "ja": "ドック・格納庫の位置",
+          "en": "dock and hangar bay positions"
+        },
+        "engine": {
+          "ja": "姿勢制御用の小さな推進器の位置",
+          "en": "small station-keeping thruster positions"
+        }
+      }
+    },
+    {
+      "id": "naval",
+      "label": {
+        "ja": "水上・潜航艦",
+        "en": "Naval vessel"
+      },
+      "doctrine": {
+        "ja": "海の上や海中を進む艦。船体と潜望塔。",
+        "en": "Sails on or dives beneath the sea: a ship hull and periscope tower."
+      },
+      "prompt": "a seagoing naval vessel: a long ship hull cutting through water with a bow wave, or a submersible streamlined hull with a conning tower and periscope mast, deck guns and missile hatches, propeller wash, wet dark plating, sea spray",
+      "classes": [
+        "corvette",
+        "destroyer",
+        "cruiser",
+        "battleship",
+        "carrier",
+        "dreadnought"
+      ],
+      "default_view": "side",
+      "hardpoint_hints": {
+        "engine": {
+          "ja": "スクリュー・ウォータージェットの位置",
+          "en": "propeller or water-jet positions"
+        },
+        "bridge": {
+          "ja": "艦橋・潜望塔の位置",
+          "en": "bridge or conning tower position"
+        }
+      }
+    }
+  ],
+  "classes": [
+    {
+      "id": "corvette",
+      "label": {
+        "ja": "コルベット",
+        "en": "Corvette"
+      },
+      "prompt": "a small fast corvette, short compact hull about 60 meters long, two or three small turrets, a single bridge window, one or two engines, agile proportions",
+      "length_m": 60,
+      "hardpoints": {
+        "turret": [
+          1,
+          3
+        ],
+        "engine": [
+          1,
+          2
+        ],
+        "light": [
+          2,
+          6
+        ]
+      }
+    },
+    {
+      "id": "destroyer",
+      "label": {
+        "ja": "駆逐艦",
+        "en": "Destroyer"
+      },
+      "prompt": "a destroyer escort, slim hull about 150 meters long with a sharp bow, four to six turrets in forward and aft groups, a small raised bridge, two or three engines, ready-for-action proportions",
+      "length_m": 150,
+      "hardpoints": {
+        "turret": [
+          3,
+          6
+        ],
+        "engine": [
+          2,
+          4
+        ],
+        "light": [
+          3,
+          8
+        ]
+      }
+    },
+    {
+      "id": "cruiser",
+      "label": {
+        "ja": "巡洋艦",
+        "en": "Cruiser"
+      },
+      "prompt": "a line cruiser, balanced hull about 350 meters long, a prominent bridge tower, six to ten turrets along the dorsal and flanks, a small hangar bay, three or four engines",
+      "length_m": 350,
+      "hardpoints": {
+        "turret": [
+          5,
+          10
+        ],
+        "engine": [
+          3,
+          5
+        ],
+        "light": [
+          4,
+          10
+        ]
+      }
+    },
+    {
+      "id": "battleship",
+      "label": {
+        "ja": "戦艦",
+        "en": "Battleship"
+      },
+      "prompt": "a battleship, massive hull about 900 meters long, heavily armored with thick layered plating, four to eight enormous main cannons in large turrets plus secondary batteries, a fortified command tower, three to six large engines",
+      "length_m": 900,
+      "hardpoints": {
+        "turret": [
+          4,
+          8
+        ],
+        "engine": [
+          3,
+          6
+        ],
+        "light": [
+          4,
+          12
+        ]
+      }
+    },
+    {
+      "id": "carrier",
+      "label": {
+        "ja": "空母",
+        "en": "Carrier"
+      },
+      "prompt": "a fleet carrier, wide flat-decked hull about 1100 meters long with a long open launch deck and a large hangar mouth, many small defensive turrets, a command island offset to one side, several fighter craft parked on the deck, four to six engines",
+      "length_m": 1100,
+      "hardpoints": {
+        "turret": [
+          4,
+          12
+        ],
+        "engine": [
+          4,
+          6
+        ],
+        "light": [
+          6,
+          16
+        ]
+      }
+    },
+    {
+      "id": "dreadnought",
+      "label": {
+        "ja": "旗艦（超弩級）",
+        "en": "Flagship dreadnought"
+      },
+      "prompt": "the fleet flagship dreadnought, gigantic hull about 2500 meters long, towering command citadel, an overwhelming array of heavy turrets and a single enormous spinal main weapon, layered armor, many large engines, a presence of absolute command",
+      "length_m": 2500,
+      "hardpoints": {
+        "turret": [
+          8,
+          16
+        ],
+        "engine": [
+          5,
+          9
+        ],
+        "light": [
+          8,
+          24
+        ]
+      }
+    }
+  ],
+  "views": [
+    {
+      "id": "three_quarter",
+      "label": {
+        "ja": "斜め（鑑賞用）",
+        "en": "Three-quarter (showcase)"
+      },
+      "prompt": "three-quarter front view from slightly above, dynamic angle, the whole ship fully visible with a little margin on all sides, strong rim lighting",
+      "width": 1344,
+      "height": 768
+    },
+    {
+      "id": "top_down",
+      "label": {
+        "ja": "真上（艦隊戦用）",
+        "en": "Top-down (fleet battle)"
+      },
+      "prompt": "strict top-down orthographic view looking straight down on the ship, the bow pointing to the top of the image, perfectly vertical centerline, the whole ship fully visible with margin, flat even lighting",
+      "width": 768,
+      "height": 1344
+    },
+    {
+      "id": "side",
+      "label": {
+        "ja": "真横（横スクロール用）",
+        "en": "Side (side-scroller)"
+      },
+      "prompt": "strict side elevation view, the bow pointing to the right of the image, horizontal centerline, the whole ship fully visible with margin, flat even lighting",
+      "width": 1344,
+      "height": 768
+    }
+  ],
+  "common": {
+    "prompt": "Original spaceship design, high-quality game concept art, highly detailed, crisp panel lines, believable scale and engineering, full ship visible, one ship only, plain neutral dark grey background, no text, no logo, no planets, no other ships, no people, an original design that does not resemble any existing franchise ship"
+  }
+}

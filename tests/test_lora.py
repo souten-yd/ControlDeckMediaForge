@@ -426,7 +426,7 @@ def test_a_worker_that_keeps_producing_is_not_cut_off(tmp_path: Path):
     finished = asyncio.run(manager._exchange_while_progressing(
         SlowButWorking(images=6), b"", outputs, 0.1,
     ))
-    assert finished[0] == b'{"ok": true}'
+    assert finished == b'{"ok": true}'
     # 予算を総時間で組んでいたら、6 枚ぶんは 1 猶予に収まらず切られていた。
     assert len(list(outputs.iterdir())) == 6
 

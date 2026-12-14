@@ -1,5 +1,63 @@
 # Media Forge implementation status
 
+## 2026-12-15 メカ工房の節ごとの出所と欠損部品
+
+- 継ぎ手だけを保存しても、節ごとの元画像・生成 job・seed は変えない。他の部品の画像を指す版は選ばない。
+- 必要な節が全部そろうまでは完成・在庫に出さない。素材の登録途中で止まった部品、削除された画像や版を、取得のついでに再生成しない。ゴミ箱から戻した既存素材は元の ID のまま使う。
+- メカ API とライブラリのゴミ箱の隔離試験 33 件に合格。GPU・本番データ・本番サービスは使用していない。旧版で全素材が物理削除され、生成後の記録も残っていない場合は未完成との区別がつかない。
+
+## 2026-12-14 メカ工房の歩行・接地補正
+
+足先と横方向の歩幅・ゲーム側移動量を保ち、脚が届くよう胴を少し下げて 2 節を解き直す。画面の TS と書き出しの Python は同じ計算。
+待機や届いていた姿勢、部品・Rig v1、歩行と移動攻撃の境界コマは変えない。補正しきれない歩幅は引き続き警告する。
+
+比較（機体型の同じテスト部品、16 コマ、最大伸び超過 px）:
+- 二脚 step 17: 歩行 3.80 → 0、移動攻撃 8.48 → 0。
+- 逆関節 step 17: 歩行・移動攻撃とも 6.74 → 0。
+- 四脚 step 11: 歩行 4.96 → 0、移動攻撃 8.19 → 0。
+- 足の滑りは 0 px のまま。上腿・下腿の長さ不変。継ぎ目の移動は各動作の途中の最大移動以下。
+
+合格: 接地補正を入れた全 backend 2824 件（29 skip）。最終の丸め調整後は対象 backend 96 件、Node 17 件、frontend build/check、Chrome 1280/320 の画面 160 件・隔離した実 backend と偽の部品生成を通す 24 件。広い歩幅の 128 コマで TS/Python の姿勢差も 1e-9 px 以下。
+既存「アニメーション-2」は Wan Animate 2 Distilled の Motion Transfer（Wan2.2 TI2V 5B とは別）。既存 3 試写で 49 コマの始終輪郭 IoU は 0.926〜0.944。
+CPU の新しい試験用駆動動画は 16 コマを 3 周し、49 コマ目を 1 コマ目と同位相にした（圧縮後の始終輪郭 IoU: 歩行 0.9975、待機 0.9962）。新しい生成推論・本番・ゲーム実機は未検証。
+## 2026-12-15 下に浮く影の除去と「作業機・サルベージ型」
+
+- メカ・艦の共通目録に fieldwork（作業機・サルベージ型）。既定の文明と従来の指示文は維持。メカと艦の基準絵で象牙・濃紺・琥珀、太い外形と側面の読みやすさを揃える。
+- メカの生成画像を部品へ収めるとき、輪郭と離れた暗い半透明の横長の床影だけを切り離す。接触する輪郭、明るい発光、完全に不透明な別部品は維持する。新しいモデルやGPU処理は不要。
+- 既存試作のRGBA画像138枚を比較し、132枚は無変更。影のある頭部の外枠は 426×499 → 426×405 と 484×582 → 484×514。矩形計算のCPU時間は平均0.17 → 0.27ms/枚（1回の試行）。
+- 関連バックエンド183件、Node21件。新規Wan推論・配布・ControlDeck本番への反映は実施していない。
+
+## 2026-12-14 メカ工房の backend（ux1/mech-workshop）
+
+実装: `backend/mediaforge/mech.py`（目録の検証・brief・設計図・assemble・to_rig・motion_report・生成の要求）、`mech_rig.py`（pose・renderRig・parseRig の移植）、`mech_outputs.py`（描画・節への分割・部品の保存と在庫・設計図の保存・書き出し）、`mech_cli.py`。
+口: HTTP `/api/v1/mech/{catalog,brief,parts,part,inventory,assemble,export}`、RPC `mech.*`（`mech.part.get`）、agent `/addon/v1/agent/mech/{catalog,parts,assemble,export}`（道具 `media.mech.*`・`schemas/mech-*-request.json`）、`./mf.sh mech catalog|brief|blueprint validate|rig`。
+`starship.validate_hardpoints` に kind `socket`（role・accepts・layer・arc）を足した。`store` に素材の検索 `provenance_by_operation` と job の引き当て `job_by_constraint` を足した（新しい台帳は無い）。
+
+実測:
+- `./mf.sh tests run --suite backend` → 全 2825: 合格 2796・失敗 0・飛ばし 29・揺れ 0。判定は不合格だが理由は期限切れの隔離 #32（backend 1 件）・#33（node 1 件）だけ。新規の試験: test_mech.py 66（parametrize 込み）・test_mech_render.py 10・test_mech_api.py 12。
+- `./mf.sh tests run --suite node` → 全 41: 合格 40・失敗 1（#33 の model-animation）。`node --test tests/mech-logic.test.mjs tests/game2d-rig.test.mjs tests/starship-logic.test.mjs tests/game2d-logic.test.mjs` → 33 合格。`node frontend/build.mjs --check` 合格（frontend は変更なし）。
+- `scripts/mech_workshop_ui_e2e.mjs`（模擬）→ 合格 158・不合格 0。`scripts/mech_workshop_live_e2e.mjs`（本物の backend + 偽の生成器）→ 合格 24・不合格 0。
+- Python と Chrome の描画の差（実測）: 平均 0.4〜1.1 / 255、大きな差の画素 0.4〜0.7 %（3 本: 二脚 walkAttack・四脚 walk・ホバー walk）。
+
+NOT TESTED: 実モデルでの部品の生成と、背景抜き・節への分割の質（分割は仮の方法）、ControlDeck の埋め込み（RPC）の実機、`recipe_table` の sheet / reference の組の生成。9130 の本番・本番の data には触っていない。
+
+
+## 2026-12-14 メカ工房の画面の試作と契約（ux1/mech-workshop）
+
+- 設計は `docs/design-mech-workshop.md`。部品の目録 `creative/parts.json`（枠 9・系統 6・型 5・部品の型 66）、継ぎ手（hardpoints v1 に kind `socket` を追加）、設計図 v1、関節設定 v1 への書き出し。backend の口（`/api/v1/mech/*`・`mech.*`・`media.mech.*`・`./mf.sh mech`）は**未実装**で、画面は模擬の応答で動かした。
+- 「ゲーム素材（2D）」に入口「メカ工房」。文明と型 → 部品（候補・入れ替え・ロック・作り直し）→ 組み立て（継ぎ手・描く順）→ 動き（4 動作・コマ送り・質の目安）→ 書き出し、部品の在庫。
+- `renderRig` に任意の引数 `layers`（層ごとの絵）を追加。省いた呼び出しは不変。
+- `CHROME_BIN=/usr/bin/google-chrome node scripts/mech_workshop_ui_e2e.mjs` → 合格 158・不合格 0（1280 px 二脚・320 px 四脚・390 px 英語ダーク戦車・口の無いサーバー）。`node scripts/starship_ui_e2e.mjs` → 合格 149・不合格 0（共有した部品の退行なし）。
+- `node --test tests/mech-logic.test.mjs tests/game2d-rig.test.mjs tests/starship-logic.test.mjs tests/game2d-logic.test.mjs` → 33 合格。`node frontend/build.mjs --check` 合格（辞書 890 件・過不足なし）、`node frontend/i18n-tool.cjs missing` は `[]`。
+- NOT TESTED: 実モデルでの部品の生成、実 backend との結合、ControlDeck の埋め込み、実機（iPhone）。`tests/model-animation.test.mjs` は three が node_modules に無く、この差分の前から失敗している。
+
+## 2026-12-13 艦船工廠の画面（ux1/starship-ui）
+
+- 「ゲーム素材（2D）」に入口「艦船工廠」を追加。設計（勢力・艦級・視点・追加の指定・枚数）→ 艦隊（艦級ごとの列・進み具合・失敗と作り直し）→ 取り付け位置（置く・ドラッグ・矢印キー・向き / 大きさ / 射界・取り消し・一覧）→ 書き出し。画面は docs/design-starship-foundry.md §4 の口だけを使う（単体表示は HTTP、埋め込みは同じ名前の RPC `starship.*` を呼ぶ作り）。backend・addon.json・schemas は変更なし。
+- 別ポート 19151・別 data dir・Chrome で `CHROME_BIN=/usr/bin/google-chrome node scripts/starship_ui_e2e.mjs` が 129 項目合格（1280 px・320 px の通し、390 px の英語・ダーク、口が無いサーバー）。/api/v1/starship/* と生成の仕事・絵は Playwright の page.route で差し替えた（見本のカタログは tests/fixtures/starship-catalog.json）。fleet・brief・hardpoints・export へ送る中身が §4 の形で、保存した取り付け位置が §5 の検証を通ること、横にはみ出さないこと、押す的が 44 px 以上であることを確かめた。
+- `node frontend/build.mjs --check` 合格、`node frontend/i18n-tool.cjs missing` は `[]`、`node --test tests/starship-logic.test.mjs` 9 件成功。
+- NOT TESTED: 本物の backend（ux1/starship-foundry）との結合、実モデルでの生成、ControlDeck 埋め込み（RPC `starship.*` は backend に未実装）、実機スマホ、`./mf.sh test` の全体実行（Python は変更なし）。
+
 ## 2026-12-13 歩行しながら攻撃（ux1/moving-attack）
 
 - ux1/mechamix-rig（#697）の上に、関節設定の 4 つ目の動作 walkAttack を追加。足先は歩行と同じ軌道、上体は攻撃の動き（胴の前進 0.36 倍・傾き 0.75 倍）。脚の付け根は胴体に乗せ、膝は逆運動学で解き直す。Codex の作りかけ（ffe3a0f）では付け根が歩行の位置に残り、胴体側と最大 11.2 px（白・8 コマ目）・12.9 px（琥珀・6 コマ目）ずれていた。関節の丸（半径 18・13.5 px）に隠れて隙間は見えなかったが、f413cdc で 0 px にした。
@@ -20548,3 +20606,91 @@ NOT TESTED: 実際のダウンロード（鍵つきの 401 → 成功を含む�
 同じ model の別の版を 2 つ入れたときの「入っているもの」の見え方（名前が同じ 2 行になる）、
 `models.evaluate` を画面のボタンから始める道（単体表示では出さない）、iOS の実機。
 Hugging Face からの LoRA・VAE・embedding は backend が未対応のまま（画面は選べないことと理由を出す）。
+## 艦船工廠（Starship Foundry）backend（2026-12-13・ux1/starship-foundry）
+
+設計の正は `docs/design-starship-foundry.md`。画面は別ブランチ（ux1/starship-ui）。
+
+実装済み（CPU・fake worker・合成画像）: `creative/starship.json`（勢力 8・艦級 6・視点 3）、`creative/concepts.json`（SF 原画 7 種の移設）、
+`backend/mediaforge/starship.py`（catalog / brief / fleet_requests / validate_hardpoints / concept_brief）、`starship_outputs.py`（保存・書き出し。既存の
+`sprite_outputs.publish` と `cutout.cut_out_background` を使用）、HTTP `/api/v1/starship/*` と agent `/addon/v1/agent/starship/*`（同じ本体）、
+agent tool `media.starship.catalog|fleet|export` と `schemas/starship-*-request.json`、CLI `./mf.sh starship`、
+統廃合 a（原画のバイト一致）・b（ship の様式。prop・effect も同じ表で直した）・c（subject に ship を追加）。
+
+実測（実行したコマンドと結果）:
+- `.venv/bin/python -m pytest tests/test_starship.py -p no:warnings` → 62 passed（0.10 秒）。カタログ・brief の決定論・hardpoints の境界・concept 28 文の一致・
+  ship の様式の前後・CLI・契約。
+- `.venv/bin/python -m pytest tests/test_starship_api.py -p no:warnings` → 10 passed。HTTP と agent の出力が同一、艦隊が image.generate job で作られる
+  （画面は即返し・agent は Host の lease 付きで直列）、保存と書き出しの provenance・lineage・zip の中身、平らな背景の透過。
+- 旧 TS との一致: `node` で移設前の `frontend/src/game2d-concept.tsx` の originals・briefFor を評価した 7 種×4 段 = 28 文を
+  `tests/fixtures/starship/concept_briefs.json` に固定し、`concept_brief()` が全件で完全一致（追加指定ありは `+"\n"+extra.trim()` と一致）。
+  生の TS を実行して比べる試験も入っている（TS から originals が消えたら自動で skip）。
+- 隣接: test_contracts・test_agent_tool_writing・test_sprite_api・test_sprite_workspace・test_sprite_gates・test_sprite_variant・test_release_bundle を通した（失敗 0）。
+- `./mf.sh tests run --suite backend` → 全 2718: 合格 2689・失敗 0・飛ばし 29・揺れ 0（6.2 分）。判定は台帳の期限切れ隔離 2 件
+  （test_blender_publication_lock と node の model-animation）で「不合格」と出たが、どちらも今回の差分と無関係（触っていない領域）。
+- `./mf.sh starship catalog --ids / brief / hardpoints validate` を実行し、正常（終了 0）と寸法違い（終了 2・`hardpoints_size_mismatch`）を確認。
+
+NOT TESTED:
+- 実モデル（Z-Image Turbo・Klein 4B）での生成。fake worker の画像で job の経路だけ確認した。8 勢力の見た目・prompt の質は未評価。
+- 実 ControlDeck（Host）経由の MCP 呼び出し（Host stub の試験のみ）。稼働中の 9130 には触っていない。
+- 実画像（モデル出力）での透過の抜け具合（cut_out_background は合成の平らな背景でのみ確認。matting モデルは使っていない）。
+- 画面（ux1/starship-ui）との結合・game2d-concept.tsx の移行・E2E。`node frontend/build.mjs --check` は frontend を触っていないので流していない。
+- 統廃合 b の「実生成で人物の語が消えたことの確認」（実モデルが要る。指示文の差は試験で固定済み）。
+- 設計書 §6 の 4 行目（2D 素材の ship 生成に top_down の brief を選べるようにする）は未着手（評価の後）。
+
+画面担当の要望への追従（同日）: /ws の RPC `starship.*`、`GET /api/v1/starship/hardpoints`（無ければ 404）、export の sizes を長い辺 px（8..512）・formats に sheet を追加、
+座標は 0..width-1・angle は 0〜359 の整数、seed 省略は乱数、エラーコード表を設計書 §5b へ。`pytest tests/test_starship.py tests/test_starship_api.py tests/test_sprite_api.py` → 89 passed・4 skipped。
+上の「./mf.sh tests run --suite backend」の数字はこの追従の前の差分での実測。追従後の全体は下の最終行を参照。
+NOT TESTED: /ws RPC を実 ControlDeck の埋め込みから呼ぶこと（Host stub の WebSocket のみ）。
+最終実測（追従後の差分 075495d）: `./mf.sh tests run --suite backend` → 全 2722: 合格 2693・失敗 0・飛ばし 29・揺れ 0（8.9 分）・判定 合格。
+`./mf.sh test`（素の pytest）は、追従前の差分で 1 回流したが途中で差分を変えたため中断した（結果は採らない）。追従後は同じ試験集合を suite で流した数字だけが実測。
+
+
+## 艦船工廠: 文明の目録・艦の種類（ux1/starship-foundry・2026-12-13）
+
+実装: `creative/civilizations.json`（18 文明・メカと艦で共通）、`starship.json` の factions を目録の id の並びへ、`starship.civilizations()`、catalog に勢力の `group` と `types` 8 種、
+`type`（省略可）を brief・fleet・schema・/ws・agent・CLI（--type）へ。画面は系統の chip と種類のカード。設計書 §3b。
+
+実測:
+- `.venv/bin/python -m pytest tests/test_starship.py tests/test_starship_api.py tests/test_sprite_api.py` → 全件合格（skip 4 は従来どおり）。新規: 目録の検証（id 一意・group の値・18 件・既存 8 種の ship_prompt が固定の写しと一致）、
+  未知の文明の拒否、既定の種類で brief が 1 文字も変わらないこと、種類ごとの断片・使える艦級、ship_class_not_for_type・unknown_ship_type、fleet の job への type、CLI の --type。
+- `node frontend/build.mjs --check` → 辞書 890 件・過不足なし・型検査と成果物の古さを通過。`node --test tests/starship-logic.test.mjs` → 9 合格。
+- `CHROME_BIN=/usr/bin/google-chrome node scripts/starship_ui_e2e.mjs` → 合格 149・不合格 0（PC 1280・携帯 320）。系統 chip（古代で 3 枚・外れた選びは先頭へ・すべてで 18 枚）、種類 8 枚、
+  移動要塞・降下艦で艦級が 3 つだけになり視点が既定へ移ること、宇宙戦闘艦へ戻すと 6 艦級、横はみ出しなし・的 44 px 以上。
+- `scripts/starship_live_e2e.mjs`（本物の backend）→ 合格 19・不合格 0。勢力 18・種類 8、brief の type あり・なし、使えない艦級の 422。
+
+NOT TESTED:
+- 実モデルでの 18 文明・8 種類の見た目（指示文の質）。文明×種類の組み合わせ（例: 菌糸型の移動要塞）が破綻しないかは未評価。
+- 取り付け位置の画面で種類の目安（hardpoint_hints）を実表示すること（型検査と build のみ。e2e では未確認）。
+- `mech_prompt` は未使用（メカ工房が使う）。メカの見た目の評価は未実施。
+- 実 ControlDeck の MCP 経由（Host stub のみ）。稼働中の 9130 には触っていない。
+
+## 艦船工廠: 取り付け位置で艦の推進・灯火を確認
+
+艦隊の完成タイル → 取り付け位置 →「動きを確認」。同じ画像をそのまま表示し、保存前も含めた推進器の位置・角度と灯火を重ねる。待機・巡航・加速で噴射の長さ・周期を切り替える。再生は初期停止、閉じると停止し、動きを抑える端末設定では静止。プレビュー操作自体は再生成・保存・書き出しをしない。
+
+実測:
+- `node frontend/build.mjs --check` 合格（型、辞書、成果物）。
+- `node --test tests/starship-logic.test.mjs` 9 合格。
+- `CHROME_BIN=/usr/bin/google-chrome node scripts/starship_live_e2e.mjs --port 19666` 39 合格・失敗 0。単体版本物 backend／別ポート・データ、偽生成器、1280 / 320 px。元画像 URI 同一、推進器なしの案内、加速で噴射が変わる、灯火の反映、再生・停止・動き低減、操作による書込要求なし、横はみ出しなし、既存ハードポイントの保存読み戻しと書き出し。
+
+NOT TESTED: 実モデル出力の作例・実 ControlDeck 埋め込み・実機モバイル Safari。製品の生成／書き出し形式は変更しない。稼働中のアドオン・GPU・共有ブランチには触れていない。
+
+## 画像・動画 worker の失敗診断を外へ出さない
+
+worker の標準エラーを OS 側で破棄し、失敗コードは既知の固定分類、文は固定ガイドと終了コード／シグナルだけに限定した。構造化した worker エラーの任意の文・コードも公開しない。メモリ不足時の小さい方式で再試行・終了時の案内は残す。
+隔離した偽 worker の実プロセスで、疑似秘密の行・パス・JSON の文をログ、Job API、SQLite、Host の terminal outbox と送信引数のどれからも除外したことを確認。API・LoRA・Host 関連 65 結果合格。本番、既存のジョブ記録および GPU は未変更。
+
+## 艦船・メカを生成 worker なしで再書き出し
+
+メカの空の取り付け口を blueprint.json で part: null のまま保存し、出力した設計図をそのまま入力に戻せるようにした。
+- Chrome 1280/320 px を単体版の隔離 backend と偽生成器につなぎ、艦船 40・メカ 25 の検査を通した。既存モデルや本番サービスに接続せず。
+- 合成データの保存済み素材を持つ別の隔離 backend で、worker 作成を禁止して艦船・メカの書き出しと生成したメカ設計図の再入力を実行し HTTP 200。艦船の主 PNG と束内 RGBA PNG 3・JSON 1、メカの主 PNG と束内 RGBA PNG 29・JSON 4 を開いて確認。メカ・動画 worker 周辺試験 110 合格。
+
+## 画像出力検証・評価 worker・旧エラーの再送
+
+出力検証とモデル評価の失敗は固定文にし、失敗した常駐 worker を外す。旧画像 worker の診断・不正な成果物の詳細は Job 表示および Host への未送信再送で除外する。送信済み outbox・Job ID・状態・原記録は変更しない。
+合成テスト 123 件。旧エラーを持つ Job の閲覧、未送信分からの除去・送信済みの履歴保持、評価 worker の標準エラーと構造化エラーの除去、画像検証失敗後の常駐解除を検証した。本番・過去の実ログには触れていない。
+
+旧画像・動画ジョブでは診断の出所がありません。旧メモリ不足は固定案内、未知の分類は worker_error にして、未知の分類文字列自体も返しません。登録済みのアプリの分類は保持します。更新後アプリが分類したエラーは内部の版印で区別し、API にはその印を出しません。合成の旧メモリ不足・未知分類・アプリ再起動と Host outbox の確認を追加しました。
+
+行の上限に達した worker も常駐から取り除き、固定した出力上限エラーにします。旧モデル評価の管理者画面には既知の分類と固定案内だけを表示し、過去の行は書き換えません。部品の公開に失敗した場合のログも処理名と部品 ID だけ。関連の隔離試験 107 件が合格しました。既に全痕跡を消した旧版部品の判別と旧ごみ箱の大規模走査は、今回の検証範囲外です。

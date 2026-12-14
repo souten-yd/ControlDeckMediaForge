@@ -227,12 +227,12 @@ async def measure_image_model(
             str(runtime_python), "-m", "worker_packs.image.worker",
             stdin=asyncio.subprocess.PIPE,
             stdout=asyncio.subprocess.PIPE,
-            stderr=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.DEVNULL,
             env=environment,
             start_new_session=True,
         )
         try:
-            stdout, stderr = await asyncio.wait_for(
+            stdout, _ = await asyncio.wait_for(
                 process.communicate(payload), timeout=timeout_sec
             )
         except TimeoutError:
@@ -244,8 +244,7 @@ async def measure_image_model(
     elapsed = time.perf_counter() - started
 
     if process.returncode != 0:
-        detail = (stderr or b"").decode("utf-8", errors="replace")[-300:]
-        raise ImageEvaluationError("model_evaluation_failed", detail or "画像ワーカーが失敗しました")
+        raise ImageEvaluationError("model_evaluation_failed", f"画像ワーカーが失敗しました（終了状態: {process.returncode}）")
     try:
         envelope = json.loads((stdout or b"").decode("utf-8", errors="replace").splitlines()[-1])
     except (ValueError, IndexError) as exc:
@@ -254,12 +253,11 @@ async def measure_image_model(
         ) from exc
     # ワーカーは {"ok": ..., "result"|"error": ...} で包む。exit code 0 でも
     # 中で失敗していることがあるので、包みの中を見る。
-    if envelope.get("ok") is not True:
-        error = envelope.get("error") or {}
-        raise ImageEvaluationError(
-            str(error.get("code") or "model_evaluation_failed"),
-            str(error.get("message") or "画像ワーカーが失敗しました")[:300],
-        )
+    if not isinstance(envelope, dict) or envelope.get("ok") is not True:
+        error = envelope.get("error") if isinstance(envelope, dict) else None
+        if isinstance(error, dict) and error.get("code") == "resource_oom":
+            raise ImageEvaluationError("resource_oom", "画像モデルの評価に必要なメモリが不足しています")
+        raise ImageEvaluationError("model_evaluation_failed", "画像ワーカーが失敗しました")
     result = envelope.get("result") or {}
     outputs = result.get("outputs")
     if not isinstance(outputs, list) or not outputs:

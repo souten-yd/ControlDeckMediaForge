@@ -194,3 +194,54 @@ def test_a_shrinking_card_never_reports_a_negative_need():
     sampler.samples = [5_000_000_000]
 
     assert sampler.increment(20_000_000_000) == 0
+
+
+
+@pytest.mark.parametrize("returncode", [19, 0])
+def test_measurement_failure_does_not_show_worker_stderr_or_reported_messages(tmp_path, monkeypatch, returncode):
+    marker = b"SYNTHETIC_EVALUATION_PRIVATE_6B2"
+    runtime = tmp_path / "fake-python"
+    runtime.touch()
+
+    class Fake:
+        async def communicate(self, _payload):
+            return b'{"ok":false,"error":{"code":"' + marker + b'","message":"' + marker + b'"}}', marker
+
+    async def spawn(*_args, **kwargs):
+        assert kwargs["stderr"] == asyncio.subprocess.DEVNULL
+        worker = Fake()
+        worker.returncode = returncode
+        return worker
+
+    monkeypatch.setattr("mediaforge.image_evaluation.device_used_bytes", lambda: 0)
+    monkeypatch.setattr(asyncio, "create_subprocess_exec", spawn)
+    with pytest.raises(ImageEvaluationError) as result:
+        asyncio.run(measure_image_model(descriptor(), runtime_python=runtime, work_root=tmp_path,
+                                        repository_root=tmp_path))
+    assert result.value.code == "model_evaluation_failed"
+    assert marker.decode() not in str(result.value)
+    if returncode:
+        assert str(returncode) in str(result.value)
+
+
+
+def test_old_evaluation_history_keeps_operation_but_discards_untrusted_diagnostics(tmp_path):
+    import sqlite3
+
+    from mediaforge.models.operations import ModelOperationAction, ModelOperationState
+    from mediaforge.store import Store
+
+    store = Store(tmp_path)
+    store.initialize()
+    operation = store.create_model_operation("owner/model", ModelOperationAction.EVALUATE, bytes_total=0)
+    marker = "SYNTHETIC_OLD_EVAL_PRIVATE_6B2"
+    with sqlite3.connect(store.db_path) as db:
+        db.execute("UPDATE model_operations SET state=?,error_code=?,error_message=? WHERE id=?",
+                   (ModelOperationState.FAILED, marker, marker, operation.id))
+    view = store.get_model_operation(operation.id)
+    assert view.id == operation.id and view.state == ModelOperationState.FAILED
+    assert view.error_code == "model_evaluation_failed" and marker not in view.error_message
+    assert store.list_model_operations()[0] == view
+    with sqlite3.connect(store.db_path) as db:
+        assert db.execute("SELECT error_code,error_message FROM model_operations WHERE id=?",
+                          (operation.id,)).fetchone() == (marker, marker)

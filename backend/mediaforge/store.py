@@ -4,6 +4,7 @@ import hashlib
 import json
 import logging
 import os
+import re
 import shutil
 import sqlite3
 import threading
@@ -51,6 +52,61 @@ from .scene_recipes import SceneTaskRecord
 
 
 logger = logging.getLogger("uvicorn.error")
+
+
+_OLD_WORKER_TAIL = "\n--- worker stderr (tail) ---\n"
+_EXIT_STATUS = r"worker (?:exited with code [0-9]{1,3}|was killed by SIG[A-Z0-9]{1,9}|exit status unknown)"
+_OLD_EXIT = re.compile(rf"(?:the worker exited before it answered \()?({_EXIT_STATUS})\)?")
+_SAFE_WORKER_ERROR = re.compile(
+    rf"(?:the image worker (?:did not reply|stopped before reporting a result) \({_EXIT_STATUS}\)"
+    r"|image worker returned an invalid response"
+    rf"|image worker failed; try again or review the model and runtime setup(?: \({_EXIT_STATUS}\))?)"
+)
+
+
+_WORKER_JOB_OPERATIONS = {"image.generate", "image.edit", "video.generate"}
+# Legacy rows did not record whether a code/message came from the application or
+# its worker. Keep known application classifications, but don't reuse legacy text
+# from an image/video job unless it is a fixed, already-safe diagnostic.
+_LEGACY_APP_ERROR_CODES = frozenset("""
+alpha_missing alpha_unexpected artifact_integrity_failed artifact_too_large asset_not_found canvas_mismatch capability_unavailable
+creative_evaluation_unavailable creative_validation_failed host_context_lost
+host_lease_required host_resource_release_failed host_unreachable host_request_rejected
+internal_error invalid_constraint invalid_dimensions invalid_edit_mask invalid_guidance_scale
+invalid_host_response invalid_loras invalid_model_policy invalid_reference_count invalid_reference_set invalid_steps
+job_record_unreadable lora_base_unavailable lora_family_unknown lora_incompatible
+lora_no_base_yet lora_not_installed m5_validation_failed manual_model_required model_not_installed
+model_registry_invalid model_unavailable outpaint_invariant_failed resource_limit
+resource_unavailable semantic_review_exhausted service_restarted service_stopped
+strict_edit_invariant_failed unsupported_output_format unsupported_profile unsupported_reference
+worker_not_installed worker_output_too_large worker_timeout
+""".split())
+_LEGACY_RESOURCE_OOM = "the image worker did not have enough memory; wait for shared GPU memory or reduce the workload"
+
+
+def _public_stored_error(error: ErrorDetail | None, operation: str, *, schema: int | None = None) -> ErrorDetail | None:
+    if error is None:
+        return None
+    if error.code == "artifact_integrity_failed":
+        return error.model_copy(update={"message": "worker output files could not be validated"})
+    if operation not in _WORKER_JOB_OPERATIONS and _OLD_WORKER_TAIL not in error.message:
+        return error
+    if schema == 1 and _OLD_WORKER_TAIL not in error.message:
+        return error  # The current application, not a raw worker response, committed this diagnostic.
+    if error.code == "resource_oom":
+        return ErrorDetail(code="resource_oom", message=_LEGACY_RESOURCE_OOM)
+    if error.code in _LEGACY_APP_ERROR_CODES:
+        # Preserve class (for example Host admission, restart, invalid dimensions), not ambiguous old prose.
+        return ErrorDetail(code=error.code, message="job did not complete; see its failure code")
+    if error.code in {"worker_error", "worker_crash"}:
+        if _SAFE_WORKER_ERROR.fullmatch(error.message):
+            return error
+        before = error.message.split(_OLD_WORKER_TAIL, 1)[0]
+        match = _OLD_EXIT.fullmatch(before)
+        status = match.group(1) if match else "worker exit status unknown"
+        return ErrorDetail(code=error.code, message=f"the image worker stopped before reporting a result ({status})")
+    # The old worker could supply arbitrary code strings as well as arbitrary text.
+    return ErrorDetail(code="worker_error", message="image worker failed; try again or review the model and runtime setup")
 
 
 class AssetInUse(RuntimeError):
@@ -613,22 +669,38 @@ class Store:
         """Capture settled local truth, including after loss before outbox creation."""
         with self._lock, self._connect() as connection:
             row = connection.execute(
-                """SELECT t.*, j.status,j.asset_ids_json,j.error_json FROM owned_job_terminals t
+                """SELECT t.*, j.status,j.asset_ids_json,j.error_json,
+                          CASE WHEN json_valid(j.request_json) THEN json_extract(j.request_json,'$.operation') END AS operation
+                   FROM owned_job_terminals t
                    JOIN jobs j ON j.id=t.job_id WHERE t.job_id=?""", (job_id,),
             ).fetchone()
             if row is None or row["status"] not in {"succeeded", "failed", "canceled"}:
                 return None
             encoded = row["terminal_json"]
+            saved_error = json.loads(row["error_json"]) if row["error_json"] else {}
+            code = saved_error.get("code", "worker_error")
+            error_schema = saved_error.get("_public_error_schema")
+            operation = str(row["operation"] or "")
             if encoded is None:
                 payload: dict[str, Any] = {"status": row["status"]}
                 if row["status"] == "succeeded":
                     payload["result"] = {"asset_ids": json.loads(row["asset_ids_json"])}
                 if row["error_json"]:
-                    payload["error"] = json.loads(row["error_json"])["message"][:2000]
-                encoded = json.dumps(payload, sort_keys=True)
-                connection.execute("UPDATE owned_job_terminals SET terminal_json=? WHERE job_id=?", (encoded, job_id))
+                    error = _public_stored_error(ErrorDetail.model_validate(saved_error), operation, schema=error_schema)
+                    payload["error"] = error.message[:2000]
+            else:
+                payload = json.loads(encoded)
+                old_message = payload.get("error")
+                if isinstance(old_message, str):
+                    error = _public_stored_error(ErrorDetail(code=code, message=old_message), operation, schema=error_schema)
+                    payload["error"] = error.message[:2000]
+            public = json.dumps(payload, sort_keys=True)
+            # An outstanding old payload may be sanitized in-place, so ack compares
+            # the payload actually forwarded. Do not mutate a sent historical entry.
+            if encoded != public and not row["sent"] and row["receipt_json"] is None:
+                connection.execute("UPDATE owned_job_terminals SET terminal_json=? WHERE job_id=?", (public, job_id))
             return {"job_id": job_id, "host_job_id": row["host_job_id"], "owner": row["owner"],
-                    "payload": json.loads(encoded), "sent": bool(row["sent"]),
+                    "payload": payload, "sent": bool(row["sent"]),
                     "receipt": json.loads(row["receipt_json"]) if row["receipt_json"] else None}
 
     def pending_owned_job_terminals(self, owner: str, after: str = "") -> list[str]:
@@ -904,7 +976,7 @@ class Store:
             values["progress"] = progress
         if asset_ids is not None:
             values["asset_ids_json"] = json.dumps(asset_ids)
-        values["error_json"] = error.model_dump_json() if error else None
+        values["error_json"] = json.dumps({**error.model_dump(), "_public_error_schema": 1}) if error else None
         assignments = ", ".join(f"{name} = ?" for name in values)
         with self._lock, self._connect() as connection:
             guard = " AND status NOT IN ('succeeded','failed','canceled')" if preserve_terminal else ""
@@ -985,6 +1057,59 @@ class Store:
             raise KeyError(asset_id)
         row = self._asset_row(asset_id)
         return contained(self.asset_dir, self.asset_dir / str(row["storage_name"]))
+
+    def latest_derived_provenance(self, parent_asset_id: str, operation: str) -> Provenance | None:
+        """parent から operation で作られた最新の asset の provenance（無ければ None）。ごみ箱の中は除く。"""
+        with self._connect() as connection:
+            row = connection.execute(
+                """SELECT provenance_json FROM assets
+                   WHERE id NOT IN (SELECT asset_id FROM library_trash)
+                     AND json_extract(provenance_json, '$.operation') = ?
+                     AND EXISTS (SELECT 1 FROM json_each(json_extract(provenance_json, '$.parent_asset_ids')) WHERE value = ?)
+                   ORDER BY created_at DESC, rowid DESC LIMIT 1""", (operation, parent_asset_id)).fetchone()
+        return Provenance.model_validate_json(row["provenance_json"]) if row else None
+
+    def provenance_by_operation(self, operation: str, parameter: str | None = None, value: str | None = None, *,
+                                limit: int = 500) -> list[tuple[Asset, Provenance]]:
+        """operation で作られた素材（新しい順・ごみ箱の中は除く）。`parameter` と `value` を渡すと、parameters.mech.<parameter> が value のものだけ。
+        メカ工房が部品・設計図を素材の検索で引くための問い合わせ（新しい台帳を作らない）。parameter は英小文字と _ だけ。"""
+        where, args = "", [operation]
+        if parameter is not None:
+            if not re.fullmatch(r"[a-z_]{1,40}", parameter):
+                raise ValueError("parameter must be lowercase letters and underscores")
+            where = f" AND json_extract(provenance_json, '$.parameters.mech.{parameter}') = ?"
+            args.append(value)
+        with self._connect() as connection:
+            rows = connection.execute(
+                f"""SELECT metadata_json, provenance_json FROM assets
+                    WHERE id NOT IN (SELECT asset_id FROM library_trash)
+                      AND json_extract(provenance_json, '$.operation') = ?{where}
+                    ORDER BY created_at DESC, rowid DESC LIMIT ?""", (*args, max(1, min(limit, 5000)))).fetchall()
+        out: list[tuple[Asset, Provenance]] = []
+        for row in rows:
+            try:
+                out.append((Asset.model_validate_json(row["metadata_json"]), Provenance.model_validate_json(row["provenance_json"])))
+            except ValidationError:
+                logger.warning("skipping an unreadable asset row for %s", operation)
+        return out
+
+    def job_by_constraint(self, group: str, key: str, value: str) -> Job | None:
+        """job の constraints.<group>.<key> が value の job（無ければ None。消した行も含める）。メカ工房が部品の id から生成の job を引く。"""
+        if not re.fullmatch(r"[a-z_]{1,40}", group) or not re.fullmatch(r"[a-z_]{1,40}", key):
+            raise ValueError("group and key must be lowercase letters and underscores")
+        with self._connect() as connection:
+            row = connection.execute(
+                f"SELECT * FROM jobs WHERE json_extract(request_json, '$.constraints.{group}.{key}') = ? ORDER BY created_at DESC LIMIT 1", (value,)).fetchone()
+        return self._with_wait(self._job(row)) if row else None
+
+    def jobs_by_constraint(self, group: str, key: str, value: str) -> list[Job]:
+        """job_by_constraint の複数版（古い順）。1 つの部品を節ごとの job で作るメカ工房が、部品の id から全部の節の job を引く。"""
+        if not re.fullmatch(r"[a-z_]{1,40}", group) or not re.fullmatch(r"[a-z_]{1,40}", key):
+            raise ValueError("group and key must be lowercase letters and underscores")
+        with self._connect() as connection:
+            rows = connection.execute(
+                f"SELECT * FROM jobs WHERE json_extract(request_json, '$.constraints.{group}.{key}') = ? ORDER BY created_at ASC, id ASC", (value,)).fetchall()
+        return [self._with_wait(self._job(row)) for row in rows]
 
     def list_assets(self, limit: int = 100) -> list[Asset]:
         with self._connect() as connection:
@@ -3145,8 +3270,10 @@ class Store:
 
     @staticmethod
     def _job(row: sqlite3.Row) -> Job:
-        error = ErrorDetail.model_validate_json(row["error_json"]) if row["error_json"] else None
         request, record_state = Store._job_request(row["request_json"], job_id=str(row["id"]))
+        encoded = json.loads(row["error_json"]) if row["error_json"] else None
+        error = (_public_stored_error(ErrorDetail.model_validate(encoded), request.operation,
+                                      schema=encoded.get("_public_error_schema")) if encoded else None)
         return Job(
             id=row["id"],
             status=row["status"],
@@ -3185,10 +3312,30 @@ class Store:
 
     @staticmethod
     def _model_operation(row: sqlite3.Row) -> ModelOperation:
+        code, message = row["error_code"], row["error_message"]
+        if row["action"] == ModelOperationAction.EVALUATE and row["state"] == ModelOperationState.FAILED:
+            # Historical evaluators stored raw child diagnostics. Normalize the
+            # administrative history view, not the underlying operation record.
+            allowed = {
+                "host_capability_not_granted", "host_context_lost", "host_unreachable", "host_request_rejected",
+                "invalid_host_response", "model_evaluation_failed", "model_evaluation_invalid_output",
+                "model_evaluation_timeout", "model_evaluation_unsupported", "model_evaluation_unmeasured",
+                "model_not_found", "model_runtime_unavailable", "model_verify_failed", "resource_oom",
+                "resource_unavailable", "service_restarted",
+            }
+            code = code if code in allowed else "model_evaluation_failed"
+            message = {
+                "resource_oom": "Model evaluation exceeded the available memory",
+                "model_evaluation_timeout": "Model evaluation timed out",
+                "model_evaluation_unsupported": "This model does not support evaluation",
+                "model_evaluation_invalid_output": "Model evaluation produced an invalid result",
+                "model_runtime_unavailable": "The model evaluation runtime is unavailable",
+                "service_restarted": "Model evaluation was interrupted by restart",
+            }.get(code, "Model evaluation did not complete; see its failure code")
         return ModelOperation(
             id=row["id"], model_id=row["model_id"], action=row["action"], state=row["state"],
             bytes_total=row["bytes_total"], bytes_done=row["bytes_done"],
-            error_code=row["error_code"], error_message=row["error_message"],
+            error_code=code, error_message=message,
             host_job_id=row["host_job_id"],
             result=json.loads(row["result_json"]) if row["result_json"] else None,
             cancel_requested=bool(row["cancel_requested"]), created_at=row["created_at"],

@@ -1,0 +1,8 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://media-forge.local/schemas/starship-catalog-request.json",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {},
+  "description": "List the starship design catalog: 18 factions (design doctrines, each with a group: human, future, ancient or alien), 8 vessel types (space warship, interstellar, lander, sky ship, land battleship, mobile fortress, space fortress, naval; each lists its allowed classes and default view), 6 ship classes, 3 views (three_quarter, top_down, side) with the image size of each, and the hardpoint kinds. Call it first to learn the ids that media.starship.fleet needs. It takes no input, changes nothing and draws nothing; to make ships call media.starship.fleet, and to save the results as game assets call media.starship.export."
+}
