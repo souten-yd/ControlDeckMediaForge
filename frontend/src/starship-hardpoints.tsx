@@ -9,6 +9,7 @@ import {
   addPoint, emptyDoc, hasArc, kindCounts, MAX_POINTS, moveBow, pick, removePoint, SIZE_RANGE, updatePoint, validateHardpoints,
 } from "./starship-logic.ts";
 import { commitDoc, foundry, initDoc, markSaved, redoDoc, undoDoc, useShipImage } from "./starship-store";
+import { StarshipMotionPreview } from "./starship-motion-preview";
 import { KINDS, type Hardpoint, type HardpointDoc, type HardpointKind, type Label, type ShipClass, type StarshipClient } from "./starship-types.ts";
 
 /** 種類ごとの絵（色だけに頼らず、形でも見分けられるようにする）。 */
@@ -251,6 +252,7 @@ export function ShipEditor({ client, assetId, viewId, shipClass, hints, name, on
             <Row className="sf-zoom"><span>{t("starship.hp.zoom")}</span><Chips label={t("starship.hp.zoom")} value={zoom} onChange={setZoom} choices={[1, 2, 3].map((value) => ({ value, label: `${value}×` }))} /></Row>
           </Row>
           <p className="fk-hint sf-keys">{t("starship.hp.keys")}</p>
+          <StarshipMotionPreview doc={doc} image={image.url} />
         </Stack>
 
         <Stack gap={5}>
