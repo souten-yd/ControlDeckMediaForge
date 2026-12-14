@@ -1,0 +1,57 @@
+[
+ {
+  "key": "biped/tweaked",
+  "action": "walkAttack",
+  "hover": false,
+  "sheet": "biped_tweaked_walkAttack.png",
+  "assets": {
+   "p-leg-foot": "biped_tweaked__p-leg-foot.png",
+   "p-leg-lower": "biped_tweaked__p-leg-lower.png",
+   "p-leg-upper": "biped_tweaked__p-leg-upper.png",
+   "p-arm-lower": "biped_tweaked__p-arm-lower.png",
+   "p-weapon-main": "biped_tweaked__p-weapon-main.png",
+   "p-arm-upper": "biped_tweaked__p-arm-upper.png",
+   "p-back-main": "biped_tweaked__p-back-main.png",
+   "p-bio-main": "biped_tweaked__p-bio-main.png",
+   "p-torso-main": "biped_tweaked__p-torso-main.png",
+   "p-head-main": "biped_tweaked__p-head-main.png",
+   "p-turret-main": "biped_tweaked__p-turret-main.png",
+   "p-special-main": "biped_tweaked__p-special-main.png"
+  },
+  "width": 640,
+  "height": 640
+ },
+ {
+  "key": "quad/default",
+  "action": "walk",
+  "hover": false,
+  "sheet": "quad_default_walk.png",
+  "assets": {
+   "p-leg-foot": "quad_default__p-leg-foot.png",
+   "p-leg-lower": "quad_default__p-leg-lower.png",
+   "p-leg-upper": "quad_default__p-leg-upper.png",
+   "p-torso-main": "quad_default__p-torso-main.png",
+   "p-head-main": "quad_default__p-head-main.png",
+   "p-turret-main": "quad_default__p-turret-main.png"
+  },
+  "width": 640,
+  "height": 640
+ },
+ {
+  "key": "hover/default",
+  "action": "walk",
+  "hover": true,
+  "sheet": "hover_default_walk.png",
+  "assets": {
+   "p-arm-lower": "hover_default__p-arm-lower.png",
+   "p-arm-upper": "hover_default__p-arm-upper.png",
+   "p-back-main": "hover_default__p-back-main.png",
+   "p-leg-main": "hover_default__p-leg-main.png",
+   "p-torso-main": "hover_default__p-torso-main.png",
+   "p-head-main": "hover_default__p-head-main.png",
+   "p-weapon-main": "hover_default__p-weapon-main.png"
+  },
+  "width": 640,
+  "height": 640
+ }
+]

@@ -5,6 +5,8 @@
 @import "./legacy.css";
 @import "./game2d.css";
 @import "./model-import.css";
+@import "./starship.css";
+@import "./mech.css";
 
 #app[aria-busy="true"] #root { display: none; }
 #app { min-height: 100dvh; }

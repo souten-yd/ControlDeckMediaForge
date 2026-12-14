@@ -26,10 +26,11 @@
       "enum": [
         "character",
         "object",
-        "effect"
+        "effect",
+        "ship"
       ],
       "default": "character",
-      "description": "What the image shows. character (default): one character, full body. object: one object or prop (a sign, a lamp, an item...). effect: one visual effect (a glow, a ring of bubbles...), drawn with no people. Always set object or effect for things that are not a character; otherwise the image model may draw a person. kind=turnaround is always character."
+      "description": "What the image shows. character (default): one character, full body. object: one object or prop (a sign, a lamp, an item...). effect: one visual effect (a glow, a ring of bubbles...), drawn with no people. Always set object or effect for things that are not a character; otherwise the image model may draw a person. kind=turnaround is always character. ship: one spaceship, drawn like an object (no people)."
     },
     "directions": {
       "enum": [

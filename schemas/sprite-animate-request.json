@@ -16,10 +16,11 @@
       "enum": [
         "character",
         "object",
-        "effect"
+        "effect",
+        "ship"
       ],
       "default": "character",
-      "description": "What the base image shows, the same value you gave media.sprite.generate. Set object or effect for things that are not a character, so the frames are not drawn as a person."
+      "description": "What the base image shows, the same value you gave media.sprite.generate. Set object or effect for things that are not a character, so the frames are not drawn as a person. ship: one spaceship, drawn like an object (no people)."
     },
     "action": {
       "enum": [

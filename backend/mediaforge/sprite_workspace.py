@@ -51,6 +51,9 @@ SUBJECT_HINT = {
     "effect": "a visual effect",
 }
 
+# 画面の題材 → 生成の様式（sprite_recipes.style_for の題材）。人物の様式（既定）で描かせると、船・物・効果まで人物になる。
+STYLE_SUBJECT = {"ship": "ship", "character": "character", "prop": "object", "effect": "effect"}
+
 # (id, 既定のコマ数, どの種類で選べるか, 最初から選んでおく種類, GPU を使わない動きか)
 ACTION_TABLE: list[tuple[str, int, tuple[str, ...], tuple[str, ...], bool]] = [
     ("idle", 4, ("ship", "character", "prop"), ("ship", "character", "prop"), True),
@@ -450,7 +453,7 @@ class SpriteWorkspace:
                 name = "effect"
             else:
                 prompt = f"{SUBJECT_HINT[request['subject']]}: {request['description']}"
-                terminal = await run(generate_request(prompt, seed, SIDE))
+                terminal = await run(generate_request(prompt, seed, SIDE, STYLE_SUBJECT[request["subject"]]))
                 if terminal.get("status") != "succeeded" or not terminal.get("asset_ids"):
                     code = (terminal.get("error") or {}).get("code", "media_job_failed")
                     raise SpriteRecipeError(str(code), f"生成 job が成功しなかった（{code}）")
@@ -507,7 +510,7 @@ class SpriteWorkspace:
             self._step(job_id, finished, total)
             frames = request.get("frames_per_action") or by_name[action]
             result = await run_animate(self.store, run, SpriteAnimateRequest(
-                base_asset_id=source, action=action, frames=max(2, min(16, int(frames))), seed=seed, name=action, sprite=settings,
+                base_asset_id=source, subject=STYLE_SUBJECT[request["subject"]], action=action, frames=max(2, min(16, int(frames))), seed=seed, name=action, sprite=settings,
                 animation=AnimationSettings(tag=action, loop=action in LOOPING), outputs=["sheet"]),
                 tag={**tag, "sprite_action": action, "sprite_direction": 0, "sprite_loop": action in LOOPING}, job_id=job_id)
             made.extend(result["asset_ids"])

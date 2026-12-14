@@ -267,6 +267,55 @@
         "endpoint": "/addon/v1/agent/job/cancel",
         "schema_path": "/schemas/scene-job-cancel-request.json",
         "permission": "workflows.run"
+      },
+      {
+        "id": "media.starship.catalog",
+        "label": "List starship factions, classes and views",
+        "endpoint": "/addon/v1/agent/starship/catalog",
+        "schema_path": "/schemas/starship-catalog-request.json",
+        "permission": "workflows.run"
+      },
+      {
+        "id": "media.starship.fleet",
+        "label": "Draw a fleet of game spaceships by faction and class",
+        "endpoint": "/addon/v1/agent/starship/fleet",
+        "schema_path": "/schemas/starship-fleet-request.json",
+        "permission": "workflows.run"
+      },
+      {
+        "id": "media.starship.export",
+        "label": "Export ship images as transparent game assets with hardpoints",
+        "endpoint": "/addon/v1/agent/starship/export",
+        "schema_path": "/schemas/starship-export-request.json",
+        "permission": "workflows.run"
+      },
+      {
+        "id": "media.mech.catalog",
+        "label": "List mech workshop civilizations, frames and part templates",
+        "endpoint": "/addon/v1/agent/mech/catalog",
+        "schema_path": "/schemas/mech-catalog-request.json",
+        "permission": "workflows.run"
+      },
+      {
+        "id": "media.mech.parts",
+        "label": "Draw mech parts (one image per part) for a civilization",
+        "endpoint": "/addon/v1/agent/mech/parts",
+        "schema_path": "/schemas/mech-parts-request.json",
+        "permission": "workflows.run"
+      },
+      {
+        "id": "media.mech.assemble",
+        "label": "Join mech parts into a machine and check its joints and rig",
+        "endpoint": "/addon/v1/agent/mech/assemble",
+        "schema_path": "/schemas/mech-assemble-request.json",
+        "permission": "workflows.run"
+      },
+      {
+        "id": "media.mech.export",
+        "label": "Export a mech as parts, rig and motion sprite sheets",
+        "endpoint": "/addon/v1/agent/mech/export",
+        "schema_path": "/schemas/mech-export-request.json",
+        "permission": "workflows.run"
       }
     ],
     "context_actions": [

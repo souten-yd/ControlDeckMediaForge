@@ -4,6 +4,7 @@ import hashlib
 import json
 import logging
 import os
+import re
 import shutil
 import sqlite3
 import threading
@@ -985,6 +986,59 @@ class Store:
             raise KeyError(asset_id)
         row = self._asset_row(asset_id)
         return contained(self.asset_dir, self.asset_dir / str(row["storage_name"]))
+
+    def latest_derived_provenance(self, parent_asset_id: str, operation: str) -> Provenance | None:
+        """parent から operation で作られた最新の asset の provenance（無ければ None）。ごみ箱の中は除く。"""
+        with self._connect() as connection:
+            row = connection.execute(
+                """SELECT provenance_json FROM assets
+                   WHERE id NOT IN (SELECT asset_id FROM library_trash)
+                     AND json_extract(provenance_json, '$.operation') = ?
+                     AND EXISTS (SELECT 1 FROM json_each(json_extract(provenance_json, '$.parent_asset_ids')) WHERE value = ?)
+                   ORDER BY created_at DESC, rowid DESC LIMIT 1""", (operation, parent_asset_id)).fetchone()
+        return Provenance.model_validate_json(row["provenance_json"]) if row else None
+
+    def provenance_by_operation(self, operation: str, parameter: str | None = None, value: str | None = None, *,
+                                limit: int = 500) -> list[tuple[Asset, Provenance]]:
+        """operation で作られた素材（新しい順・ごみ箱の中は除く）。`parameter` と `value` を渡すと、parameters.mech.<parameter> が value のものだけ。
+        メカ工房が部品・設計図を素材の検索で引くための問い合わせ（新しい台帳を作らない）。parameter は英小文字と _ だけ。"""
+        where, args = "", [operation]
+        if parameter is not None:
+            if not re.fullmatch(r"[a-z_]{1,40}", parameter):
+                raise ValueError("parameter must be lowercase letters and underscores")
+            where = f" AND json_extract(provenance_json, '$.parameters.mech.{parameter}') = ?"
+            args.append(value)
+        with self._connect() as connection:
+            rows = connection.execute(
+                f"""SELECT metadata_json, provenance_json FROM assets
+                    WHERE id NOT IN (SELECT asset_id FROM library_trash)
+                      AND json_extract(provenance_json, '$.operation') = ?{where}
+                    ORDER BY created_at DESC, rowid DESC LIMIT ?""", (*args, max(1, min(limit, 5000)))).fetchall()
+        out: list[tuple[Asset, Provenance]] = []
+        for row in rows:
+            try:
+                out.append((Asset.model_validate_json(row["metadata_json"]), Provenance.model_validate_json(row["provenance_json"])))
+            except ValidationError:
+                logger.warning("skipping an unreadable asset row for %s", operation)
+        return out
+
+    def job_by_constraint(self, group: str, key: str, value: str) -> Job | None:
+        """job の constraints.<group>.<key> が value の job（無ければ None。消した行も含める）。メカ工房が部品の id から生成の job を引く。"""
+        if not re.fullmatch(r"[a-z_]{1,40}", group) or not re.fullmatch(r"[a-z_]{1,40}", key):
+            raise ValueError("group and key must be lowercase letters and underscores")
+        with self._connect() as connection:
+            row = connection.execute(
+                f"SELECT * FROM jobs WHERE json_extract(request_json, '$.constraints.{group}.{key}') = ? ORDER BY created_at DESC LIMIT 1", (value,)).fetchone()
+        return self._with_wait(self._job(row)) if row else None
+
+    def jobs_by_constraint(self, group: str, key: str, value: str) -> list[Job]:
+        """job_by_constraint の複数版（古い順）。1 つの部品を節ごとの job で作るメカ工房が、部品の id から全部の節の job を引く。"""
+        if not re.fullmatch(r"[a-z_]{1,40}", group) or not re.fullmatch(r"[a-z_]{1,40}", key):
+            raise ValueError("group and key must be lowercase letters and underscores")
+        with self._connect() as connection:
+            rows = connection.execute(
+                f"SELECT * FROM jobs WHERE json_extract(request_json, '$.constraints.{group}.{key}') = ? ORDER BY created_at ASC, id ASC", (value,)).fetchall()
+        return [self._with_wait(self._job(row)) for row in rows]
 
     def list_assets(self, limit: int = 100) -> list[Asset]:
         with self._connect() as connection:

@@ -1,0 +1,101 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://media-forge.local/schemas/starship-fleet-request.json",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "faction",
+    "classes",
+    "view"
+  ],
+  "properties": {
+    "faction": {
+      "enum": [
+        "imperial",
+        "federation",
+        "dictatorship",
+        "advanced",
+        "bio",
+        "precursor",
+        "pirate",
+        "machine",
+        "frontier",
+        "corporate",
+        "far_future",
+        "ancient_colossus",
+        "clockwork",
+        "crystalline",
+        "hive",
+        "abyssal",
+        "mycelial",
+        "verdant",
+        "fieldwork"
+      ],
+      "description": "Design doctrine of the whole fleet. See media.starship.catalog."
+    },
+    "type": {
+      "enum": [
+        "space_warship",
+        "interstellar",
+        "lander",
+        "sky_ship",
+        "ground_battleship",
+        "mobile_fortress",
+        "space_fortress",
+        "naval"
+      ],
+      "default": "space_warship",
+      "description": "Vessel type: space_warship (default), interstellar, lander, sky_ship, ground_battleship, mobile_fortress, space_fortress, naval. Each type allows only some classes (see media.starship.catalog types[].classes); a class outside it is refused with ship_class_not_for_type."
+    },
+    "classes": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 6,
+      "uniqueItems": true,
+      "items": {
+        "enum": [
+          "corvette",
+          "destroyer",
+          "cruiser",
+          "battleship",
+          "carrier",
+          "dreadnought"
+        ]
+      },
+      "description": "Ship classes to draw, smallest to largest, for example [\"corvette\",\"cruiser\",\"dreadnought\"]."
+    },
+    "view": {
+      "enum": [
+        "three_quarter",
+        "top_down",
+        "side"
+      ],
+      "description": "three_quarter for showcase art, top_down (bow up) for fleet-battle games, side (bow right) for side-scrollers."
+    },
+    "count": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 4,
+      "default": 1,
+      "description": "Images per ship class."
+    },
+    "seed": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 2147482648,
+      "description": "First seed. The i-th image uses seed+i, so the same seed draws the same fleet. Leave it out for a different picture every call (the seeds used are in the result)."
+    },
+    "extra": {
+      "type": "string",
+      "maxLength": 1500,
+      "description": "Optional extra direction in plain English added to every ship, for example: battle-scarred, red command stripe."
+    },
+    "model_id": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 200,
+      "description": "Optional. Name an installed image model to force it; leave it out to let Media Forge choose."
+    }
+  },
+  "description": "Draw a fleet of original concept-art spaceships for a game: one faction, several ship classes, one view, count images per class. Each image is a normal image job, drawn one after another; the result lists every job with its status and asset_ids. Use media.starship.catalog first for the ids. It does not make transparent game sprites or hardpoints: pass the chosen asset_ids to media.starship.export. For a pixel-art character or object use media.sprite.generate."
+}

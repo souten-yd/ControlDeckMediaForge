@@ -1,0 +1,768 @@
+{
+  "version": 1,
+  "factions": [
+    {
+      "id": "imperial",
+      "group": "human",
+      "label": {
+        "ja": "銀河帝国型",
+        "en": "Imperial"
+      },
+      "doctrine": {
+        "ja": "白銀の装甲と流麗に伸びた長い船体。高貴で威圧的な外観。",
+        "en": "Silver-white armor over a long, flowing hull. Noble and imposing."
+      },
+      "prompt": "an aristocratic imperial capital ship doctrine: a long, elegant, gently tapering hull with smooth sweeping lines, polished silver-white ceramic armor plates with fine gold trim and engraved crest-like geometric inlays, a tall slender command spire amidships, symmetrical layout, twin rows of long-barreled energy cannons in elegant armored housings, a cluster of large round engines glowing pale ice-blue at the stern, slim blade-like fins, immaculate and ceremonial finish",
+      "palette": [
+        "#e8e6df",
+        "#c9a64a",
+        "#2b3440"
+      ],
+      "emissive": "#7fd6ff"
+    },
+    {
+      "id": "federation",
+      "group": "human",
+      "label": {
+        "ja": "惑星連邦型",
+        "en": "Federation"
+      },
+      "doctrine": {
+        "ja": "調和を重んじる探査・外交の艦。丸みのある船体と明るい発光部。",
+        "en": "Exploration and diplomacy craft with rounded, harmonious hulls and bright glowing panels."
+      },
+      "prompt": "a peaceful multi-world coalition exploration fleet doctrine: a clean rounded teardrop hull made of stacked smooth segments, pearl-white and pale-grey panels with soft blue-grey accent bands, a large glowing sensor array at the bow, two slim engine pods carried on short swept struts, wide observation windows, small compact turrets set flush into the hull, a laboratory-like module amidships, calm and optimistic industrial design, warm white running lights",
+      "palette": [
+        "#d9dde3",
+        "#8fa6c0",
+        "#3d5a80"
+      ],
+      "emissive": "#9fd8ff"
+    },
+    {
+      "id": "dictatorship",
+      "group": "human",
+      "label": {
+        "ja": "軍事独裁型",
+        "en": "Military dictatorship"
+      },
+      "doctrine": {
+        "ja": "威圧と力の誇示。角張った暗色の船体と赤い灯火。",
+        "en": "Intimidation and displays of force. Angular dark hulls with red lights."
+      },
+      "prompt": "a brutalist militarized regime doctrine: a heavy wedge-shaped angular hull in matte black-iron and dark olive armor, stark symmetrical slab geometry, huge forward-facing gun batteries and rows of oversized turrets, blocky command tower with a tiny armored bridge, rivets, heavy bolted plates, riveted red stripe markings, dull red running lights and red glowing engine exhausts, utilitarian and menacing, no decoration beyond bold painted insignia stripes",
+      "palette": [
+        "#2a2d2f",
+        "#5a6148",
+        "#a02a2a"
+      ],
+      "emissive": "#ff4a3a"
+    },
+    {
+      "id": "advanced",
+      "group": "future",
+      "label": {
+        "ja": "先進技術文明型",
+        "en": "Advanced technology civilization"
+      },
+      "doctrine": {
+        "ja": "継ぎ目のない曲面と浮遊する構造。清潔で未来的。",
+        "en": "Seamless curved surfaces and floating structure. Clean and futuristic."
+      },
+      "prompt": "a highly advanced post-scarcity civilization doctrine: a seamless smooth hull of white composite and brushed titanium, organic aerodynamic curves with no visible rivets, floating detached hull segments joined by faint light beams, recessed hidden weapon emplacements that open as thin glowing slits, ring-shaped drive halos at the stern glowing cyan and violet, minimal clean surface, graceful asymmetry, precise engineering",
+      "palette": [
+        "#f2f4f7",
+        "#a9b4c2",
+        "#5b3fd1"
+      ],
+      "emissive": "#7a6bff"
+    },
+    {
+      "id": "bio",
+      "group": "alien",
+      "label": {
+        "ja": "生体異星文明型",
+        "en": "Bio-organic alien civilization"
+      },
+      "doctrine": {
+        "ja": "殻と骨格で育てた船。非対称で湿った質感と脈打つ光。",
+        "en": "Grown from shell and bone. Asymmetric, wet textures and pulsing light."
+      },
+      "prompt": "a living bio-engineered alien fleet doctrine: a grown organic hull shaped like a chitinous shell with ribbed bone arches and sinuous tendril-like appendages, asymmetric body, mottled bruise-purple and bone-ivory surface with wet sheen, thorn-like spines, bulbous weapon sacs and glands instead of turrets, membranous sail-like fins, veined bioluminescent patches glowing toxic green and magenta, drive organs at the rear pulsing with soft light",
+      "palette": [
+        "#cfc3a8",
+        "#5b3a6b",
+        "#3fbf7f"
+      ],
+      "emissive": "#5dffa0"
+    },
+    {
+      "id": "precursor",
+      "group": "ancient",
+      "label": {
+        "ja": "古代超文明型",
+        "en": "Precursor ancient civilization"
+      },
+      "doctrine": {
+        "ja": "失われた超文明の遺物。幾何学的な巨大構造と古びた金属。",
+        "en": "Relics of a lost super-civilization. Monumental geometry and ancient weathered metal."
+      },
+      "prompt": "an ancient vanished super-civilization doctrine: a monumental geometric hull of weathered dark bronze and green-black stone-like alloy, perfect symmetrical prisms, rings and obelisks, deep engraved glyph-like patterns, hovering detached fragments, no conventional turrets but a single great focusing aperture, mineral crust and age wear with faint gold-green light flowing through fine seams, silent and enigmatic, cathedral-like scale",
+      "palette": [
+        "#3c4a3f",
+        "#b08a3c",
+        "#1d2623"
+      ],
+      "emissive": "#e8c86a"
+    },
+    {
+      "id": "pirate",
+      "group": "human",
+      "label": {
+        "ja": "宇宙海賊型",
+        "en": "Space pirates"
+      },
+      "doctrine": {
+        "ja": "寄せ集めの改造船。継ぎはぎの装甲と派手な塗装。",
+        "en": "Scavenged and modified ships. Patchwork armor and flashy paint."
+      },
+      "prompt": "a ragged space pirate fleet doctrine: a scavenged hull built from mismatched salvaged sections welded together, asymmetric patchwork armor plates in different colors, exposed pipes and cables, bolted-on extra gun turrets and missile racks of different makes, grappling hooks and boarding claws, scorched hull with hand-painted skull-like emblems and bright warning-color stripes, oversized mismatched engines venting orange flame, cobbled and menacing",
+      "palette": [
+        "#6b5a45",
+        "#c8502a",
+        "#d6b23a"
+      ],
+      "emissive": "#ff9a3a"
+    },
+    {
+      "id": "machine",
+      "group": "future",
+      "label": {
+        "ja": "機械知性文明型",
+        "en": "Machine intelligence civilization"
+      },
+      "doctrine": {
+        "ja": "人の居場所を持たない設計。モジュール構造と冷たい光。",
+        "en": "Designed with no place for crews. Modular structure and cold light."
+      },
+      "prompt": "a crewless machine intelligence doctrine: a modular lattice hull built from repeating identical cubic and cylindrical units, brushed gunmetal and matte graphite panels, no windows or bridge, exposed truss frameworks with sensor arrays and a single large central optical core, weapon pods arranged on rotating rings in strict radial symmetry, thin cooling fins, cold white and electric blue light lines tracing the modules, efficient and inhuman",
+      "palette": [
+        "#4a5058",
+        "#9aa3ad",
+        "#2fa4ff"
+      ],
+      "emissive": "#6fd0ff"
+    },
+    {
+      "id": "frontier",
+      "group": "human",
+      "label": {
+        "ja": "辺境開拓型",
+        "en": "Frontier settler"
+      },
+      "doctrine": {
+        "ja": "作業機・採掘機を転用した継ぎはぎの艦。黄と黒の警告帯。",
+        "en": "Repurposed work and mining rigs, patchwork hulls, yellow-black hazard bands."
+      },
+      "prompt": "a frontier settler working vessel doctrine: a blocky patchwork hull assembled from repurposed mining and cargo rigs, mismatched dull-steel and sand-colored plates with yellow-and-black hazard stripe bands, visible welds and bolted patches, exposed hydraulic arms and drill-like tools, a boxy cab-style bridge with a wide window, mining lasers repurposed as weapons, stacked cargo pods, floodlight rows, worn and scratched working finish, amber work-light engines",
+      "palette": [
+        "#c9a227",
+        "#2b2b2b",
+        "#7a6a52"
+      ],
+      "emissive": "#ffb02e"
+    },
+    {
+      "id": "corporate",
+      "group": "human",
+      "label": {
+        "ja": "巨大企業型",
+        "en": "Mega-corporation"
+      },
+      "doctrine": {
+        "ja": "製品のように整った白と灰。無機質な型番の刻印、量産の箱形。",
+        "en": "Product-clean white and grey. Sterile model-number stencils and mass-produced boxy modules."
+      },
+      "prompt": "a vast commercial conglomerate fleet doctrine: a modular boxy hull of uniform white and light-grey molded panels with rounded corners and clean consistent seams, stenciled alphanumeric serial codes and barcode-like stripes, repeating identical container-like modules stacked in a grid, sterile unadorned bridge block, small utilitarian turrets in neat housings, teal indicator strips, uniform mass-produced look like a consumer product, soft teal engine glow",
+      "palette": [
+        "#eceff1",
+        "#9aa3a8",
+        "#2e7d9a"
+      ],
+      "emissive": "#4fd1e8"
+    },
+    {
+      "id": "far_future",
+      "group": "future",
+      "label": {
+        "ja": "超未来型",
+        "en": "Far-future"
+      },
+      "doctrine": {
+        "ja": "物質化した光。重力場で浮いて離れた部品、継ぎ目のない鏡面。",
+        "en": "Solidified light. Parts floating apart on gravity fields, seamless mirror surfaces."
+      },
+      "prompt": "a far-future transcendent civilization doctrine: a hull of solidified light and mirror-polished seamless metal whose form flows like liquid, separate sections floating apart held together only by visible gravity-field ripples, no visible joints or weapons, thin luminous ribbons and rings orbiting the body, prismatic reflections across the surface, weightless graceful composition, pale cyan and soft violet glow, otherworldly and effortless",
+      "palette": [
+        "#e8f6ff",
+        "#8ad0ff",
+        "#b38cff"
+      ],
+      "emissive": "#c9f1ff"
+    },
+    {
+      "id": "ancient_colossus",
+      "group": "ancient",
+      "label": {
+        "ja": "古代文明型",
+        "en": "Ancient colossus"
+      },
+      "doctrine": {
+        "ja": "風化した石と青銅。神殿の柱と彫刻、内側の熾火のような光。",
+        "en": "Weathered stone and bronze. Temple columns and carvings, an ember-like inner glow."
+      },
+      "prompt": "an ancient colossal temple-civilization doctrine: a monumental symmetrical hull carved like weathered sandstone and verdigris bronze, fluted temple-column pillars along the sides, relief carvings and pictographic bands, stepped ziggurat-like superstructure, bronze plated prow shaped like a stylized beast head, cracks and engraved channels glowing like embers from within, chipped and eroded surfaces, heavy and timeless, warm orange ember glow",
+      "palette": [
+        "#9c8f7a",
+        "#8a5a2b",
+        "#3a342c"
+      ],
+      "emissive": "#ff8a3d"
+    },
+    {
+      "id": "clockwork",
+      "group": "ancient",
+      "label": {
+        "ja": "機械仕掛け型",
+        "en": "Clockwork"
+      },
+      "doctrine": {
+        "ja": "真鍮の歯車と蒸気、リベット。懐中時計のような文字盤。",
+        "en": "Brass gears, steam and rivets. Pocket-watch-like dials."
+      },
+      "prompt": "a clockwork mechanical civilization doctrine: a hull of polished brass and copper with visible meshing gears and escapement wheels, rows of domed rivets, steam venting from pipes and chimneys, large watch-face dials with numerals and hands set into the sides, riveted ornate plates with scrollwork, wooden and leather trim details, a brass-framed glass bridge, giant coil-spring mechanisms, warm amber lamplight glow",
+      "palette": [
+        "#b5883a",
+        "#5a3d24",
+        "#e8dcc0"
+      ],
+      "emissive": "#ffd37a"
+    },
+    {
+      "id": "crystalline",
+      "group": "alien",
+      "label": {
+        "ja": "結晶生命型",
+        "en": "Crystalline life"
+      },
+      "doctrine": {
+        "ja": "宝石の多面体。内部で屈折する光、成長した結晶の棘。",
+        "en": "Gem-like facets. Light refracting inside, grown crystal spikes."
+      },
+      "prompt": "a crystalline living civilization doctrine: a hull grown as a cluster of faceted gemstone polyhedra in translucent teal and pale violet crystal, light refracting and focusing inside as bright caustics, long grown crystal spikes and branching clusters along the spine, hard glassy edges, no seams or metal, weapons as focused crystal lances, a glowing core visible deep inside, cold shimmering glow",
+      "palette": [
+        "#8ee3d9",
+        "#6a5acd",
+        "#e6f7ff"
+      ],
+      "emissive": "#7ff5ff"
+    },
+    {
+      "id": "hive",
+      "group": "alien",
+      "label": {
+        "ja": "群体型",
+        "en": "Hive swarm"
+      },
+      "doctrine": {
+        "ja": "甲虫の外殻と六角の巣。多数の脚と節、膜の翼。",
+        "en": "Beetle shells and hexagonal cells. Many legs and segments, membrane wings."
+      },
+      "prompt": "an insectoid hive-swarm civilization doctrine: a segmented hull of glossy beetle-like shell plates in dark brown and amber, hexagonal honeycomb cell patterns across the armor, many jointed legs and grasping limbs along the underside, translucent veined membrane wing-sails, a clustered compound-eye sensor head, spiny mandible-like prow, amber resin glow from inside the cells, crowded and swarming",
+      "palette": [
+        "#4a3a1f",
+        "#c58f1a",
+        "#2f4a2a"
+      ],
+      "emissive": "#ffc431"
+    },
+    {
+      "id": "abyssal",
+      "group": "alien",
+      "label": {
+        "ja": "深海型",
+        "en": "Abyssal deep-sea"
+      },
+      "doctrine": {
+        "ja": "軟体と半透明の膜。生物発光の点、ゆらぐ触手。",
+        "en": "Soft bodies, translucent membranes, bioluminescent dots, swaying tentacles."
+      },
+      "prompt": "a deep-sea abyssal civilization doctrine: a soft bell-shaped mantle hull of translucent gelatinous membrane over a dark inner skeleton, rows of bioluminescent dots and glowing veins in teal and cyan, long trailing tentacles and fringe along the stern, smooth pressure-adapted curves with no hard edges, weapons as sacs and barbed tendrils, drifting graceful motion, deep blue darkness with cold teal glow",
+      "palette": [
+        "#0f3a57",
+        "#6a8fa8",
+        "#1b1f4a"
+      ],
+      "emissive": "#4dffd2"
+    },
+    {
+      "id": "mycelial",
+      "group": "alien",
+      "label": {
+        "ja": "菌糸型",
+        "en": "Mycelial"
+      },
+      "doctrine": {
+        "ja": "菌糸の網と胞子嚢。苔むした湿った有機の表面。",
+        "en": "Mycelium webs and spore pods. Mossy, damp organic surfaces."
+      },
+      "prompt": "a mycelial fungal civilization doctrine: a lumpy organic hull woven from branching mycelium filaments and pale mushroom-cap plates, clusters of spore sacs and puffball pods along the flanks, moss and lichen growing over damp matte brown surfaces, thread-like root tendrils trailing behind, weapons as spore launchers, soft rounded shapes with no machined edges, faint toxic green glow from within the pods",
+      "palette": [
+        "#6b5b45",
+        "#8aa05a",
+        "#d8cfae"
+      ],
+      "emissive": "#b6ff6a"
+    },
+    {
+      "id": "verdant",
+      "group": "alien",
+      "label": {
+        "ja": "植物型",
+        "en": "Verdant plant"
+      },
+      "doctrine": {
+        "ja": "樹皮の装甲、蔓、花弁の装置。樹液の光。",
+        "en": "Bark armor, vines, petal-like devices. Sap-colored glow."
+      },
+      "prompt": "a verdant plant-based civilization doctrine: a hull of layered living-wood bark armor with visible grain, coiling vines wrapped along the length, large petal-like panels that open to reveal weapons and sensors, leaf canopy sails, root-like tendrils as landing gear, flowering blossoms in soft pink along the bow, warm sap-colored amber glow in the veins, grown rather than built",
+      "palette": [
+        "#4f3b28",
+        "#4e8a3e",
+        "#e9a8c4"
+      ],
+      "emissive": "#ffd84a"
+    },
+    {
+      "id": "fieldwork",
+      "group": "human",
+      "label": {
+        "ja": "作業機・サルベージ型",
+        "en": "Fieldwork & salvage"
+      },
+      "doctrine": {
+        "ja": "太い脚と一枚ずつ読める装甲。象牙・濃紺・琥珀で揃えた横視点の作業メカと回収船。",
+        "en": "Readable rigid panels and a grounded silhouette, with ivory, navy, and amber across utility walkers and salvage craft."
+      },
+      "prompt": "an original civilian orbital recovery craft, strict orthodox side-elevation profile, one long boxy charcoal navy hull and three ivory cargo sections with clear seams, a short squared enclosed bridge at the right-facing bow, amber portholes, orange safety stripes, a compact paired engine block at the left-facing stern, no organic shapes or decorative spikes, one coherent side silhouette that remains readable as a small 2D game sprite",
+      "palette": [
+        "#e4d5b3",
+        "#283743",
+        "#ed861e"
+      ],
+      "emissive": "#ffbb55"
+    }
+  ],
+  "types": [
+    {
+      "id": "space_warship",
+      "label": {
+        "ja": "宇宙戦闘艦",
+        "en": "Space warship"
+      },
+      "doctrine": {
+        "ja": "宇宙空間で戦う艦。標準の種類です。",
+        "en": "A ship that fights in open space. The standard type."
+      },
+      "prompt": "",
+      "classes": [
+        "corvette",
+        "destroyer",
+        "cruiser",
+        "battleship",
+        "carrier",
+        "dreadnought"
+      ],
+      "default_view": "three_quarter",
+      "hardpoint_hints": {}
+    },
+    {
+      "id": "interstellar",
+      "label": {
+        "ja": "恒星間航行艦",
+        "en": "Interstellar cruiser"
+      },
+      "doctrine": {
+        "ja": "長い航海のための艦。巨大な推進区画と居住環、遮蔽盾。",
+        "en": "Built for very long voyages: a huge drive section, habitat ring and radiation shield."
+      },
+      "prompt": "an interstellar long-voyage ship: an enormous propulsion section with oversized drive cones at the stern, a rotating habitat ring or stacked habitat drums, a large forward radiation and dust shield disc, long truss spine linking the sections, fuel tanks and radiator panels, defensive weapons small compared to the ship, built for decades of travel rather than battle",
+      "classes": [
+        "cruiser",
+        "battleship",
+        "carrier",
+        "dreadnought"
+      ],
+      "default_view": "three_quarter",
+      "hardpoint_hints": {
+        "engine": {
+          "ja": "推進区画の噴射口・燃料タンクの位置",
+          "en": "drive nozzles and fuel tank positions"
+        },
+        "shield": {
+          "ja": "前方の遮蔽盾の位置",
+          "en": "forward radiation shield position"
+        }
+      }
+    },
+    {
+      "id": "lander",
+      "label": {
+        "ja": "降下・揚陸艦",
+        "en": "Landing craft"
+      },
+      "doctrine": {
+        "ja": "大気圏へ降りて兵と物を下ろす艦。耐熱の底面と着陸脚。",
+        "en": "Descends through the atmosphere to unload troops and cargo: a heat-resistant belly and landing legs."
+      },
+      "prompt": "an atmospheric descent and landing craft: a blunt rugged hull with a broad heat-shield belly scorched by re-entry, sturdy telescoping landing legs with wide pads, large cargo and troop ramp doors, retro thruster clusters pointing downward, compact defensive turrets, grounded utilitarian look, shown in a landing stance",
+      "classes": [
+        "corvette",
+        "destroyer",
+        "cruiser"
+      ],
+      "default_view": "side",
+      "hardpoint_hints": {
+        "engine": {
+          "ja": "着陸用の逆噴射口の位置",
+          "en": "retro thruster positions"
+        },
+        "hangar": {
+          "ja": "積み下ろしの扉の位置",
+          "en": "unloading ramp door positions"
+        }
+      }
+    },
+    {
+      "id": "sky_ship",
+      "label": {
+        "ja": "大気圏内飛行艦",
+        "en": "Sky ship"
+      },
+      "doctrine": {
+        "ja": "雲の中を飛ぶ艦。揚力の翼や浮揚機関で空に浮く。",
+        "en": "Flies through clouds, held up by lifting wings or levitation engines."
+      },
+      "prompt": "an atmospheric flying ship: a streamlined hull held aloft by broad lifting wings or large levitation rotors and buoyant envelopes, tail fins and rudders, propellers or ducted fans, observation decks, weapons on sponsons along the sides, weathered by wind, drifting among clouds",
+      "classes": [
+        "corvette",
+        "destroyer",
+        "cruiser",
+        "battleship",
+        "carrier"
+      ],
+      "default_view": "three_quarter",
+      "hardpoint_hints": {
+        "engine": {
+          "ja": "翼・回転翼・浮揚機関の位置",
+          "en": "wing, rotor or levitation engine positions"
+        }
+      }
+    },
+    {
+      "id": "ground_battleship",
+      "label": {
+        "ja": "地上戦艦",
+        "en": "Land battleship"
+      },
+      "doctrine": {
+        "ja": "地上を進む巨大な戦闘車両。無限軌道や車輪、ホバーで動く。",
+        "en": "A huge ground-going war vehicle on tracks, wheels or hover skirts."
+      },
+      "prompt": "a ground-going land battleship: a massive armored hull riding on giant continuous tracks, rows of huge wheels or hover skirts, a low wide chassis, tiered turret decks with large main guns, thick sloped armor, exhaust stacks, dust and mud kicked up, built for fighting on the surface",
+      "classes": [
+        "destroyer",
+        "cruiser",
+        "battleship",
+        "dreadnought"
+      ],
+      "default_view": "side",
+      "hardpoint_hints": {
+        "engine": {
+          "ja": "無限軌道・車輪・ホバーの位置（推進器の代わり）",
+          "en": "track, wheel or hover skirt positions (in place of thrusters)"
+        }
+      }
+    },
+    {
+      "id": "mobile_fortress",
+      "label": {
+        "ja": "移動要塞",
+        "en": "Mobile fortress"
+      },
+      "doctrine": {
+        "ja": "歩行脚や這う軌道で動く城塞。城壁と多層の砲台。",
+        "en": "A walking or crawling fortress with curtain walls and layered gun emplacements."
+      },
+      "prompt": "a mobile walking fortress: a towering castle-like structure carried on huge articulated walking legs or giant crawler tracks, thick curtain walls and bastions, many tiers of gun batteries and missile silos, a central keep tower, gate and ramp openings, vast scale with tiny structures on its surface",
+      "classes": [
+        "battleship",
+        "carrier",
+        "dreadnought"
+      ],
+      "default_view": "side",
+      "hardpoint_hints": {
+        "engine": {
+          "ja": "歩行脚・巨大な軌道の位置（推進器の代わり）",
+          "en": "walking leg or crawler positions (in place of thrusters)"
+        },
+        "turret": {
+          "ja": "城壁や多層の砲台の位置",
+          "en": "wall and tiered battery positions"
+        }
+      }
+    },
+    {
+      "id": "space_fortress",
+      "label": {
+        "ja": "宇宙要塞・基地",
+        "en": "Space fortress"
+      },
+      "doctrine": {
+        "ja": "宇宙に停留する巨大な構造。ドック・環・砲台。",
+        "en": "A huge stationary structure in space with docks, rings and gun batteries."
+      },
+      "prompt": "a stationary space fortress and orbital base: a vast structure of connected modules, giant rotating rings, open docking bays and gantries with small ships docked, heavy gun batteries and defense turrets studding the surface, a central core tower, solar and radiator arrays, no engines of its own beyond station-keeping thrusters",
+      "classes": [
+        "battleship",
+        "carrier",
+        "dreadnought"
+      ],
+      "default_view": "three_quarter",
+      "hardpoint_hints": {
+        "hangar": {
+          "ja": "ドック・格納庫の位置",
+          "en": "dock and hangar bay positions"
+        },
+        "engine": {
+          "ja": "姿勢制御用の小さな推進器の位置",
+          "en": "small station-keeping thruster positions"
+        }
+      }
+    },
+    {
+      "id": "naval",
+      "label": {
+        "ja": "水上・潜航艦",
+        "en": "Naval vessel"
+      },
+      "doctrine": {
+        "ja": "海の上や海中を進む艦。船体と潜望塔。",
+        "en": "Sails on or dives beneath the sea: a ship hull and periscope tower."
+      },
+      "prompt": "a seagoing naval vessel: a long ship hull cutting through water with a bow wave, or a submersible streamlined hull with a conning tower and periscope mast, deck guns and missile hatches, propeller wash, wet dark plating, sea spray",
+      "classes": [
+        "corvette",
+        "destroyer",
+        "cruiser",
+        "battleship",
+        "carrier",
+        "dreadnought"
+      ],
+      "default_view": "side",
+      "hardpoint_hints": {
+        "engine": {
+          "ja": "スクリュー・ウォータージェットの位置",
+          "en": "propeller or water-jet positions"
+        },
+        "bridge": {
+          "ja": "艦橋・潜望塔の位置",
+          "en": "bridge or conning tower position"
+        }
+      }
+    }
+  ],
+  "classes": [
+    {
+      "id": "corvette",
+      "label": {
+        "ja": "コルベット",
+        "en": "Corvette"
+      },
+      "prompt": "sample class text for corvette",
+      "length_m": 120,
+      "hardpoints": {
+        "turret": [
+          1,
+          2
+        ],
+        "engine": [
+          1,
+          2
+        ],
+        "light": [
+          2,
+          4
+        ]
+      }
+    },
+    {
+      "id": "destroyer",
+      "label": {
+        "ja": "駆逐艦",
+        "en": "Destroyer"
+      },
+      "prompt": "sample class text for destroyer",
+      "length_m": 250,
+      "hardpoints": {
+        "turret": [
+          2,
+          4
+        ],
+        "engine": [
+          2,
+          3
+        ],
+        "light": [
+          2,
+          6
+        ]
+      }
+    },
+    {
+      "id": "cruiser",
+      "label": {
+        "ja": "巡洋艦",
+        "en": "Cruiser"
+      },
+      "prompt": "sample class text for cruiser",
+      "length_m": 500,
+      "hardpoints": {
+        "turret": [
+          3,
+          6
+        ],
+        "engine": [
+          2,
+          4
+        ],
+        "light": [
+          4,
+          8
+        ]
+      }
+    },
+    {
+      "id": "battleship",
+      "label": {
+        "ja": "戦艦",
+        "en": "Battleship"
+      },
+      "prompt": "sample class text for battleship",
+      "length_m": 900,
+      "hardpoints": {
+        "turret": [
+          4,
+          8
+        ],
+        "engine": [
+          3,
+          6
+        ],
+        "light": [
+          4,
+          12
+        ]
+      }
+    },
+    {
+      "id": "carrier",
+      "label": {
+        "ja": "空母",
+        "en": "Carrier"
+      },
+      "prompt": "sample class text for carrier",
+      "length_m": 1200,
+      "hardpoints": {
+        "turret": [
+          2,
+          4
+        ],
+        "engine": [
+          3,
+          6
+        ],
+        "light": [
+          6,
+          12
+        ],
+        "hangar": [
+          2,
+          4
+        ]
+      }
+    },
+    {
+      "id": "dreadnought",
+      "label": {
+        "ja": "旗艦",
+        "en": "Dreadnought"
+      },
+      "prompt": "sample class text for dreadnought",
+      "length_m": 2400,
+      "hardpoints": {
+        "turret": [
+          6,
+          12
+        ],
+        "engine": [
+          4,
+          8
+        ],
+        "light": [
+          8,
+          16
+        ],
+        "bridge": [
+          1,
+          1
+        ]
+      }
+    }
+  ],
+  "views": [
+    {
+      "id": "three_quarter",
+      "label": {
+        "ja": "鑑賞用の斜め",
+        "en": "Showcase three-quarter"
+      },
+      "prompt": "sample view text for three_quarter",
+      "width": 1344,
+      "height": 768
+    },
+    {
+      "id": "top_down",
+      "label": {
+        "ja": "艦隊戦用の真上",
+        "en": "Top-down for fleet battles"
+      },
+      "prompt": "sample view text for top_down",
+      "width": 1024,
+      "height": 1024
+    },
+    {
+      "id": "side",
+      "label": {
+        "ja": "横スクロール用の真横",
+        "en": "Side for side-scrollers"
+      },
+      "prompt": "sample view text for side",
+      "width": 1344,
+      "height": 768
+    }
+  ],
+  "common": {
+    "prompt": "original design, full ship visible, plain neutral background, no text, no planets, no other ships"
+  }
+}

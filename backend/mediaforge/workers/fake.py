@@ -87,6 +87,7 @@ def _handle(request: dict) -> int:
     if delay:
         time.sleep(min(delay, 10))
     if constraints.get("_fake_crash"):
+        print("Traceback (most recent call last):\nRuntimeError: fake worker crashed\nHF_TOKEN=hf_abcdefgh12345678", file=sys.stderr)
         return 19
     if request.get("output", {}).get("format", "png") != "png":
         print(json.dumps({"error": {"code": "unsupported_output_format", "message": "fake worker emits PNG only"}}))

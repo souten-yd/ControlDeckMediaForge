@@ -260,6 +260,10 @@ def test_worker_crash_fails_only_that_job_and_runner_survives(client):
     failed = wait_terminal(client, crashed["id"])
     assert failed["status"] == "failed"
     assert failed["error"]["code"] == "worker_crash"
+    # 理由は stderr の末尾にしか無い。終了コードと末尾を残し、鍵らしい行は伏せる。
+    message = failed["error"]["message"]
+    assert "exited with code 19" in message and "fake worker crashed" in message
+    assert "hf_abcdefgh" not in message and "[redacted]" in message
 
     healthy = client.post("/api/v1/jobs", json=request("the next request")).json()
     assert wait_terminal(client, healthy["id"])["status"] == "succeeded"
@@ -448,3 +452,21 @@ def test_a_finished_batch_does_not_keep_the_model_loaded(tmp_path: Path):
         created = client.post("/api/v1/jobs", json=request()).json()["id"]
         assert wait_terminal(client, created)["status"] == "succeeded"
         assert client.app.state.jobs._warm_worker is None
+
+
+def test_worker_exit_description_names_the_signal_and_hides_secrets():
+    from mediaforge.jobs import describe_worker_exit, worker_stderr_tail
+
+    assert describe_worker_exit(19) == "worker exited with code 19"
+    assert describe_worker_exit(-9) == "worker was killed by SIGKILL"
+    assert "unknown" in describe_worker_exit(None)
+    noise = b"".join(b"line %d\n" % i for i in range(100))
+    tail = worker_stderr_tail(noise + b"Authorization: Bearer abc\nlast\n")
+    assert tail.splitlines()[-1] == "last" and "abc" not in tail and "line 0" not in tail
+    assert len(tail.splitlines()) <= 30
+
+
+def test_resource_oom_message_says_the_gpu_is_shared_and_how_to_wait_or_free_it():
+    from mediaforge.jobs import OOM_USER_HINT
+
+    assert "GPU" in OOM_USER_HINT and "待って" in OOM_USER_HINT and "空け" in OOM_USER_HINT

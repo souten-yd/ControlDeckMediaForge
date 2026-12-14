@@ -1102,6 +1102,50 @@ retain the unvalidated working bytes as an owner-scoped recovery candidate.
 Opening that candidate copies it into a new writer lease; only a successful
 validation and save creates a formal scene revision.
 
+## Starship Foundry (additive)
+
+Original game spaceships by faction doctrine x ship class x view. Design and contract: [`design-starship-foundry.md`](design-starship-foundry.md).
+The screen routes (`/api/v1/starship/*`) and the agent routes (`/addon/v1/agent/starship/*`, `{input, correlation}`
+envelope, Host-authorised) call the same function and return the same body. Errors are HTTP 422 `detail.code`
+(404 `asset_not_found`).
+
+| Route | Body | Result |
+|---|---|---|
+| `GET /api/v1/starship/catalog` (agent: `POST`) | none | 18 factions (each with `group`: human/future/ancient/alien), 8 vessel `types` (each with allowed `classes`, `default_view`, `hardpoint_hints`), 6 classes, 3 views (image size each), common suffix, and `concepts` (the SF concept presets: 7 items x 4 stages, texts already composed; join the user's extra text with `extra_join`) |
+| `POST .../brief` | `faction, type?, ship_class, view, extra?` (`type` omitted = `space_warship`; a class the type does not allow => `ship_class_not_for_type`) | `{prompt, width, height}` (deterministic) |
+| `POST .../fleet` | `faction, type?, classes[1..6], view, count 1..4, seed?, extra?, model_id?` (omit `seed` for a different picture every call; the seeds used are returned) | `{batch_id, jobs:[{ship_class, index, seed, job_id, status, asset_ids?}]}`. Screen: submits one `image.generate` job per ship and returns at once. Agent: runs them one after another with a Host lease and waits (like `media.generate.batch`). `model_id` => `model_policy: "manual"`, else `auto` |
+| `POST .../hardpoints` | `asset_id, doc` | `{hardpoints, asset_ids:[png, zip], job_id}`; child asset of `asset_id`, operation `starship.hardpoints`, the zip holds `hardpoints.json` |
+| `POST .../export` | `items:[{asset_id, hardpoints?}], sizes? (long side px, 8..512), formats? (png, json, sprite, sheet)` | `{items:[{source_asset_id, png_asset_id, bundle_asset_id, transparency, files, job_id}]}`; transparent `ship.png` (flat background cut with the existing cut-out), zip with `hardpoints.json`, `ship_<size>.png`, `sheet.png`+`sheet.json`, `sprite_<size>.png` as asked |
+
+Hardpoints v1: `{version:1, width, height, bow:[x,y], points:[{id, kind, x, y, angle, size, arc?}]}`; `kind` is
+turret, missile, engine, light, bridge, hangar or shield; at most 64 points; coordinates 0..width-1 and 0..height-1;
+`size` 1-512; `arc` 0-360 only for turret and missile. Angles are rounded to integers 0..359, other numbers to 2 decimals.
+`GET /api/v1/starship/hardpoints?asset_id=` returns the latest saved document (404 `hardpoints_not_found` if none). The embedded screen uses `/ws` RPC `starship.catalog|brief|fleet|hardpoints|hardpoints.get|export` with the same params and results.
+Agent tools (additive): `media.starship.catalog`, `media.starship.fleet`, `media.starship.export` (schemas `starship-*-request.json`).
+`media.sprite.generate` and `media.sprite.animate` accept `subject: "ship"` (drawn in the object style, added only).
+CLI: `./mf.sh starship catalog|brief|hardpoints validate`.
+
+## Mech Workshop (additive)
+
+Game mechs built from separately drawn parts joined at sockets, animated with the existing 2-link rig. Design and contract: [`design-mech-workshop.md`](design-mech-workshop.md).
+The screen routes (`/api/v1/mech/*`), the agent routes (`/addon/v1/agent/mech/*`, `{input, correlation}` envelope, Host-authorised) and the embedded `/ws` RPC (`mech.*`) call the same function.
+Errors are HTTP 422 `detail.code` (404 `part_not_found`, `asset_not_found`); the code list is in the design doc section 7.
+
+| Route (RPC) | Body | Result |
+|---|---|---|
+| `GET catalog` (`mech.catalog`; agent: `POST`) | none | `creative/parts.json` (frames, slots, families, recipes, part templates) + `civilizations` (id, group, label, doctrine, palette, emissive) |
+| `POST brief` (`mech.brief`) | `civilization, template, extra?` | `{prompt, width, height, recipe, mech_prompt}`; the part prompt uses the civilization `motifs`, `mech_prompt` is the whole-machine text for a reference picture |
+| `POST parts` (`mech.parts`; agent) | `civilization, items:[{template, count 1..3}] (max 12), seed?, extra?, model_id?` | `{batch_id, civilization, jobs:[{part_id, template, index, seed, job_id, status}]}`; one `image.generate` job per part (flat background, cut out by the existing post-process). Agent: waits for each job with a Host lease and also returns `state` and `segments` |
+| `GET part?part_id=` (`mech.part.get`) | none | the part record `{part_id, template, civilization, slot, variant?, family, recipe, seed, state generating/ready/failed, job_id, created_at, segments:[{id, asset_id, attach?, hardpoints}], error?}`. A finished job is split into segment pictures here (once) |
+| `POST part` (`mech.part`) | `part_id, segments:[{id, hardpoints}]` | the record with the saved joints (a new revision of the same pictures; the newest wins) |
+| `GET inventory?civilization=&slot=` (`mech.inventory`) | none | `{parts:[record]}`, ready parts only, newest first |
+| `POST assemble` (`mech.assemble`; agent) | `blueprint` | `{blueprint (with id), rig? (Rig v1, only when it has 2 or 4 legs), problems, asset_ids, job_id}`; saves the blueprint (operation `mech.blueprint`) |
+| `POST export` (`mech.export`; agent) | `blueprint, actions?, sizes? (16..512), formats? (blueprint, parts, rig, sheet)` | `{png_asset_id, bundle_asset_id, files, job_id, rig, problems}`; zip with `blueprint.json`, `parts/<mount>.<segment>.png`, `parts.json`, `rig.json`, `layers/*.png`, `sheet_<action>.png` (16 frames, 4 columns), `sheet.json` |
+
+Parts are child assets of the generated picture (operation `mech.part`); there is no separate ledger. Hardpoints v1 gains kind `socket` with `role` (`plug` at most one per picture, or `socket`), `accepts`, `layer`, and `arc` (existing kinds are unchanged).
+Agent tools (additive): `media.mech.catalog`, `media.mech.parts`, `media.mech.assemble`, `media.mech.export` (schemas `mech-*-request.json`).
+CLI: `./mf.sh mech catalog|brief|blueprint validate|rig`.
+
 ## Contract evolution
 
 Available `3d.scene_recipe` now includes additive `authoring_guidance` metadata,
