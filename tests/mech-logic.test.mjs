@@ -4,7 +4,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { actions, count, parseRig, pose } from "../frontend/src/game2d-rig.ts";
+import { actions, count, walks, parseRig, pose } from "../frontend/src/game2d-rig.ts";
 import {
   apply, assemble, defaultTemplate, emptyBlueprint, invert, layoutPart, matrix, motionReport, ownMounts, plugAfterShift, plugOf, recipeFor, socketAt, socketOf,
   templateRecord, templatesFor, toRig, unionMask, updateSocket, validateSegment,
@@ -227,7 +227,8 @@ test("戦車・ホバー: 脚の無い型は関節設定 v1 に書けない（�
 
 test("動きの目安: 歩幅を広げすぎると脚が届かず、回転の範囲を狭めると超えた関節を挙げる", () => {
   const { frame, parts, blueprint } = build("biped");
-  const wide = toRig(assemble(blueprint, frame, parts), frame, { ...blueprint, motion: { ...blueprint.motion, step: 24 } });
+  const quad = build("quad");
+  const wide = toRig(quad.assembly, quad.frame, { ...quad.blueprint, motion: { ...quad.blueprint.motion, step: 24 } });
   const walk = motionReport(wide.rig, wide.arcs).find((item) => item.action === "walk");
   assert.ok(walk.reach > 1, `reach ${walk.reach}`);
   assert.ok(walk.slip < 1e-6);
@@ -235,6 +236,30 @@ test("動きの目安: 歩幅を広げすぎると脚が届かず、回転の範
   const narrow = toRig(assemble(blueprint, frame, tight), frame, blueprint);
   assert.deepEqual(narrow.arcs.legs[0], [4, 150]);
   assert.ok(motionReport(narrow.rig, narrow.arcs).find((item) => item.action === "walk").exceeded.includes("leg0.hip"));
+});
+
+test("足を動かさず腰の高さを合わせ、広めの歩幅でも継ぎ手とループを安定させる", () => {
+  for (const [frameId, step] of [["biped", 17], ["reverse", 17], ["quad", 11]]) {
+    const { frame, assembly, blueprint } = build(frameId);
+    const { rig, arcs } = toRig(assembly, frame, { ...blueprint, motion: { ...blueprint.motion, step } });
+    const reports = motionReport(rig, arcs).filter((item) => walks(item.action));
+    for (const result of reports) {
+      assert.equal(result.reach, 0, `${frameId} ${result.action}: reach`);
+      assert.equal(result.slip, 0, `${frameId} ${result.action}: slip`);
+      assert.ok(result.seam <= result.peak, `${frameId} ${result.action}: seam`);
+    }
+    for (let i = 0; i < count; i++) {
+      const walk = pose(rig, "walk", i), moving = pose(rig, "walkAttack", i);
+      assert.deepEqual(moving.legs.map((leg) => leg.foot), walk.legs.map((leg) => leg.foot));
+      if (i === 0 || i === count-1) assert.deepEqual(moving, walk);
+      for (const [index, leg] of moving.legs.entries()) {
+        const rest = rig.legs[index];
+        const dist = (a, b) => Math.hypot(a[0]-b[0], a[1]-b[1]);
+        assert.ok(Math.abs(dist(leg.hip,leg.knee)-dist(rest.hip,rest.knee)) < 1e-6);
+        assert.ok(Math.abs(dist(leg.knee,leg.foot)-dist(rest.knee,rest.ankle)) < 1e-6);
+      }
+    }
+  }
 });
 
 test("部品 1 つの並べ方: 節を関節でつなぎ、外接の箱を返す", () => {

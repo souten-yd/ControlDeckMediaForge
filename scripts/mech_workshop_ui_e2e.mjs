@@ -476,12 +476,18 @@ async function flow(tag, viewport, frameId) {
   await page.waitForFunction(() => Number(document.querySelector("[data-mw-player]").dataset.frame) >= 3);
   check(`${tag}: 再生するとコマが進む`, true);
   await page.click("[data-mw-play]");
-  // 歩幅を広げすぎると、脚が届かないと知らせる
+  const plantedStep = frameId === "quad" ? 11 : 17;
+  await setRange(page, "#mw-step", plantedStep);
+  await page.waitForFunction(() => /0\.0 px/.test(document.querySelector("[data-mw-reach]")?.textContent ?? ""));
+  check(`${tag}: 広めの歩幅も接地と継ぎ手を保つ`, (await page.locator("[data-mw-reach-note]").count()) === 0 && /0\.0 px/.test(await page.locator("[data-mw-slip]").innerText()));
+  // 補正で収まらない歩幅は表示する（回転が重なるほうの動作で確かめる）。
+  await page.locator("[data-mw-actions] .fk-chip", { hasText: /^歩行しながら攻撃$/ }).click();
   await setRange(page, "#mw-step", 24);
   await page.waitForSelector("[data-mw-reach-note]");
   check(`${tag}: 歩幅を広げすぎると「脚の届かなさ」が要確認になる`, /要確認/.test(await page.locator("[data-mw-reach]").innerText()), await page.locator("[data-mw-reach]").innerText());
   await setRange(page, "#mw-step", frame.motion.step);
   check(`${tag}: 歩幅を戻すと知らせが消える`, (await page.locator("[data-mw-reach-note]").count()) === 0);
+  await page.locator("[data-mw-actions] .fk-chip", { hasText: /^歩行$/ }).click();
   await page.locator("[data-mw='motion'] .fk-chip", { hasText: "黒" }).click();
   await setRange(page, "#mw-frame", 5);
   await fits(page, `${tag} 動き`);

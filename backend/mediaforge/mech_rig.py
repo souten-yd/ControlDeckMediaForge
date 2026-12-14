@@ -76,7 +76,7 @@ def pose(rig: dict[str, Any], action: str, frame: int) -> dict[str, Any]:
     def anchor(p: Point) -> Point:
         return _move(p, origin, root, pitch)
 
-    legs = []
+    targets = []
     for j, leg in enumerate(legs_rig):
         t = (cycle + j / len(legs_rig)) % 1
         u = min(1, t * len(legs_rig))
@@ -84,11 +84,30 @@ def pose(rig: dict[str, Any], action: str, frame: int) -> dict[str, Any]:
         dx = stride * (_smooth(u) - t - (1 - 1 / len(legs_rig)) / 2) if walking else 0
         lift = rig["lift"] * math.sin(math.pi * u) ** 2 if walking and u < 1 else 0
         foot = (leg["ankle"][0] + dx, leg["ankle"][1] - lift)
+        targets.append((foot, lift, _length(leg["hip"], leg["knee"]), _length(leg["knee"], leg["ankle"])))
+
+    # Keep the foot trajectory and game translation, and adjust only the torso height.
+    if walking and targets:
+        drop, limit = 0.0, 24 * scale
+        for leg, (foot, _, a, b) in zip(legs_rig, targets):
+            hip = anchor(leg["hip"])
+            dy, dx = foot[1] - hip[1], abs(foot[0] - hip[0])
+            if dy <= 0:
+                limit = 0
+                continue
+            reach, inner = a + b, abs(a - b)
+            limit = min(limit, dy - math.sqrt(max(0, inner * inner - dx * dx)))
+            if dx < reach:
+                drop = max(drop, dy - math.sqrt(reach * reach - dx * dx))
+        root = (root[0], root[1] + max(0, min(drop, limit)))
+
+    legs = []
+    for leg, (foot, lift, a, b) in zip(legs_rig, targets):
         hip = anchor(leg["hip"])
-        a, b = _length(leg["hip"], leg["knee"]), _length(leg["knee"], leg["ankle"])
         d = max(0.001, _length(hip, foot))
         side = _sign(math.sin(_angle(leg["hip"], leg["knee"]) - _angle(leg["hip"], leg["ankle"]))) or 1
-        bend = math.acos(max(-1, min(1, (a * a + d * d - b * b) / (2 * a * d))))
+        cosine = (a * a + d * d - b * b) / (2 * a * d)
+        bend = math.acos(1 if cosine > 1 - 1e-12 else -1 if cosine < -1 + 1e-12 else cosine)
         theta = _angle(hip, foot) + side * bend
         knee = (hip[0] + a * math.cos(theta), hip[1] + a * math.sin(theta))
         legs.append({"hip": hip, "knee": knee, "foot": foot, "lift": lift,
