@@ -48,9 +48,11 @@ const api = (path) => fetch(new URL(path, base)).then(async (response) => ({ sta
 const post = (path, body) => fetch(new URL(path, base), { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) }).then(async (response) => ({ status: response.status, body: await response.json().catch(() => null) }));
 
 const catalog = await api("api/v1/mech/catalog");
-check("本物の catalog を返す（文明 18・型 5・枠 9・部品 66）", catalog.status === 200 && catalog.body?.civilizations?.length === 18 && catalog.body?.frames?.length === 5 && catalog.body?.slots?.length === 9 && catalog.body?.parts?.length === 66, JSON.stringify(catalog.body)?.slice(0, 200));
+check("本物の catalog を返す（文明 19・型 5・枠 9・部品 66）", catalog.status === 200 && catalog.body?.civilizations?.length === 19 && catalog.body?.frames?.length === 5 && catalog.body?.slots?.length === 9 && catalog.body?.parts?.length === 66, JSON.stringify(catalog.body)?.slice(0, 200));
 const brief = await post("api/v1/mech/brief", { civilization: "bio", template: "arm_heavy" });
 check("本物の brief: 文明の題材が入り、機体全体の文は別に返る", brief.status === 200 && /chitin/.test(brief.body.prompt) && !!brief.body.mech_prompt && !brief.body.prompt.includes(brief.body.mech_prompt), JSON.stringify(brief.body)?.slice(0, 200));
+const field = await post("api/v1/mech/brief", { civilization: "fieldwork", template: "arm_standard" });
+check("作業機の部品と基準絵が同じ文明から選べる", field.status === 200 && /rigid ivory panels/.test(field.body.prompt) && /exactly two distinguishable/.test(field.body.mech_prompt));
 const refused = await post("api/v1/mech/brief", { civilization: "bio", template: "nope" });
 check("本物の brief: 未知の部品の型は 422 unknown_part_template", refused.status === 422 && refused.body?.detail?.code === "unknown_part_template", JSON.stringify(refused.body));
 check("無い部品は 404 part_not_found", (await api(`api/v1/mech/part?part_id=part_${"0".repeat(32)}`)).status === 404);
@@ -70,7 +72,7 @@ for (const [tag, viewport] of [["PC", { width: 1280, height: 900 }], ["携帯", 
   await page.click("[data-purpose='game2d']");
   await page.click("[data-mechws-open]");
   await page.waitForSelector("[data-mw='design']");
-  check(`${tag}: 本物の catalog で文明 18・型 5 が出る`, (await page.locator(".mw-civilizations [role=radio]").count()) === 18 && (await page.locator(".mw-frames [role=radio]").count()) === 5);
+  check(`${tag}: 本物の catalog で文明 19・型 5 が出る`, (await page.locator(".mw-civilizations [role=radio]").count()) === 19 && (await page.locator(".mw-frames [role=radio]").count()) === 5);
   await page.click(".mw-civilizations [data-choice='machine']");
   await page.click("[data-mw-generate]");
   await page.waitForSelector("[data-mw='parts']");

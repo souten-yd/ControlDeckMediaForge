@@ -42,13 +42,15 @@ const check = (name, ok, detail = "") => { if (ok) passed += 1; else { failures.
 const api = (path) => fetch(new URL(path, base)).then(async (response) => ({ status: response.status, body: await response.json().catch(() => null) }));
 
 const catalog = await api("api/v1/starship/catalog");
-check("本物の catalog を返す（勢力 18・種類 8・艦級 6・視点 3）", catalog.status === 200 && catalog.body?.factions?.length === 18 && catalog.body?.types?.length === 8 && catalog.body?.classes?.length === 6 && catalog.body?.views?.length === 3, JSON.stringify(catalog.body)?.slice(0, 200));
+check("本物の catalog を返す（勢力 19・種類 8・艦級 6・視点 3）", catalog.status === 200 && catalog.body?.factions?.length === 19 && catalog.body?.types?.length === 8 && catalog.body?.classes?.length === 6 && catalog.body?.views?.length === 3, JSON.stringify(catalog.body)?.slice(0, 200));
 
 const post = (path, body) => fetch(new URL(path, base), { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) }).then(async (response) => ({ status: response.status, body: await response.json().catch(() => null) }));
+const salvage = await post("api/v1/starship/brief", { faction: "fieldwork", ship_class: "corvette", view: "side" });
+check("作業機・サルベージ型が横視点の艦に使える", salvage.status === 200 && /civilian orbital recovery craft/.test(salvage.body.prompt));
 const plain = await post("api/v1/starship/brief", { faction: "bio", ship_class: "cruiser", view: "side" });
 const typed = await post("api/v1/starship/brief", { faction: "bio", type: "lander", ship_class: "cruiser", view: "side" });
 const refused = await post("api/v1/starship/brief", { faction: "bio", type: "mobile_fortress", ship_class: "corvette", view: "side" });
-check("本物の brief: 種類を省くと指示文に種類の文が入らず、lander なら入る", plain.status === 200 && !plain.body.prompt.includes("Vessel type") && typed.status === 200 && typed.body.prompt.includes("Vessel type: an atmospheric descent"));
+check("本物の brief: 既定の宇宙艦と指定した降下艇に異なる種類の指示が入る", plain.status === 200 && plain.body.prompt.includes("Vessel type: a spaceship that sails only in the vacuum") && !plain.body.prompt.includes("an atmospheric descent") && typed.status === 200 && typed.body.prompt.includes("Vessel type: an atmospheric descent"));
 check("本物の brief: 種類に使えない艦級は 422 ship_class_not_for_type", refused.status === 422 && JSON.stringify(refused.body).includes("ship_class_not_for_type"), JSON.stringify(refused.body));
 
 const browser = await chromium.launch({ executablePath: process.env.CHROME_BIN || undefined });
@@ -63,7 +65,7 @@ for (const [tag, viewport] of [["PC", { width: 1280, height: 900 }], ["携帯", 
   await page.click("[data-purpose='game2d']");
   await page.click("[data-starship-open]");
   await page.waitForSelector(".sf-factions [role=radio]");
-  check(`${tag}: 本物の catalog で勢力が 18 枚出る`, (await page.locator(".sf-factions [role=radio]").count()) === 18);
+  check(`${tag}: 本物の catalog で勢力が 19 枚出る`, (await page.locator(".sf-factions [role=radio]").count()) === 19);
   await page.click(".sf-factions [data-choice='bio']");
   await page.click("[data-sf-classes-none]");
   await page.click(".sf-class[data-class='cruiser']");

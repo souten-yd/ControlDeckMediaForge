@@ -31,7 +31,7 @@ def test_the_catalog_has_the_designed_shape():
     value = starship.catalog()
     assert [f["id"] for f in value["factions"]][:8] == [
         "imperial", "federation", "dictatorship", "advanced", "bio", "precursor", "pirate", "machine"]
-    assert len(value["factions"]) == 18
+    assert len(value["factions"]) == 19
     assert [c["id"] for c in value["classes"]] == ["corvette", "destroyer", "cruiser", "battleship", "carrier", "dreadnought"]
     assert [v["id"] for v in value["views"]] == ["three_quarter", "top_down", "side"]
     lengths = [c["length_m"] for c in value["classes"]]
@@ -51,7 +51,7 @@ def test_the_catalog_names_no_existing_work_or_company():
 def test_the_civilization_catalog_is_valid_and_ship_prompts_are_unchanged():
     items = starship.civilizations()
     ids = [c["id"] for c in items]
-    assert len(set(ids)) == len(ids) and len(ids) == 18
+    assert len(set(ids)) == len(ids) and len(ids) == 19
     assert {c["group"] for c in items} == {"human", "future", "ancient", "alien"}
     for c in items:
         assert c["motifs"] and c["mech_prompt"] and c["ship_prompt"] and len(c["palette"]) == 3 and c["emissive"]
@@ -83,7 +83,7 @@ def test_a_catalog_naming_an_unknown_civilization_is_refused(tmp_path, monkeypat
 def test_the_catalog_returned_is_a_copy():
     first = starship.catalog()
     first["factions"].clear()
-    assert len(starship.catalog()["factions"]) == 18
+    assert len(starship.catalog()["factions"]) == 19
 
 
 def test_a_broken_catalog_is_refused_not_served(tmp_path, monkeypatch):

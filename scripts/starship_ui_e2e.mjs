@@ -224,7 +224,7 @@ async function flow(tag, viewport) {
 
   /* ① 設計 */
   await page.waitForSelector("[data-sf='design']");
-  check(`${tag}: カタログは口から読む（勢力 18・艦級 6・視点 3）`, calls.catalog === 1 && (await page.locator(".sf-factions [role=radio]").count()) === 18 && (await page.locator(".sf-class").count()) === 6 && (await page.locator(".sf-views [role=radio]").count()) === 3);
+  check(`${tag}: カタログは口から読む（勢力 19・艦級 6・視点 3）`, calls.catalog === 1 && (await page.locator(".sf-factions [role=radio]").count()) === 19 && (await page.locator(".sf-class").count()) === 6 && (await page.locator(".sf-views [role=radio]").count()) === 3);
   check(`${tag}: 既定値が入っている（先頭の勢力・全艦級・先頭の視点）`, (await pressed(page, ".sf-factions [role=radio]")).join() === "imperial" && (await pressed(page, ".sf-class")).length === 6 && (await pressed(page, ".sf-views [role=radio]")).join() === "three_quarter");
   check(`${tag}: そのまま押せる（「艦隊を作る」が有効）`, await page.locator("[data-sf-generate]").isEnabled());
   check(`${tag}: 「艦隊を作る」は最初の画面の中に見えている`, await page.locator("[data-sf-generate]").evaluate((node) => { const rect = node.getBoundingClientRect(); return rect.top >= 0 && rect.bottom <= window.innerHeight; }));
@@ -241,13 +241,13 @@ async function flow(tag, viewport) {
   await page.click(".sf-factions [data-choice='pirate']");
   await page.keyboard.press("ArrowRight");
   check(`${tag}: 勢力はキーボードの矢印で隣へ移れる`, (await pressed(page, ".sf-factions [role=radio]")).join() === "machine" && (await page.evaluate(() => document.activeElement?.dataset.choice)) === "machine");
-  // 系統の絞り込み: 古代で 3 枚・選びが範囲外なら先頭へ・すべてで 18 枚へ戻る
+  // 系統の絞り込み: 古代で 3 枚・選びが範囲外なら先頭へ・すべてで 19 枚へ戻る
   check(`${tag}: 系統の chip が 5 つ（すべて・人類・未来・古代・異星）`, (await page.locator("[data-sf-groups] .fk-chip").allInnerTexts()).join() === "すべて,人類,未来,古代,異星");
   await page.locator("[data-sf-groups] .fk-chip", { hasText: "古代" }).click();
   check(`${tag}: 古代で 3 枚に絞られ、外れた選びは先頭へ移る`, (await page.locator(".sf-factions [role=radio]").count()) === 3 && (await pressed(page, ".sf-factions [role=radio]")).join() === "precursor");
   await fits(page, `${tag} 古代`);
   await page.locator("[data-sf-groups] .fk-chip", { hasText: "すべて" }).click();
-  check(`${tag}: すべてで 18 枚へ戻る`, (await page.locator(".sf-factions [role=radio]").count()) === 18);
+  check(`${tag}: すべてで 19 枚へ戻る`, (await page.locator(".sf-factions [role=radio]").count()) === 19);
   await page.click(".sf-factions [data-choice='machine']");
   // 艦の種類: 8 枚・選ぶと艦級の梯子が使えるものだけになり、視点が既定へ移る。戻すと元の指定で続けられる
   check(`${tag}: 艦の種類が 8 枚・既定は宇宙戦闘艦`, (await page.locator(".sf-types [role=radio]").count()) === 8 && (await pressed(page, ".sf-types [role=radio]")).join() === "space_warship");
