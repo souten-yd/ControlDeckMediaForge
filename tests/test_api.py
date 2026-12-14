@@ -260,10 +260,10 @@ def test_worker_crash_fails_only_that_job_and_runner_survives(client):
     failed = wait_terminal(client, crashed["id"])
     assert failed["status"] == "failed"
     assert failed["error"]["code"] == "worker_crash"
-    # 理由は stderr の末尾にしか無い。終了コードと末尾を残し、鍵らしい行は伏せる。
+    # Worker-provided text is never copied to the job; its exit status is enough.
     message = failed["error"]["message"]
-    assert "exited with code 19" in message and "fake worker crashed" in message
-    assert "hf_abcdefgh" not in message and "[redacted]" in message
+    assert "exited with code 19" in message
+    assert "SYNTHETIC_PRIVATE_TEXT" not in message and "hf_abcdefgh" not in message
 
     healthy = client.post("/api/v1/jobs", json=request("the next request")).json()
     assert wait_terminal(client, healthy["id"])["status"] == "succeeded"
@@ -454,16 +454,60 @@ def test_a_finished_batch_does_not_keep_the_model_loaded(tmp_path: Path):
         assert client.app.state.jobs._warm_worker is None
 
 
-def test_worker_exit_description_names_the_signal_and_hides_secrets():
-    from mediaforge.jobs import describe_worker_exit, worker_stderr_tail
+def test_worker_exit_description_names_the_signal():
+    from mediaforge.jobs import describe_worker_exit
 
     assert describe_worker_exit(19) == "worker exited with code 19"
     assert describe_worker_exit(-9) == "worker was killed by SIGKILL"
     assert "unknown" in describe_worker_exit(None)
-    noise = b"".join(b"line %d\n" % i for i in range(100))
-    tail = worker_stderr_tail(noise + b"Authorization: Bearer abc\nlast\n")
-    assert tail.splitlines()[-1] == "last" and "abc" not in tail and "line 0" not in tail
-    assert len(tail.splitlines()) <= 30
+
+
+def test_image_worker_diagnostic_content_cannot_reach_local_api_logs_or_owned_host_outbox(tmp_path, caplog):
+    import sqlite3
+    from types import SimpleNamespace
+
+    from mediaforge.domain import JobStatus
+
+    reports = []
+
+    class Reporter:
+        execution = SimpleNamespace(owns_terminal=True)
+
+        async def progress(self, *_args, **_kwargs):
+            pass
+
+        async def terminal(self, status, **fields):
+            reports.append((status, fields))
+
+    app = create_app(fake_settings(tmp_path))
+    with TestClient(app) as local:
+        manager = local.app.state.jobs
+        for key, expected in (("_fake_crash", "worker_crash"), ("_fake_private_error", "worker_error")):
+            job = manager.store.create_job(
+                JobRequest.model_validate(request(**{key: True})), host_managed=True,
+                initial_status=JobStatus.RUNNING, owned_host_binding=(f"synthetic-host-job-{key}", "media-forge"),
+            )
+            # Run the real synthetic child, real update/outbox and HTTP API; only Host transport is substituted.
+            local.portal.call(manager._execute_worker, job.id, Reporter())
+            response = local.get(f"/api/v1/jobs/{job.id}")
+            assert response.status_code == 200
+            doc = response.json()
+            assert doc["status"] == "failed" and doc["error"]["code"] == expected
+            assert "exited with code 19" in doc["error"]["message"]
+            with sqlite3.connect(manager.store.db_path) as db:
+                error, terminal, sent = db.execute(
+                    "SELECT j.error_json,o.terminal_json,o.sent FROM jobs j "
+                    "JOIN owned_job_terminals o ON o.job_id=j.id WHERE j.id = ?", (job.id,),
+                ).fetchone()
+            assert sent == 1
+            assert json.loads(error) == doc["error"]
+            assert reports[-1][0] == "failed"
+            assert reports[-1][1]["error"] == json.loads(terminal)["error"] == doc["error"]["message"]
+            observed = " ".join([response.text, error, terminal, json.dumps(reports[-1]), caplog.text])
+            for marker in ("SYNTHETIC_PRIVATE_TEXT_6B2", "SYNTHETIC_PRIVATE_CODE_6B2",
+                           "hf_abcdefgh", "/tmp/synthetic-home-6b2"):
+                assert marker not in observed
+    assert "exited with code 19" in caplog.text
 
 
 def test_resource_oom_message_says_the_gpu_is_shared_and_how_to_wait_or_free_it():
