@@ -10,6 +10,7 @@
 from __future__ import annotations
 
 import io
+import logging
 import math
 import re
 import threading
@@ -30,7 +31,11 @@ MODEL_ID = "media-forge/mech"
 MAX_INVENTORY = 500
 ALPHA_FLOOR = mech_fit.ALPHA_FLOOR  # これ以下の不透明度は「何も描かれていない」とみなす
 SHEET_PAD = 0.12  # 動きのシートのコマを全コマの外接矩形へ詰めるときの余白（長い辺に対する割合・両側）
-_FINALIZE_LOCK = threading.Lock()
+_FINALIZE_LOCK = threading.RLock()
+_FINALIZE_STARTED = "mech_part_finalizing"
+_FINALIZE_PUBLISHED = "mech_part_published"
+_FINALIZE_FAILED = "mech_part_finalize_failed"
+logger = logging.getLogger(__name__)
 
 
 # ── 描画 ─────────────────────────────────────────────────────────────────
@@ -239,34 +244,62 @@ def _rows(store: Any, part_id: str | None = None, limit: int = MAX_INVENTORY * 4
     return store.provenance_by_operation(OPERATION, "part_id", part_id, limit=limit) if part_id else store.provenance_by_operation(OPERATION, limit=limit)
 
 
-def _record(rows: list[tuple[Any, Any]]) -> dict[str, Any]:
-    """素材の行（同じ部品のもの）から部品の記録を組む。節ごとに最も新しい版の継ぎ手を採り、絵は最初の版のもの。"""
-    best: dict[str, tuple[int, dict[str, Any]]] = {}
-    images: dict[str, str] = {}
+def _segment_records(store: Any, rows: list[tuple[Any, Any]]) -> dict[str, tuple[str, dict[str, Any], dict[str, Any]]]:
+    """Join original image provenance to its latest surviving owned hardpoint revision."""
+    originals, revisions = {}, {}
     for asset, provenance in rows:
         info = (provenance.parameters or {}).get("mech") or {}
         segment = info.get("segment")
-        if not segment:
+        revision = info.get("revision", 0)
+        if (not segment or type(revision) is not int or revision < 0 or not asset.mime_type.startswith("image/")
+                or not isinstance(info.get("hardpoints"), dict)):
+            continue  # Bundles are downloads, not independent versions of a saved image.
+        try:
+            if not store.asset_path(asset.id).is_file():
+                continue
+        except KeyError:
             continue
-        revision = int(info.get("revision", 0))
-        if segment not in best or revision > best[segment][0]:
-            best[segment] = (revision, info)
-        if info.get("image_asset_id"):
-            images.setdefault(segment, info["image_asset_id"])
-        elif asset.mime_type.startswith("image/"):
-            images[segment] = asset.id  # 最初の版の絵（版を重ねても絵の id は変わらない）
-        elif asset.parent_asset_ids:
-            images.setdefault(segment, asset.parent_asset_ids[0])
-    ordered = sorted(best.values(), key=lambda pair: pair[1].get("index", 0))
-    head = ordered[0][1]
+        if revision == 0:
+            originals[segment] = (asset.id, info)  # Input rows are newest first; keep the original.
+        else:
+            try:
+                saved_job = store.get_job(asset.job_id)
+            except KeyError:
+                saved_job = None
+            if saved_job is None or (saved_job.status == JobStatus.SUCCEEDED and asset.id in saved_job.asset_ids):
+                revisions.setdefault(segment, []).append((revision, asset, info))
+    result = {}
+    for segment, (asset_id, original) in originals.items():
+        latest = max(
+            ((revision, info) for revision, asset, info in revisions.get(segment, [])
+             if (info.get("image_asset_id") or (asset.parent_asset_ids or [""])[0]) == asset_id
+             and asset_id in asset.parent_asset_ids),
+            default=(0, original), key=lambda item: item[0],
+        )[1]
+        result[segment] = asset_id, original, latest
+    return result
+
+
+def _record(store: Any, rows: list[tuple[Any, Any]]) -> dict[str, Any]:
+    """A part is usable only if every expected segment still has its own original image."""
+    head = min(((p.parameters or {}).get("mech") or {} for _, p in rows),
+               key=lambda info: info.get("index", 0))
+    expected = [segment["id"] for segment in mech._template(mech.raw_catalog(), head["template"])["segments"]]
+    saved = _segment_records(store, rows)
+    complete = all(segment in saved for segment in expected)
+    ordered = [saved[segment] for segment in expected if segment in saved]
+    if ordered:
+        head = ordered[0][1]
     record: dict[str, Any] = {
         "part_id": head["part_id"], "template": head["template"], "civilization": head["civilization"], "slot": head["slot"],
         **({"variant": head["variant"]} if head.get("variant") else {}), "family": head["family"], "recipe": head.get("recipe"),
-        "seed": head.get("seed"), "state": "ready", "job_id": head.get("job_id"), "created_at": head.get("created_at"),
-        "job_ids": [info["job_id"] for _, info in ordered if info.get("job_id")],
-        "segments": [{"id": info["segment"], "asset_id": images.get(info["segment"], ""), **({"attach": info["attach"]} if info.get("attach") else {}),
-                      "hardpoints": info["hardpoints"]} for _, info in ordered],
+        "seed": head.get("seed"), "state": "ready" if complete else "failed", "job_id": head.get("job_id"),
+        "created_at": head.get("created_at"), "job_ids": [info["job_id"] for _, info, _ in ordered if info.get("job_id")],
+        "segments": [{"id": info["segment"], "asset_id": asset_id, **({"attach": info["attach"]} if info.get("attach") else {}),
+                      "hardpoints": latest["hardpoints"]} for asset_id, info, latest in ordered] if complete else [],
     }
+    if not complete:
+        record["error"] = {"code": "part_incomplete"}
     return {key: value for key, value in record.items() if value is not None}
 
 
@@ -276,10 +309,11 @@ def finalize_part(store: Any, jobs: list[Any]) -> None:
     cat = mech.raw_catalog()
     template = mech._template(cat, info["template"])
     by_segment = {((job.request.constraints or {}).get("mech") or {}).get("segment"): job for job in jobs}
-    for index, segment in enumerate(template["segments"]):
+    for segment in template["segments"]:
         job = by_segment.get(segment["id"])
         if job is None or not job.asset_ids:
             raise MechError("part_empty", f"the generation job for {segment['id']} made no image")
+    prepared = []
     for index, segment in enumerate(template["segments"]):
         job = by_segment[segment["id"]]
         source = job.asset_ids[0]
@@ -291,71 +325,121 @@ def finalize_part(store: Any, jobs: list[Any]) -> None:
                 "created_at": store.get_asset(source).created_at, "segment": segment["id"], "index": index, "placed": "auto",
                 **({"attach": segment["attach"]} if segment.get("attach") else {}),
                 **({"variant": template["variant"]} if template.get("variant") else {})}
-        _publish_segment(store, png=_png(image), info=meta, hardpoints=mech.validate_segment_doc(mech.segment_doc(placed)), parent=source, revision=0,
-                         image_asset_id=None, job_id=job.id, finish_job=False)
+        prepared.append((_png(image), meta, mech.validate_segment_doc(mech.segment_doc(placed)), source, job.id))
+    for png, meta, hardpoints, source, job_id in prepared:
+        _publish_segment(store, png=png, info=meta, hardpoints=hardpoints, parent=source, revision=0,
+                         image_asset_id=None, job_id=job_id, finish_job=False)
+
+
+def _old_deleted_part(store: Any, jobs: list[Any], part_id: str) -> bool:
+    """Legacy publications have no job marker, but library trash retains their lineage."""
+    trashed = store.trashed_asset_ids()
+    for job in jobs:
+        for source in job.asset_ids[:1]:
+            if source in trashed:
+                return True
+            if not trashed:
+                continue
+            try:
+                children = store.asset_relations(source, limit=120)["children"]
+            except KeyError:
+                continue
+            for child in children:
+                if child["id"] not in trashed:
+                    continue
+                try:
+                    provenance = store.get_provenance(child["id"])
+                except KeyError:
+                    continue
+                if provenance.operation == OPERATION and ((provenance.parameters or {}).get("mech") or {}).get("part_id") == part_id:
+                    return True
+    return False
 
 
 def load_part(store: Any, part_id: str) -> dict[str, Any]:
-    """部品の記録。登録済みならその記録。まだなら生成の job（節ごとに 1 件）を見て、作っている間は generating・失敗は failed。
-    節の job がすべて成功していてまだ登録していなければ、ここで登録する（画面は仕事の完了を見てから取りに来る）。"""
+    """Return results once, not on every read: a later missing asset is never regenerated."""
     if not re.fullmatch(mech.PART_ID, part_id or ""):
         raise MechError("invalid_mech_request", "part_id is not a part id")
-    rows = _rows(store, part_id)
-    if rows:
-        return _record(rows)
-    jobs = store.jobs_by_constraint("mech", "part_id", part_id)
-    if not jobs:
-        raise MechError("part_not_found", part_id)
-    job = jobs[0]
-    info = (job.request.constraints or {}).get("mech") or {}
-    base = {"part_id": part_id, "template": info.get("template"), "civilization": info.get("civilization"), "slot": info.get("slot"),
-            "family": info.get("family"), "recipe": info.get("recipe"), "seed": (job.request.constraints or {}).get("seed"), "job_id": job.id,
-            "job_ids": [item.id for item in jobs],
-            **({"variant": info["variant"]} if info.get("variant") else {}), "created_at": job.created_at, "segments": []}
-    broken = next((item for item in jobs if item.status not in (JobStatus.QUEUED, JobStatus.RUNNING, JobStatus.SUCCEEDED)), None)
-    if broken is not None:
-        return {**base, "state": "failed", "error": {"code": (broken.error.code if broken.error else None) or "media_job_failed"}}
-    expected = len(mech._template(mech.raw_catalog(), info["template"])["segments"])
-    if len(jobs) < expected or any(item.status in (JobStatus.QUEUED, JobStatus.RUNNING) for item in jobs):
-        return {**base, "state": "generating"}
     with _FINALIZE_LOCK:
         rows = _rows(store, part_id)
-        if not rows:
-            try:
-                finalize_part(store, jobs)
-            except MechError as exc:
-                return {**base, "state": "failed", "error": {"code": exc.code}}
-            rows = _rows(store, part_id)
-    return _record(rows)
+        jobs = store.jobs_by_constraint("mech", "part_id", part_id)
+        if not jobs:
+            if rows:
+                return _record(store, rows)  # Historical parts may outlive the generation jobs.
+            raise MechError("part_not_found", part_id)
+        def segment_order(item: Any) -> int:
+            position = ((item.request.constraints or {}).get("mech") or {}).get("segment_index")
+            return position if type(position) is int and position >= 0 else 0
+
+        jobs.sort(key=segment_order)
+        job = jobs[0]
+        info = (job.request.constraints or {}).get("mech") or {}
+        base = {"part_id": part_id, "template": info.get("template"), "civilization": info.get("civilization"), "slot": info.get("slot"),
+                "family": info.get("family"), "recipe": info.get("recipe"), "seed": (job.request.constraints or {}).get("seed"), "job_id": job.id,
+                "job_ids": [item.id for item in jobs],
+                **({"variant": info["variant"]} if info.get("variant") else {}), "created_at": job.created_at, "segments": []}
+        if job.phase in {_FINALIZE_STARTED, _FINALIZE_FAILED}:
+            return {**base, "state": "failed", "error": {"code": "part_incomplete"}}
+        if rows:
+            record = _record(store, rows)
+            if job.status == JobStatus.SUCCEEDED and job.phase != _FINALIZE_PUBLISHED:
+                # Remember even a damaged pre-marker publication; its remaining rows can still be removed.
+                store.update_job(job.id, phase=_FINALIZE_PUBLISHED)
+            return record
+        if job.phase == _FINALIZE_PUBLISHED or _old_deleted_part(store, jobs, part_id):
+            return {**base, "state": "failed", "error": {"code": "part_incomplete"}}
+        broken = next((item for item in jobs if item.status not in (JobStatus.QUEUED, JobStatus.RUNNING, JobStatus.SUCCEEDED)), None)
+        if broken is not None:
+            return {**base, "state": "failed", "error": {"code": (broken.error.code if broken.error else None) or "media_job_failed"}}
+        expected = len(mech._template(mech.raw_catalog(), info["template"])["segments"])
+        if len(jobs) < expected or any(item.status in (JobStatus.QUEUED, JobStatus.RUNNING) for item in jobs):
+            return {**base, "state": "generating"}
+        # The terminal generation job already survives deleting its derivatives; reuse its phase as
+        # a materialization marker without changing the status, request, or IDs of generation assets.
+        store.update_job(job.id, phase=_FINALIZE_STARTED)
+        try:
+            finalize_part(store, jobs)
+        except Exception as exc:
+            logger.exception("failed to publish mech part %s", part_id)
+            store.update_job(job.id, phase=_FINALIZE_FAILED)
+            return {**base, "state": "failed", "error": {"code": exc.code if isinstance(exc, MechError) else "part_incomplete"}}
+        store.update_job(job.id, phase=_FINALIZE_PUBLISHED)
+        rows = _rows(store, part_id)
+        return _record(store, rows) if rows else {**base, "state": "failed", "error": {"code": "part_incomplete"}}
 
 
 def save_part(store: Any, part_id: str, segments: list[dict[str, Any]]) -> dict[str, Any]:
-    """継ぎ手の直しを保存する（同じ絵の新しい版。最新の版が使われる）。"""
+    """Save revisions of the same images, with each segment's original generation provenance."""
+    with _FINALIZE_LOCK:
+        return _save_part(store, part_id, segments)
+
+
+def _save_part(store: Any, part_id: str, segments: list[dict[str, Any]]) -> dict[str, Any]:
     record = load_part(store, part_id)
     if record["state"] != "ready":
         raise MechError("part_not_found", f"{part_id} is {record['state']}")
-    by_id = {segment["id"]: segment for segment in record["segments"]}
     rows = _rows(store, part_id)
+    expected = {segment["id"] for segment in record["segments"]}
+    owned = {key: value for key, value in _segment_records(store, rows).items() if key in expected}
     revisions: dict[str, int] = {}
     for _, provenance in rows:
         info = (provenance.parameters or {}).get("mech", {})
         revisions[info.get("segment")] = max(revisions.get(info.get("segment"), 0), int(info.get("revision", 0)))
-    if len({segment["id"] for segment in segments}) != len(segments) or any(segment["id"] not in by_id for segment in segments):
-        raise MechError("invalid_mech_request", f"segments must be among {sorted(by_id)} without repeats")
+    if len({segment["id"] for segment in segments}) != len(segments) or any(segment["id"] not in owned for segment in segments):
+        raise MechError("invalid_mech_request", f"segments must be among {sorted(owned)} without repeats")
     checked = []
     for segment in segments:
-        image = _load_image(store, by_id[segment["id"]]["asset_id"])
+        asset_id, original, _ = owned[segment["id"]]
+        image = _load_image(store, asset_id)
         doc = segment["hardpoints"]
         if not isinstance(doc, dict) or (doc.get("width"), doc.get("height")) != (image.width, image.height):
             raise MechError("invalid_hardpoints", f"{segment['id']}: width and height must be {image.width}x{image.height} (the image size)")
-        checked.append((segment["id"], mech.validate_segment_doc(doc), image))
-    head = next(info for _, p in rows if (info := (p.parameters or {}).get("mech", {})).get("segment") == record["segments"][0]["id"])
-    for segment_id, doc, image in checked:
-        index = [s["id"] for s in record["segments"]].index(segment_id)
-        meta = {key: head[key] for key in ("part_id", "template", "civilization", "slot", "family", "recipe", "seed", "job_id", "created_at", "variant") if head.get(key) is not None}
-        meta.update(segment=segment_id, index=index, **({"attach": by_id[segment_id]["attach"]} if by_id[segment_id].get("attach") else {}))
-        _publish_segment(store, png=_png(image), info=meta, hardpoints=doc, parent=by_id[segment_id]["asset_id"], revision=revisions.get(segment_id, 0) + 1,
-                         image_asset_id=by_id[segment_id]["asset_id"], job_id=None, finish_job=True)
+        checked.append((asset_id, original, mech.validate_segment_doc(doc), image))
+    for asset_id, original, doc, image in checked:
+        meta = {k: v for k, v in original.items() if k not in {"revision", "hardpoints", "image_asset_id"}}
+        meta["placed"] = "manual"
+        _publish_segment(store, png=_png(image), info=meta, hardpoints=doc, parent=asset_id, revision=revisions.get(meta["segment"], 0) + 1,
+                         image_asset_id=asset_id, job_id=None, finish_job=True)
     return load_part(store, part_id)
 
 
@@ -366,8 +450,20 @@ def inventory(store: Any, civilization: str | None = None, slot: str | None = No
         info = (provenance.parameters or {}).get("mech") or {}
         if info.get("part_id"):
             grouped.setdefault(info["part_id"], []).append((asset, provenance))
-    records = [_record(rows) for rows in grouped.values()]
-    records = [r for r in records if (civilization is None or r["civilization"] == civilization) and (slot is None or r["slot"] == slot)]
+    records = []
+    for rows in grouped.values():
+        record = _record(store, rows)
+        if (record["state"] != "ready" or (civilization is not None and record["civilization"] != civilization)
+                or (slot is not None and record["slot"] != slot)):
+            continue
+        if record.get("job_id"):
+            try:
+                job = store.get_job(record["job_id"])
+            except KeyError:
+                job = None  # A complete historical part can outlive the job.
+            if job and job.phase in {_FINALIZE_STARTED, _FINALIZE_FAILED}:
+                continue
+        records.append(record)
     records.sort(key=lambda r: (r.get("created_at") or "", r["part_id"]), reverse=True)
     return {"parts": records[:MAX_INVENTORY]}
 

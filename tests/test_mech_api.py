@@ -352,3 +352,141 @@ def test_a_missing_recipe_base_stops_with_a_clear_model_unavailable_error(client
     assert failed["status"] == "failed"
     assert failed["error"]["code"] == "model_unavailable"
     assert "black-forest-labs/FLUX.2-klein-4B" in failed["error"]["message"] and "Install" in failed["error"]["message"]
+
+
+def test_editing_a_nonfirst_joint_preserves_its_own_image_job_seed_and_lineage(client):
+    record = make_parts(client, "imperial", ["arm_standard"], seed=41)["arm_standard"]
+    store = client.app.state.store
+    upper, lower = record["segments"]
+    original = store.get_provenance(lower["asset_id"]).parameters["mech"]
+    assert original["job_id"] != store.get_provenance(upper["asset_id"]).parameters["mech"]["job_id"]
+    assert original["seed"] != store.get_provenance(upper["asset_id"]).parameters["mech"]["seed"]
+    payload = {"part_id": record["part_id"], "segments": [{"id": lower["id"], "hardpoints": lower["hardpoints"]}]}
+    saved = client.post("/api/v1/mech/part", json=payload)
+    assert saved.status_code == 200, saved.text
+    assert saved.json()["job_ids"] == record["job_ids"] and saved.json()["segments"] == record["segments"]
+    revisions = [(a, p) for a, p in mech_outputs._rows(store, record["part_id"])
+                 if a.mime_type.startswith("image/") and p.parameters["mech"]["revision"] == 1]
+    [(asset, provenance)] = revisions
+    info = provenance.parameters["mech"]
+    assert info["seed"] == provenance.seed == original["seed"]
+    assert info["job_id"] == original["job_id"]
+    assert info["image_asset_id"] == lower["asset_id"]
+    assert asset.parent_asset_ids == provenance.parent_asset_ids == [lower["asset_id"]]
+    assert asset.job_id != info["job_id"]   # The edit's publishing job is separate from the image generation job.
+
+
+def _pending_fixture_part(client, template):
+    response = client.post("/api/v1/mech/parts", json={"civilization": "imperial", "items": [{"template": template}]})
+    assert response.status_code == 200
+    entry = response.json()["jobs"][0]
+    assert all(wait_terminal(client, job_id, timeout=20)["status"] == "succeeded" for job_id in entry["job_ids"])
+    return entry
+
+
+def _legacy_delete_drawings(store, part_id):
+    rows = mech_outputs._rows(store, part_id)
+    for asset, _ in [*filter(lambda pair: not pair[0].mime_type.startswith("image/"), rows),
+                     *filter(lambda pair: pair[0].mime_type.startswith("image/"), rows)]:
+        store.delete_asset(asset.id)
+
+
+def test_failed_partial_publication_is_not_ready_or_retried_after_all_rows_are_deleted(client, monkeypatch):
+    entry = _pending_fixture_part(client, "arm_standard")
+    part_id = entry["part_id"]
+    store = client.app.state.store
+    publish = mech_outputs._publish_segment
+    segments = []
+
+    def fail_after_first(store, **kw):
+        segments.append(kw["info"]["segment"])
+        if len(segments) == 2:
+            raise OSError("fixture publication interrupted")
+        return publish(store, **kw)
+
+    monkeypatch.setattr(mech_outputs, "_publish_segment", fail_after_first)
+    first = client.get("/api/v1/mech/part", params={"part_id": part_id})
+    assert first.status_code == 200, first.text
+    assert (first.json()["state"], first.json()["segments"], first.json()["error"]["code"]) == ("failed", [], "part_incomplete")
+    assert mech_outputs._rows(store, part_id)
+    assert client.get("/api/v1/mech/inventory").json()["parts"] == []
+    _legacy_delete_drawings(store, part_id)
+    assert not mech_outputs._rows(store, part_id)
+    assert client.get("/api/v1/mech/part", params={"part_id": part_id}).json()["state"] == "failed"
+    assert len(segments) == 2  # The read did not republish any deleted assets.
+    assert all(store.get_job(job_id).status == "succeeded" for job_id in entry["job_ids"])
+
+
+def test_deleting_a_published_image_never_republishes_it_from_the_source_job(client):
+    record = make_parts(client, "imperial", ["arm_standard"])["arm_standard"]
+    part_id = record["part_id"]
+    store = client.app.state.store
+    expected_parent = store.get_asset(record["segments"][0]["asset_id"]).parent_asset_ids[0]
+    image = record["segments"][0]["asset_id"]
+    for asset, _ in mech_outputs._rows(store, part_id):
+        if asset.parent_asset_ids == [image]:
+            store.delete_asset(asset.id)
+    store.delete_asset(image)
+    assert store.get_asset(expected_parent)  # Original generation source was deliberately retained.
+    assert client.get("/api/v1/mech/part", params={"part_id": part_id}).json()["state"] == "failed"
+    assert client.get("/api/v1/mech/inventory").json()["parts"] == []
+    _legacy_delete_drawings(store, part_id)
+    assert client.get("/api/v1/mech/part", params={"part_id": part_id}).json()["state"] == "failed"
+    assert mech_outputs._rows(store, part_id) == []
+
+
+def test_deleting_a_revision_leaves_the_original_ready_and_does_not_recreate_the_revision(client):
+    record = make_parts(client, "imperial", ["arm_standard"])["arm_standard"]
+    part_id = record["part_id"]
+    store = client.app.state.store
+    original = record["segments"][0]
+    moved = json.loads(json.dumps(original["hardpoints"]))
+    next(p for p in moved["points"] if p["id"] == "elbow").update(x=40, y=120, arc=90)
+    reply = client.post("/api/v1/mech/part", json={"part_id": part_id, "segments": [{"id": original["id"], "hardpoints": moved}]})
+    assert reply.status_code == 200 and reply.json()["segments"][0]["hardpoints"] == moved
+    rows = mech_outputs._rows(store, part_id)
+    for asset, p in rows:
+        if p.parameters["mech"]["revision"] == 1:
+            store.delete_asset(asset.id)  # Listing is newest first, so the bundle is deleted before its image.
+    got = client.get("/api/v1/mech/part", params={"part_id": part_id}).json()
+    assert got == record
+    assert all(p.parameters["mech"]["revision"] == 0 for _, p in mech_outputs._rows(store, part_id))
+
+
+def test_a_legacy_trashed_part_stays_deleted_and_can_restore_original_ids(client):
+    from mediaforge.library_trash import LibraryTrash
+
+    record = make_parts(client, "imperial", ["head_standard"])["head_standard"]
+    part_id = record["part_id"]
+    store = client.app.state.store
+    store.update_job(record["job_id"], phase=None)  # Fixture for a publication made before the durable marker.
+    ids = [asset.id for asset, _ in mech_outputs._rows(store, part_id)]
+    trash = LibraryTrash(store)
+
+    def change(action):
+        payload = {"asset_ids": ids, "action": action}
+        plan = trash.preview("user:mech-test", payload)
+        trash.apply("user:mech-test", {**payload, "confirmation_fingerprint": plan["confirmation_fingerprint"]})
+
+    change("trash")
+    assert mech_outputs._rows(store, part_id) == []
+    assert client.get("/api/v1/mech/part", params={"part_id": part_id}).json()["state"] == "failed"
+    assert client.get("/api/v1/mech/inventory").json()["parts"] == []
+    change("restore")
+    assert client.get("/api/v1/mech/part", params={"part_id": part_id}).json() == record
+
+
+def test_a_revision_cannot_substitute_an_image_owned_by_another_part(client):
+    first = make_parts(client, "imperial", ["head_standard"])["head_standard"]
+    second = make_parts(client, "imperial", ["head_standard"])["head_standard"]
+    store = client.app.state.store
+    original = first["segments"][0]
+    foreign = second["segments"][0]
+    info = store.get_provenance(original["asset_id"]).parameters["mech"]
+    saved = mech_outputs._publish_segment(
+        store, png=store.asset_path(foreign["asset_id"]).read_bytes(), info=info, hardpoints=foreign["hardpoints"],
+        parent=foreign["asset_id"], revision=1, image_asset_id=foreign["asset_id"], job_id=None, finish_job=True,
+    )
+    assert saved["asset_ids"]
+    assert client.get("/api/v1/mech/part", params={"part_id": first["part_id"]}).json() == first
+    assert client.get("/api/v1/mech/part", params={"part_id": second["part_id"]}).json() == second
