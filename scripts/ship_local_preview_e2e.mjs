@@ -1,12 +1,39 @@
 // Real workspace entry point; run against an isolated loopback MediaForge only.
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
-import { chromium } from "playwright";
+import { deflateSync } from "node:zlib";
+import { chromium, webkit } from "playwright";
 
 const base = new URL(process.argv[2]);
 assert.equal(base.hostname, "127.0.0.1");
 assert.ok(base.port && base.port !== "9130");
-const browser = await chromium.launch({ executablePath: process.env.CHROME_BIN });
+const useWebkit = process.env.SHIP_WEBKIT === "1";
+const browser = useWebkit ? await webkit.launch() : await chromium.launch({ executablePath: process.env.CHROME_BIN });
+const pngSignature = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]);
+const crcTable = Array.from({ length: 256 }, (_, i) => {
+  for (let k = 0; k < 8; k += 1) i = (i >>> 1) ^ ((i & 1) ? 0xedb88320 : 0);
+  return i;
+});
+function chunk(name, payload = Buffer.alloc(0)) {
+  const b = Buffer.alloc(payload.length + 12);
+  b.writeUInt32BE(payload.length); b.write(name, 4, "ascii"); payload.copy(b, 8);
+  let crc = 0xffffffff;
+  for (const v of b.subarray(4, b.length - 4)) crc = (crc >>> 8) ^ crcTable[(crc ^ v) & 255];
+  b.writeUInt32BE((crc ^ 0xffffffff) >>> 0, b.length - 4);
+  return b;
+}
+function insertAfterHeader(bytes, ...chunks) {
+  return Buffer.concat([bytes.subarray(0,33), ...chunks, bytes.subarray(33)]);
+}
+function indexedPng() {
+  const head = Buffer.alloc(13); head.writeUInt32BE(80); head.writeUInt32BE(76, 4);
+  head[8] = 8; head[9] = 3;
+  const rows = Buffer.alloc(81 * 76);
+  for (let y = 0; y < 76; ++y) rows.fill(1, 81*y + 1, 81*y + 41);
+  return Buffer.concat([pngSignature, chunk("IHDR", head), chunk("sRGB", Buffer.from([0])),
+    chunk("PLTE", Buffer.from([0,0,0, 220,111,32])), chunk("tRNS", Buffer.from([0,255])),
+    chunk("IDAT", Buffer.alloc(0)), chunk("IDAT", deflateSync(rows)), chunk("IEND")]);
+}
 try {
   for (const [width, locale, iframe, scheme] of [[1180, "ja-JP", false, "light"], [320, "en-US", false, "dark"], [320, "ja-JP", true, "dark"]]) {
     const context = await browser.newContext({ viewport: { width, height: 950 }, locale, colorScheme: scheme, acceptDownloads: true, reducedMotion: width === 320 ? "reduce" : "no-preference" });
@@ -72,7 +99,8 @@ try {
         await page.waitForTimeout(160);
         assert.notEqual(await canvas.evaluate((c) => c.toDataURL()), snapshot);
       }
-      const oversized = Buffer.from(bytes); oversized.writeUInt32BE(2049, 16);
+      const head = Buffer.from(bytes.subarray(16,29)); head.writeUInt32BE(2049);
+      const oversized = Buffer.concat([pngSignature, chunk("IHDR", head), bytes.subarray(33)]);
       await input.setInputFiles({ name: "large.png", mimeType: "image/png", buffer: oversized });
       await target.locator('[data-ship-status="size"]').waitFor();
       assert.deepEqual(await pixel(210,200), [0,0,0,0]); // Rejecting a new pick must not retain the old hull.
@@ -80,7 +108,32 @@ try {
       await input.setInputFiles({ name: "masquerade.png", mimeType: "image/png", buffer: Buffer.from("<svg>".repeat(15)) });
       await target.locator('[data-ship-status="invalid"]').waitFor();
       await input.setInputFiles({ name: "truncated.png", mimeType: "image/png", buffer: bytes.subarray(0,33) });
-      await target.locator('[data-ship-status="decode"]').waitFor();
+      await target.locator('[data-ship-status="invalid"]').waitFor();
+      if (width === 1180) {
+        async function checkPng(buffer, expected) {
+          await input.setInputFiles({ name: "fixture.png", mimeType: "image/png", buffer });
+          await target.locator(`[data-ship-status="${expected}"]`).waitFor();
+        }
+        const corruptData = Buffer.concat([bytes.subarray(0,33), chunk("IDAT", Buffer.from([1,2,3])), chunk("IEND")]);
+        await checkPng(corruptData, "decode");
+        await checkPng(insertAfterHeader(bytes, chunk("acTL", Buffer.from([0,0,0,2,0,0,0,0]))), "invalid");
+        await checkPng(insertAfterHeader(bytes, chunk("fcTL", Buffer.alloc(26))), "invalid");
+        await checkPng(insertAfterHeader(bytes, chunk("fdAT", Buffer.alloc(8))), "invalid");
+        await checkPng(insertAfterHeader(bytes, chunk("iCCP", Buffer.concat([Buffer.from("mock\0\0"), deflateSync("profile")]))), "invalid");
+        await checkPng(insertAfterHeader(bytes, chunk("zTXt", Buffer.concat([Buffer.from("title\0\0"), deflateSync("text")]))), "invalid");
+        await checkPng(insertAfterHeader(bytes, chunk("iTXt", Buffer.concat([Buffer.from([84,0,1,0,0,0]), deflateSync("text")]))), "invalid");
+        await checkPng(insertAfterHeader(bytes, chunk("tEXt", Buffer.alloc(16385))), "size");
+        await checkPng(insertAfterHeader(bytes, ...Array.from({ length: 9 }, () => chunk("tEXt", Buffer.alloc(16384)))), "size");
+        await checkPng(insertAfterHeader(bytes, ...Array.from({ length: 513 }, () => chunk("tEXt"))), "size");
+        await checkPng(Buffer.concat([bytes, Buffer.from([0])]), "invalid");
+        const badCrc = Buffer.from(bytes); badCrc[badCrc.length - 1] ^= 1;
+        await checkPng(badCrc, "invalid");
+        await checkPng(insertAfterHeader(bytes, chunk("tEXt", Buffer.from("title\0Ignored")), chunk("iTXt", Buffer.from([84,0,0,0,0,0,72]))), "ready");
+        assert.deepEqual(await pixel(210, 200), [212,92,24,255]);
+        await checkPng(indexedPng(), "ready");
+        assert.deepEqual(await pixel(320, 200), [220,111,32,255]);
+        assert.deepEqual(await pixel(400, 200), [0,0,0,0]); // Indexed transparency retained.
+      }
       await input.setInputFiles({ name: "synthetic-ship.png", mimeType: "image/png", buffer: bytes });
       await target.locator('[data-ship-status="ready"]').waitFor();
       await target.locator("[data-ship-clear]").click();
@@ -91,7 +144,7 @@ try {
       page.off("request", traffic);
       assert.deepEqual(after.filter(([method, url, body]) => !["GET", "HEAD"].includes(method) || !!body || !url.startsWith(base.origin)), []);
       assert.deepEqual(exceptions, []);
-      console.log(`PASS ${locale} ${width}px ${iframe ? "opaque sandbox" : "standalone"}: local-only read/preview/reject/download/discard`);
+      console.log(`PASS ${useWebkit ? "WebKit" : "Chromium"} ${locale} ${width}px ${iframe ? "opaque sandbox" : "standalone"}: local-only read/preview/reject/download/discard`);
     } finally { await context.close(); }
   }
 } finally { await browser.close(); }

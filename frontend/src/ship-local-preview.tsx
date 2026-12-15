@@ -1,24 +1,10 @@
 import { useEffect, useRef, useState, type ChangeEvent } from "react";
 import { Button, Card, Field, Row, t, useLocale } from "@forge/kit";
 
-const LIMIT = 8 * 1024 * 1024;
-const SIDE = 2048;
-const SIGNATURE = [137, 80, 78, 71, 13, 10, 26, 10];
+import { staticShipPng } from "./ship-static-png";
 const MODES = { idle: [10, 4], cruise: [44, 10], boost: [104, 16] } as const;
 type Mode = keyof typeof MODES;
 type Status = "empty" | "reading" | "ready" | "invalid" | "size" | "decode" | "saveError";
-
-async function pngHeader(file: File) {
-  if (file.size < 33) return { error: "invalid" } as const;
-  if (file.size > LIMIT) return { error: "size" } as const;
-  const bytes = new Uint8Array(await file.slice(0, 33).arrayBuffer());
-  if (bytes.length !== 33 || !SIGNATURE.every((byte, i) => byte === bytes[i])) return { error: "invalid" } as const;
-  const header = new DataView(bytes.buffer);
-  if (header.getUint32(8) !== 13 || header.getUint32(12) !== 0x49484452) return { error: "invalid" } as const;
-  const width = header.getUint32(16), height = header.getUint32(20);
-  if (!width || !height || width > SIDE || height > SIDE) return { error: "size" } as const;
-  return { width, height } as const;
-}
 
 function paint(canvas: HTMLCanvasElement, ship: ImageBitmap | null, mode: Mode, time: number) {
   const ctx = canvas.getContext("2d");
@@ -113,10 +99,10 @@ function ShipCanvas() {
     busy.current = true;
     setStatus("reading");
     try {
-      const header = await pngHeader(file);
+      const header = await staticShipPng(file);
       if (version.current !== request) return;
       if (header.error) { setStatus(header.error); return; }
-      const result = await createImageBitmap(file.slice(0, file.size, "image/png"));
+      const result = await createImageBitmap(header.blob);
       if (version.current !== request || result.width !== header.width || result.height !== header.height) {
         result.close();
         if (version.current === request) setStatus("decode");

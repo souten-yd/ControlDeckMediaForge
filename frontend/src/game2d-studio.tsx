@@ -10,6 +10,7 @@ import {
   Row, Section, Select, setExpert, Stack, Switch, t, Tabs, TextArea, TextInput, ToggleChips, useExpert, useLocale,
   type JobView,
 } from "@forge/kit";
+import { ShipLocalPreview } from "./ship-local-preview";
 import { ReviewFrames } from "./game2d-review";
 import { ConceptArt } from "./game2d-concept";
 import { game2dClient, game2dUsable } from "./game2d-client";
@@ -716,6 +717,10 @@ function ProjectScreen({ client, options, project }: { client: Game2dClient; opt
 
 /* ── 画面 ─────────────────────────────────────────────────────────────── */
 export function Game2dStudio() {
+  return <><ShipLocalPreview /><Game2dServerStudio /></>;
+}
+
+function Game2dServerStudio() {
   useLocale();
   const client = game2dClient();
   const options = studio.use((state) => state.options);

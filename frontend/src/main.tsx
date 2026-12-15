@@ -8,7 +8,6 @@ import {
 import { ActivityView, activeCount } from "./activity";
 import { game2dUsable } from "./game2d-client";
 import { Game2dStudio, game2dWatchingJob } from "./game2d-studio";
-import { ShipLocalPreview } from "./ship-local-preview";
 import { ModelImport } from "./model-import";
 import * as legacy from "./legacy/workspace.js";
 import "./messages";
@@ -120,7 +119,7 @@ function App() {
       onSettings={() => legacy.activate(view === "settings" ? (legacy.state.lastNonSettingsView || "create") : "settings")}
       mini={mini}>
       {view === "create" && <Purposes />}
-      {view === "create" && purpose === "game2d" && <><ShipLocalPreview /><Game2dStudio /></>}
+      {view === "create" && purpose === "game2d" && <Game2dStudio />}
       <LegacyViews />
     </Shell>
   );
