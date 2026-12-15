@@ -33,6 +33,7 @@ export async function staticShipPng(file: Blob): Promise<StillPng> {
   let width = 0, height = 0, depth = 0, color = 0, palette = 0, transparency = false;
   let data = 0, dataStarted = false, dataEnded = false, count = 0, metadata = 0;
   const colors = new Set<string>();
+  const zlibHeader: number[] = [];
 
   for (let at = SIGNATURE.length; at + 12 <= bytes.length;) {
     if (++count > MAX_CHUNKS) return SIZE;
@@ -64,9 +65,13 @@ export async function staticShipPng(file: Blob): Promise<StillPng> {
     } else if (name === "IDAT") {
       if (dataEnded || (color === 3 && !palette)) return INVALID;
       dataStarted = true;
+      for (let i = body; i < end && zlibHeader.length < 2; i += 1) zlibHeader.push(bytes[i]);
       data += length;
     } else if (name === "IEND") {
-      if (length || !data || next !== bytes.length) return INVALID;
+      if (length || data < 6 || next !== bytes.length) return INVALID;
+      // PNG requires a zlib stream: DEFLATE, at most 32 KiB window, valid FCHECK, no dictionary.
+      const [cmf, flg] = zlibHeader;
+      if ((cmf & 15) !== 8 || (cmf >> 4) > 7 || ((cmf << 8) + flg) % 31 || (flg & 32)) return INVALID;
     } else {
       if (name[0] === name[0].toUpperCase() || ["acTL", "fcTL", "fdAT", "iCCP", "zTXt"].includes(name)) return INVALID;
       metadata += length;

@@ -8,7 +8,7 @@ const base = new URL(process.argv[2]);
 assert.equal(base.hostname, "127.0.0.1");
 assert.ok(base.port && base.port !== "9130");
 const useWebkit = process.env.SHIP_WEBKIT === "1";
-const browser = useWebkit ? await webkit.launch() : await chromium.launch({ executablePath: process.env.CHROME_BIN });
+const browser = useWebkit ? await webkit.launch({ executablePath: process.env.SHIP_WEBKIT_BIN }) : await chromium.launch({ executablePath: process.env.CHROME_BIN });
 const pngSignature = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]);
 const crcTable = Array.from({ length: 256 }, (_, i) => {
   for (let k = 0; k < 8; k += 1) i = (i >>> 1) ^ ((i & 1) ? 0xedb88320 : 0);
@@ -36,6 +36,7 @@ function indexedPng() {
 }
 try {
   for (const [width, locale, iframe, scheme] of [[1180, "ja-JP", false, "light"], [320, "en-US", false, "dark"], [320, "ja-JP", true, "dark"]]) {
+    if (process.env.SHIP_ONLY_WIDTH && width !== Number(process.env.SHIP_ONLY_WIDTH)) continue;
     const context = await browser.newContext({ viewport: { width, height: 950 }, locale, colorScheme: scheme, acceptDownloads: true, reducedMotion: width === 320 ? "reduce" : "no-preference" });
     try {
       await context.addInitScript(() => { window.__MF_GAME2D_DEMO__ = true; });
@@ -45,6 +46,15 @@ try {
       let target;
       if (iframe) {
         // This reproduces the browser-enforced storage/origin boundary, not an authenticated installed ControlDeck.
+        // Permit only fixture boot against this isolated API; the child is still an opaque browsing context.
+        await context.route(/\/(?:workspace-api|api\/v1)\//, async (route) => {
+          if (new URL(route.request().url()).origin !== base.origin) { await route.abort(); return; }
+          const cors = { "access-control-allow-origin": "null", "access-control-allow-credentials": "true",
+            "access-control-allow-methods": "GET, POST, PUT, OPTIONS", "access-control-allow-headers": "content-type" };
+          if (route.request().method() === "OPTIONS") { await route.fulfill({ status: 204, headers: cors }); return; }
+          const response = await route.fetch();
+          await route.fulfill({ response, headers: { ...response.headers(), ...cors } });
+        });
         const parent = new URL("/ship-qa-opaque-parent", base);
         await page.route(parent.href, (route) => route.fulfill({ contentType: "text/html", body: `<style>html,body{margin:0}iframe{width:100%;height:950px;border:0}</style><iframe sandbox="allow-scripts allow-forms allow-popups allow-downloads" src="${base.href}"></iframe>` }));
         await page.goto(parent.href);
@@ -54,12 +64,22 @@ try {
         assert.equal(await frame.evaluate(() => self.origin), "null");
       } else { await page.goto(base.href); target = page; }
       await target.locator("[data-purpose=game2d]").click();
+      const initialWidth = await target.locator("[data-ship-motion]").evaluate(el => el.ownerDocument.documentElement.scrollWidth);
       await target.locator("[data-ship-open]").click();
       const status = target.locator("[data-ship-status]");
       await status.waitFor();
       assert.equal(await status.getAttribute("data-ship-status"), "empty");
       assert.match(await target.locator("[data-ship-open]").innerText(), locale === "ja-JP" ? /艦船/ : /Ship motion preview/);
-      assert.equal(await target.locator("[data-ship-panel]").evaluate((el) => el.ownerDocument.documentElement.scrollWidth), width);
+      const metrics = await target.locator("[data-ship-panel]").evaluate((el) => ({
+        pageWidth: el.ownerDocument.documentElement.scrollWidth,
+        right: el.getBoundingClientRect().right,
+        clientWidth: el.clientWidth,
+        scrollWidth: el.scrollWidth,
+      }));
+      assert.equal(metrics.pageWidth, initialWidth, "the preview must not widen the workspace");
+      assert.ok(metrics.right <= width && metrics.scrollWidth <= metrics.clientWidth, JSON.stringify(metrics));
+      // In WebKit the base English 320px workspace currently scrolls to 346px before this panel opens (30f6e4c).
+      if (!useWebkit || locale !== "en-US") assert.equal(metrics.pageWidth, width);
       const input = target.locator("#ship-local-file"), canvas = target.locator(".mf-ship-canvas");
       const payload = await canvas.evaluate(() => {
         const c = document.createElement("canvas");
@@ -72,9 +92,16 @@ try {
       await page.waitForLoadState("networkidle");
       const traffic = (req) => after.push([req.method(), req.url(), req.postData()]);
       page.on("request", traffic);
-      await context.setOffline(true);
+      await context.route(/^https?:/, (route) => route.abort());
       await input.setInputFiles({ name: "synthetic-ship.png", mimeType: "image/png", buffer: bytes });
-      await target.locator('[data-ship-status="ready"]').waitFor();
+      try { await target.locator('[data-ship-status="ready"]').waitFor({ timeout: 5000 }); }
+      catch (error) {
+        const context = await canvas.evaluate(() => ({ bitmap: typeof createImageBitmap, blob: typeof Blob, status: document.querySelector("[data-ship-status]")?.getAttribute("data-ship-status") }));
+        const chunkTypes = [];
+        for (let at = 8; at + 12 <= bytes.length; at += bytes.readUInt32BE(at) + 12) chunkTypes.push(bytes.toString("ascii", at + 4, at + 8));
+        console.error({ context, chunkTypes, head: bytes.subarray(16,29) });
+        throw error;
+      }
       const pixel = (x, y) => canvas.evaluate((el, [px,py]) => [...el.getContext("2d").getImageData(px, py, 1, 1).data], [x,y]);
       assert.deepEqual(await pixel(210, 200), [212,92,24,255]);
       assert.deepEqual(await pixel(112, 200), [0,0,0,0]);
@@ -115,7 +142,7 @@ try {
           await target.locator(`[data-ship-status="${expected}"]`).waitFor();
         }
         const corruptData = Buffer.concat([bytes.subarray(0,33), chunk("IDAT", Buffer.from([1,2,3])), chunk("IEND")]);
-        await checkPng(corruptData, "decode");
+        await checkPng(corruptData, "invalid");
         await checkPng(insertAfterHeader(bytes, chunk("acTL", Buffer.from([0,0,0,2,0,0,0,0]))), "invalid");
         await checkPng(insertAfterHeader(bytes, chunk("fcTL", Buffer.alloc(26))), "invalid");
         await checkPng(insertAfterHeader(bytes, chunk("fdAT", Buffer.alloc(8))), "invalid");
