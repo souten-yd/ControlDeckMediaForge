@@ -94,3 +94,8 @@
 .g2d-frame[aria-selected="true"] { border-color: var(--fk-accent); background: var(--fk-accent-soft); color: var(--fk-accent-text); }
 .g2d-frame[data-enabled="false"] { color: var(--fk-warn); }
 .g2d-gap { margin-top: 8px; }
+
+/* 艦船の端末内プレビュー：下地は見分けるための表示だけ。保存する Canvas は透明。 */
+.mf-ship-canvas { display:block; width:100%; height:auto; border:1px solid var(--fk-border); border-radius:var(--fk-radius); background:var(--fk-bg); }
+[data-ship-panel] input[type=file] { width:100%; min-width:0; min-height:44px; }
+[data-ship-motion] { margin-block-end:calc(var(--fk-unit) * 4); min-width:0; }
