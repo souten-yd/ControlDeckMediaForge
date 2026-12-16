@@ -68,3 +68,19 @@ test("moving attacks keep the walking feet, keep hips on the torso and blend at 
     }
   }
 });
+
+test("corrects attainable stride extension without moving the planted feet", () => {
+  const extended = { ...leg, knee: [15, 50] };
+  const rig = parse({ ...fixture, legs: [extended, extended], step: 10 });
+  const lower = Math.hypot(extended.knee[0] - extended.ankle[0], extended.knee[1] - extended.ankle[1]);
+  for (let i = 0; i < count; i++) {
+    const current = pose(rig, "walk", i), next = pose(rig, "walk", (i + 1) % count);
+    current.legs.forEach((v, j) => {
+      assert.ok(Math.abs(Math.hypot(v.knee[0]-v.foot[0], v.knee[1]-v.foot[1]) - lower) < 1e-6);
+      if (!v.lift && !next.legs[j].lift) {
+        assert.equal(v.foot[0], next.legs[j].foot[0] + rig.step);
+        assert.equal(v.foot[1], next.legs[j].foot[1]);
+      }
+    });
+  }
+});

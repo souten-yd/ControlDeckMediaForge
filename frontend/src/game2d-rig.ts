@@ -90,21 +90,40 @@ export function pose(r: Rig, action: Motion, frame: number) {
   const base: Point = [r.origin[0],r.origin[1]+offset*scale];
   const root: Point = [base[0]+scale*dir*(recoil*28-prep*17)*(walking ? .36 : 1),base[1]];
   const anchor = (p: Point) => move(p,r.origin,root,pitch);
-  const legs = r.legs.map((l,j) => {
+  const targets = r.legs.map((l,j) => {
     const t = (cycle + j/r.legs.length)%1;
     const u = Math.min(1,t*r.legs.length);
     const stride = r.step*count;
     const dx = walking ? stride*(smooth(u)-t-(1-1/r.legs.length)/2) : 0;
     const lift = walking && u < 1 ? r.lift*sin(PI*u)**2 : 0;
     const foot: Point = [l.ankle[0]+dx,l.ankle[1]-lift];
-    // Hips ride the torso so the thigh stays on the body; feet keep the gait path and IK re-solves the knee.
-    // During a plain walk root=base and pitch=sway, so this is the same hip as the gait alone.
+    return {foot,lift,a:length(l.hip,l.knee),b:length(l.knee,l.ankle)};
+  });
+  // Preserve the exact foot trajectory and root motion on X. A small vertical adjustment
+  // eliminates visible joint separation on wide but attainable steps. Do not push the hip
+  // below a lifted foot or hide an anatomically impossible stride with a giant body drop.
+  if (walking && targets.length) {
+    let drop = 0, limit = 24*scale;
+    targets.forEach(({foot,a,b},j) => {
+      const hip = anchor(r.legs[j].hip);
+      const dy = foot[1]-hip[1], dx = Math.abs(foot[0]-hip[0]);
+      const reach = a+b;
+      if (dy <= 0) { limit = 0; return; }
+      // Near the inner reach limit, do not collapse the links when shortening the distance.
+      const inner = Math.abs(a-b);
+      limit = Math.min(limit, dy-Math.sqrt(Math.max(0,inner*inner-dx*dx)));
+      if (dx < reach) drop = Math.max(drop, dy-Math.sqrt(reach*reach-dx*dx));
+    });
+    root[1] += Math.max(0,Math.min(drop,limit));
+  }
+  const legs = r.legs.map((l,j) => {
+    const {foot,lift,a,b} = targets[j];
     const hip = anchor(l.hip);
-    // Solve the two links, retaining the bend side. The connector covers piston travel at full reach.
-    const a = length(l.hip,l.knee), b = length(l.knee,l.ankle);
     const d = Math.max(.001,length(hip,foot));
     const side = Math.sign(sin(angle(l.hip,l.knee)-angle(l.hip,l.ankle))) || 1;
-    const bend = Math.acos(Math.max(-1,Math.min(1,(a*a+d*d-b*b)/(2*a*d))));
+    const cosine = (a*a+d*d-b*b)/(2*a*d);
+    // At a full extension, stabilize angular rounding across Canvas and Pillow.
+    const bend = Math.acos(cosine > 1-1e-12 ? 1 : cosine < -1+1e-12 ? -1 : cosine);
     const theta = angle(hip,foot)+side*bend;
     const knee: Point = [hip[0]+a*cos(theta),hip[1]+a*sin(theta)];
     return {hip,knee,foot,lift,upper:theta-angle(l.hip,l.knee),lower:angle(knee,foot)-angle(l.knee,l.ankle)};

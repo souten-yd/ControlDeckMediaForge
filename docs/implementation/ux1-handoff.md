@@ -9338,3 +9338,6 @@ G7 実装指示     docs/implementation/g7-video-runtime.md
 model catalog   docs/models.md / worker_packs/image/models.json
 G8実装指示      docs/implementation/g8-blender-production.md
 ```
+
+### 端末内メカ歩行補正（隔離、公開なし）
+公式 v0.37.4 を基準に #709 の姿勢計算だけを既存 Game2D リグへ適用。専用工房や #712 のHost素材経路とは別。次は隔離ブラウザの実書き出しと独立差分確認。既存の艦船プレビューは変更しない。
