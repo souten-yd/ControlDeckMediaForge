@@ -1070,6 +1070,16 @@ class Store:
             raise KeyError(flow_id)
         return MechFlow.model_validate_json(str(row["value_json"]))
 
+    def list_resumable_lost_mech_flows(self) -> list[MechFlow]:
+        """裏の task が進めていた流れ（autorun で running）。再起動の直後は task が無いので、呼び出し側が止める。"""
+        with self._connect() as connection:
+            rows = connection.execute(
+                """SELECT value_json FROM mech_flows
+                   WHERE json_extract(value_json, '$.state') = 'running'
+                     AND json_extract(value_json, '$.autorun') = 1"""
+            ).fetchall()
+        return readable_rows(rows, MechFlow, "value_json", kind="mech flow")
+
     def list_mech_flows(self, owner: str, limit: int = 20) -> list[MechFlow]:
         with self._connect() as connection:
             rows = connection.execute(

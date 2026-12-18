@@ -1,6 +1,6 @@
 {
  "additionalProperties": false,
- "description": "流れを見る・候補を選ぶ・止める・失敗した段をやり直す。\n\nstatus は見るだけ（進められるなら 1 歩進む）。pick は confirm の流れが待っている候補を選ぶ\n（candidate は 0 始まり、または candidate_asset_id）。cancel は次の段を始めずに止める（走っている job はそのまま終わる）。\nretry は失敗した段だけやり直す（expected_stage に失敗した段の名前が要る）。",
+ "description": "流れを見る・候補を選ぶ・止める・失敗した段をやり直す。\n\nstatus は見るだけ（進められるなら 1 歩進む）。pick は confirm の流れが待っている候補を選ぶ\n（candidate は 0 始まり、または candidate_asset_id）。cancel は次の段を始めずに止め、走っている段の job も取り消す。\nretry は失敗した段だけやり直す（expected_stage に失敗した段の名前が要る）。",
  "properties": {
   "flow_id": {
    "pattern": "^mechflow_[0-9a-f]{32}$",

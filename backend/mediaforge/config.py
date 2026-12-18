@@ -36,6 +36,8 @@ class Settings:
     control_deck_url: str = "http://127.0.0.1:8765"
     host_request_timeout_sec: float = 10.0
     host_lease_renew_sec: float = 10.0
+    # メカの動きの流れ（Host の身元のある start）を裏で 1 歩進める間隔。
+    mech_flow_poll_sec: float = 5.0
     # 生成が終わった後、model を載せたまま次の依頼を待つ長さ。0 で使わない。
     #
     # 既定で 0 にしてある。載せ直し（実測で十数秒）を省くために入れたが、
@@ -199,6 +201,7 @@ class Settings:
             or not 0 < self.blender_idle_timeout_sec <= 86400
             or self.host_request_timeout_sec <= 0
             or self.host_lease_renew_sec <= 0
+            or self.mech_flow_poll_sec <= 0
             or not 0 <= self.warm_linger_sec <= 600
             or self.model_evaluation_timeout_sec <= 0
             or self.host_ai_timeout_sec <= 0
@@ -225,6 +228,7 @@ class Settings:
             control_deck_url=os.environ.get("MEDIA_FORGE_CONTROLDECK_URL", "http://127.0.0.1:8765"),
             host_request_timeout_sec=float(os.environ.get("MEDIA_FORGE_CONTROLDECK_TIMEOUT_SEC", "10")),
             host_lease_renew_sec=float(os.environ.get("MEDIA_FORGE_CONTROLDECK_RENEW_SEC", "10")),
+            mech_flow_poll_sec=float(os.environ.get("MEDIA_FORGE_MECH_FLOW_POLL_SEC", "5")),
             warm_linger_sec=float(os.environ.get("MEDIA_FORGE_WARM_LINGER_SEC", "0")),
             model_manifest=Path(
                 os.environ.get("MEDIA_FORGE_MODEL_MANIFEST", REPOSITORY_ROOT / "worker_packs/image/models.json")

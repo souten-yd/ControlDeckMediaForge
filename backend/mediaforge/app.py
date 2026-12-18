@@ -140,6 +140,7 @@ from .asset_pipeline import (
     AssetPipeline, AssetPipelineActionRequest, AssetPipelineRequest, PipelineStage,
 )
 from .asset_pipeline_runner import PipelineCoordinator, PipelineDeps, PipelineStalled
+from .mech_flow.autorun import FlowAutorun, FlowRun
 from .mech_flow.model import MechFlow, MechFlowActionRequest, MechFlowPickRequest, MechFlowRequest
 from .mech_flow.runner import FlowCoordinator, FlowDeps, FlowStalled, new_flow
 from .scene_rig import SceneRigRequest
@@ -583,6 +584,7 @@ def create_app(
         await manager.start()
         sprite_workspace.recover()
         await scene_recipe_jobs.start()
+        await mech_flow_autorun.recover_lost(mech_flow_deps(None))
         await blender_runtime_operations.start()
         await blender_sessions.start()
         if model_operations is not None:
@@ -597,6 +599,7 @@ def create_app(
         for task in dependency_tasks:
             task.cancel()
         await asyncio.gather(*dependency_tasks, return_exceptions=True)
+        await mech_flow_autorun.stop()
         if model_evaluations is not None:
             await model_evaluations.stop()
         if model_operations is not None:
@@ -3438,10 +3441,16 @@ def create_app(
                                      expected_job_id=value.expected_job_id)
 
     # ── メカの動きの流れ（mech motion flow）。段の進め方は mech_flow/runner.py ──
-    def mech_flow_deps(identity: HostIdentity | None) -> FlowDeps:
-        """既存の経路（/api/v1/jobs と同じ受付・Host の貸し出しつきの受付）だけを束ねて渡す。"""
+    def mech_flow_deps(identity: HostIdentity | None, run: FlowRun | None = None) -> FlowDeps:
+        """既存の経路（/api/v1/jobs と同じ受付・Host の貸し出しつきの受付）だけを束ねて渡す。
+
+        run があれば（裏で進める流れ）、job を出す直前に Host Job の credential で身元を更新してから使う。
+        """
 
         async def submit(value: JobRequest) -> str:
+            if run is not None:
+                return str((await submit_hosted(value, await mech_flow_autorun.fresh_identity(run),
+                                                workload_class="agent-interactive"))["id"])
             if identity is None:
                 require_model_runtime(value)
                 try:
@@ -3453,9 +3462,21 @@ def create_app(
                     raise HTTPException(status_code=422, detail={"code": exc.code}) from exc
             return str((await submit_hosted(value, identity, workload_class="agent-interactive"))["id"])
 
-        return FlowDeps(store=store, submit=submit, now=lambda: utc_now(), matting=manager.matting_runtime)
+        async def cancel_job(job_id: str) -> None:
+            if store.get_job(job_id).status.value not in {"succeeded", "failed", "canceled"}:
+                await manager.cancel(job_id)
+
+        return FlowDeps(store=store, submit=submit, now=lambda: utc_now(), matting=manager.matting_runtime,
+                        cancel_job=cancel_job)
 
     mech_flow_coordinator = FlowCoordinator(store.get_mech_flow, store.save_mech_flow)
+    mech_flow_autorun = FlowAutorun(
+        mech_flow_coordinator, host, store,
+        lambda run: mech_flow_deps(run.execution.identity, run),
+        interval_sec=resolved.mech_flow_poll_sec,
+    )
+
+    app.state.mech_flow_autorun = mech_flow_autorun
 
     def mech_flow_owner(identity: HostIdentity | None) -> str:
         return preferences.STANDALONE_SUBJECT if identity is None else scene_owner(identity)
@@ -3473,16 +3494,35 @@ def create_app(
             })
         now = utc_now()
         flow = new_flow(f"mechflow_{uuid.uuid4().hex}", mech_flow_owner(identity), value, now)
+        run: FlowRun | None = None
+        if identity is not None:
+            # 流れごとに Host Job を 1 つ持ち、以後の身元の更新はこれを通す。裏の task が最後まで進める。
+            try:
+                run = await mech_flow_autorun.attach(flow.id, flow.owner, identity, f"Media Forge mech flow: {value.name}")
+            except HostApiError as exc:
+                raise HTTPException(status_code=exc.status_code if exc.status_code >= 400 else 422,
+                                    detail={"code": exc.code}) from exc
+            flow.autorun, flow.host_job_id = True, run.execution.host_job_id
         try:
-            result = await mech_flow_coordinator.start(flow, mech_flow_deps(identity))
+            result = await mech_flow_coordinator.start(flow, mech_flow_deps(identity, run))
         except (KeyError, HostApiError) as exc:
+            if run is not None:
+                mech_flow_autorun.runs.pop(flow.id, None)
             raise HTTPException(status_code=422, detail={"code": getattr(exc, "code", "mech_flow_failed")}) from exc
+        if run is not None:
+            await mech_flow_autorun.after_action(result)
         return result.model_dump(mode="json")
 
     async def mech_flow_action(value: MechFlowActionRequest, identity: HostIdentity | None) -> dict[str, Any]:
         try:
+            run = mech_flow_autorun.runs.get(value.flow_id)
+            if identity is not None and value.action in {"pick", "retry"}:
+                # 裏で進める流れの続き（pick・retry）は、呼び出し元の新しい身元で run を作り直せる（再起動の後も）。
+                known = await asyncio.to_thread(store.get_mech_flow, value.flow_id, mech_flow_owner(identity))
+                if known.autorun:
+                    run = await mech_flow_autorun.adopt(known, identity)
             result = await mech_flow_coordinator.action(
-                value.flow_id, mech_flow_owner(identity), value.action, mech_flow_deps(identity),
+                value.flow_id, mech_flow_owner(identity), value.action, mech_flow_deps(identity, run),
                 candidate=value.candidate, candidate_asset_id=value.candidate_asset_id,
                 expected_stage=value.expected_stage)
         except KeyError as exc:
@@ -3491,6 +3531,8 @@ def create_app(
             raise HTTPException(status_code=409, detail={"code": exc.code}) from exc
         except HostApiError as exc:
             raise HTTPException(status_code=422, detail={"code": exc.code}) from exc
+        if run is not None:
+            await mech_flow_autorun.after_action(result)
         return result.model_dump(mode="json")
 
     def mech_flow_parsed(model: type[Any], payload: object, code: str) -> Any:

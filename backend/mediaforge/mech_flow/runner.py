@@ -1,7 +1,8 @@
 """流れを呼ばれたときに 1 歩ずつ進める（asset_pipeline_runner と同じ作り）。
 
-裏で走り続ける番人は置かない。再起動やクラッシュのたびに「誰が続きをやるのか」を決めることになり、job の所有者が
-二重になるからである。status が呼ばれるたびに、終わった段は次へ進め、始められる段は 1 つ始める。
+この module は「1 歩」だけを持つ。status が呼ばれるたびに、終わった段は次へ進め、始められる段は 1 つ始める。
+Host の身元のある start の流れは、autorun.py の task が同じ action("status") を一定の間隔で呼ぶだけで進める
+（歩の進め方・段ごとの lock は共有。再起動で task は消えるので、起動時に「再開できない」にする。二重の持ち主は作らない）。
 
 実行は既存の job（image.edit・video.generate）をそのまま使う。GPU は job が broker から lease を取る。
 core の中の段（proxy・pick の正規化・frames・sheet）は CPU・決定論で、スレッドで走らせる。
@@ -40,6 +41,8 @@ class FlowDeps:
     now: Callable[[], str]
     # (画像ランタイムの Python, 形を推定する重み)。None なら推定は使わずクロマキーだけ。
     matting: Callable[[], tuple[Path | None, Path | None]] | None = None
+    # 走っている段の job を取り消す。None なら取り消さない（試験・CLI のみの経路）。
+    cancel_job: Callable[[str], Awaitable[None]] | None = None
 
 
 class FlowStalled(RuntimeError):
@@ -222,6 +225,17 @@ def cancel(flow: MechFlow, deps: FlowDeps) -> MechFlow:
     return flow
 
 
+async def _cancel_jobs(job_ids: list[str], deps: FlowDeps) -> None:
+    """走っている段の job を取り消す。1 つ失敗しても残りを続ける（流れ自体は止まっている）。"""
+    if deps.cancel_job is None:
+        return
+    for job_id in job_ids:
+        try:
+            await deps.cancel_job(job_id)
+        except Exception:  # noqa: BLE001
+            logger.exception("mech flow could not cancel job %s", job_id)
+
+
 def retry(flow: MechFlow, expected_stage: str, deps: FlowDeps) -> MechFlow:
     """失敗した段だけをやり直す。それ以前の成果は動かさない。"""
     failed = [stage for stage in flow.stages if stage.state == "failed"]
@@ -267,6 +281,22 @@ class FlowCoordinator:
             await asyncio.to_thread(self.save, result)
             return result
 
+    async def abort(self, flow_id: str, owner: str, code: str, message: str, deps: FlowDeps) -> MechFlow:
+        """続けられなくなった（身元が切れた等）流れを、いまの段の失敗として止める。終わっていれば何もしない。"""
+        lock = self.locks.setdefault(flow_id, asyncio.Lock())
+        async with lock:
+            flow = await asyncio.to_thread(self.load, flow_id, owner)
+            if flow.state in TERMINAL:
+                return flow
+            stage = flow.current()
+            if stage is not None:
+                stage.started_at = stage.started_at or deps.now()
+                _finish(stage, "failed", deps, code, message)
+            flow.state = "failed"
+            flow.updated_at = deps.now()
+            await asyncio.to_thread(self.save, flow)
+            return flow
+
     async def action(self, flow_id: str, owner: str, action: str, deps: FlowDeps, *, candidate: int | None = None,
                      candidate_asset_id: str | None = None, expected_stage: str | None = None) -> MechFlow:
         lock = self.locks.setdefault(flow_id, asyncio.Lock())
@@ -275,7 +305,9 @@ class FlowCoordinator:
             if action == "pick":
                 pick(flow, deps, candidate=candidate, candidate_asset_id=candidate_asset_id)
             elif action == "cancel":
+                running = [job_id for stage in flow.stages if stage.state == "running" for job_id in stage.job_ids]
                 cancel(flow, deps)
+                await _cancel_jobs(running, deps)
             elif action == "retry":
                 retry(flow, str(expected_stage), deps)
             elif action != "status":
@@ -283,3 +315,19 @@ class FlowCoordinator:
             result = await advance(flow, deps)
             await asyncio.to_thread(self.save, result)
             return result
+
+    async def abort(self, flow_id: str, owner: str, code: str, message: str, deps: FlowDeps) -> MechFlow:
+        """続けられなくなった（身元が切れた等）流れを、いまの段の失敗として止める。終わっていれば何もしない。"""
+        lock = self.locks.setdefault(flow_id, asyncio.Lock())
+        async with lock:
+            flow = await asyncio.to_thread(self.load, flow_id, owner)
+            if flow.state in TERMINAL:
+                return flow
+            stage = flow.current()
+            if stage is not None:
+                stage.started_at = stage.started_at or deps.now()
+                _finish(stage, "failed", deps, code, message)
+            flow.state = "failed"
+            flow.updated_at = deps.now()
+            await asyncio.to_thread(self.save, flow)
+            return flow
