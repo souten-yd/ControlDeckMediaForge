@@ -124,14 +124,15 @@ def run_pick(flow: MechFlow, stage: MechFlowStage, value: MechFlowRequest, store
 
 
 # ── frames ─────────────────────────────────────────────────────────────
-def run_frames(flow: MechFlow, stage: MechFlowStage, value: MechFlowRequest, store: Store) -> None:
+def run_frames(flow: MechFlow, stage: MechFlowStage, value: MechFlowRequest, store: Store,
+               matting: tuple[Path | None, Path | None] = (None, None)) -> None:
     video_id = flow.outputs["video"]
     intent = f"Mech flow frames: {value.system} {value.mech_type} {value.action}"
     with StageRecorder(store, flow.id, "frames", intent, [video_id]) as rec:
         raw = media.extract_frames(store.asset_path(video_id), rec.root)
         if len(raw) < 2:
             raise StageFailed("frames_too_few", f"video has {len(raw)} frame(s)")
-        cut = [imaging.cutout(frame) for frame in raw]
+        cut, cutout_report = imaging.cutout_frames(raw, rec.root, runtime_python=matting[0], weights=matting[1])
         coverage = [_coverage(frame) for frame in cut]
         if max(coverage) < MIN_COVERAGE:
             raise StageFailed("frames_empty_after_cutout", "the background cutout removed the whole robot")
@@ -144,12 +145,14 @@ def run_frames(flow: MechFlow, stage: MechFlowStage, value: MechFlowRequest, sto
         asset = rec.register(
             archive, mime_type="application/zip", filename=f"{_slug(value.name)}-frames.zip", operation="mech_flow.frames",
             parameters={"count": len(cut), "size": list(cut[0].size), "action": value.action,
-                        "coverage_min": round(min(coverage), 4), "coverage_max": round(max(coverage), 4)},
-            postprocessing=["ffmpeg.extract_frames", "chroma.key", "chroma.despill"], intent=intent)
+                        "coverage_min": round(min(coverage), 4), "coverage_max": round(max(coverage), 4),
+                        "cutout": cutout_report},
+            postprocessing=["ffmpeg.extract_frames", *(["matte.birefnet"] if cutout_report["matte"] else []),
+                            *(["chroma.key"] if cutout_report["chroma"] else []), "despill"], intent=intent)
     flow.outputs["frames"] = asset.id
     stage.asset_ids = [asset.id]
     stage.data.update(count=len(cut), size=list(cut[0].size), coverage_min=round(min(coverage), 4),
-                      coverage_max=round(max(coverage), 4))
+                      coverage_max=round(max(coverage), 4), cutout=cutout_report)
 
 
 def _coverage(rgba: Image.Image) -> float:

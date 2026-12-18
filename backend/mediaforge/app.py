@@ -3450,7 +3450,7 @@ def create_app(
                     raise HTTPException(status_code=422, detail={"code": exc.code}) from exc
             return str((await submit_hosted(value, identity, workload_class="agent-interactive"))["id"])
 
-        return FlowDeps(store=store, submit=submit, now=lambda: utc_now())
+        return FlowDeps(store=store, submit=submit, now=lambda: utc_now(), matting=manager.matting_runtime)
 
     mech_flow_coordinator = FlowCoordinator(store.get_mech_flow, store.save_mech_flow)
 

@@ -16,6 +16,7 @@ from __future__ import annotations
 import asyncio
 import logging
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Any, Awaitable, Callable
 from weakref import WeakValueDictionary
 
@@ -37,6 +38,8 @@ class FlowDeps:
     store: Store
     submit: Callable[[JobRequest], Awaitable[str]]       # job を出して job id を返す
     now: Callable[[], str]
+    # (画像ランタイムの Python, 形を推定する重み)。None なら推定は使わずクロマキーだけ。
+    matting: Callable[[], tuple[Path | None, Path | None]] | None = None
 
 
 class FlowStalled(RuntimeError):
@@ -107,7 +110,8 @@ async def _start(flow: MechFlow, stage: MechFlowStage, value: MechFlowRequest, d
         # core の中の段（CPU）。スレッドで走らせて event loop を止めない。
         handler = {"proxy": stages.run_proxy, "pick": stages.run_pick, "frames": stages.run_frames,
                    "sheet": stages.run_sheet}[name]
-        await asyncio.to_thread(handler, flow, stage, value, deps.store)
+        extra = (deps.matting() if deps.matting else (None, None),) if name == "frames" else ()
+        await asyncio.to_thread(handler, flow, stage, value, deps.store, *extra)
         if stage.state == "running":
             _finish(stage, "succeeded", deps)
     except stages.StageFailed as exc:

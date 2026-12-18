@@ -75,7 +75,7 @@ from .cutout import (
     flatten_onto_flat_background,
     without_background_clauses,
 )
-from .matting import MATTING_MODEL_ID, MATTING_WEIGHTS, MattingUnavailable, matte_mask
+from .matting import MattingUnavailable, matte_mask, matting_weights
 from .blender_compile import (
     BLENDER_VERSION,
     COMPILER_VERSION,
@@ -3421,29 +3421,12 @@ class JobManager:
         return "cut the flat background out of" if cut_out_background(path) else ""
 
     def _matting_weights(self) -> Path | None:
-        """形を推定する重みの場所。未導入なら None。
+        """形を推定する重みの場所。未導入なら None（判定は matting.matting_weights と共通）。"""
+        return matting_weights(self.model_manifest, self.hf_home, self.model_catalog_manifest, self.model_store_root)
 
-        カタログを読めない環境（試験や、モデルを持たない構成）でも黙って
-        従来の経路へ落ちる。ここで例外にすると、透過の作れない環境が
-        「抜けない」ではなく「壊れた」に見える。
-        """
-        if self.model_manifest is None or self.hf_home is None:
-            return None
-        try:
-            models = ModelRegistry.load(
-                self.model_manifest,
-                hf_home=self.hf_home,
-                catalog_manifest=self.model_catalog_manifest,
-                model_store_root=self.model_store_root,
-            ).all()
-        except ModelRegistryError:
-            return None
-        for model in models:
-            if model.model_id != MATTING_MODEL_ID or model.local_path is None:
-                continue
-            candidate = Path(model.local_path) / MATTING_WEIGHTS
-            return candidate if candidate.is_file() else None
-        return None
+    def matting_runtime(self) -> tuple[Path | None, Path | None]:
+        """(画像ランタイムの Python, 重み)。動画のコマの背景抜き（mech_flow）も同じものを使う。"""
+        return self.image_runtime_python, self._matting_weights()
 
     def _validate_output(
         self,

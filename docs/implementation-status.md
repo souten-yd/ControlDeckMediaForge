@@ -20581,3 +20581,7 @@ Hugging Face からの LoRA・VAE・embedding は backend が未対応のまま�
   動画からの背景除去の品質（試験は図形の動画）、本番のサーバー・ControlDeck の中継を通した道具の呼び出し、`./mf.sh mech-flow`（mf.sh
   経由。試験は python の直呼び）、透過 webm の再生。`video.generate` の入力に動画 asset を許す変更が無いと、現在の main では animate の job が
   `unsupported_reference` で失敗する（jobs.py `_validate_input_assets`）。
+* 背景除去（frames 段）: jobs の `_cut_out` と同じ道に揃えた。形の推定（BiRefNet・CPU）を全コマ 1 process でまとめて回し（`worker_packs/image/matte.py` に `items` の複数枚の要求を後方互換で追加）、
+  使えない・失敗したコマだけクロマキー、どちらも縁を despill。重みの判定は `matting.matting_weights` に寄せて jobs と共有（`JobManager.matting_runtime`）。
+  方法ごとのコマ数・退避したコマと理由は stage の data と provenance（`parameters.cutout`）に残す。NOT TESTED: 実物の BiRefNet（試験は偽の推定。
+  実物は `MEDIA_FORGE_TEST_MATTE_PYTHON` / `_WEIGHTS` を渡したときだけ流れる試験を書いた）。

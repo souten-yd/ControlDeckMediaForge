@@ -69,7 +69,7 @@ mech workshop. Stages, in a fixed order: `proxy` (procedural box/bar figure, no 
 PNG) -> `pick` (mode `auto` picks by a score of silhouette match / weapon area / flat background;
 mode `confirm` waits for the user) -> `animate` (one `video.generate` Job, inputs = [picked picture,
 reference mp4], i.e. one image + one video, which selects `video.character_animate`) -> `frames` (extract
-frames, key out the green background, one ZIP of transparent PNGs) -> `sheet` (sprite sheet PNG + Aseprite
+frames, cut the background out the way image Jobs do: BiRefNet matte on CPU, one process for all frames, chroma key only for frames the matte cannot serve; edge green is despilled; the per-method frame counts are recorded in the stage data and the provenance; one ZIP of transparent PNGs) -> `sheet` (sprite sheet PNG + Aseprite
 JSON, a transparent webm (apng when this ffmpeg lacks VP9 alpha), and an `asset.pack` bundle ZIP).
 Every product is an Asset with provenance and a lineage to its parent Assets.
 

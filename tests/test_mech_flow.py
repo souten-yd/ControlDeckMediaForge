@@ -134,8 +134,10 @@ class Fake:
         self.requests.append(request)
         return self.store.create_job(request, initial_status=JobStatus.RUNNING).id
 
+    matting: Any = None
+
     def deps(self) -> FlowDeps:
-        return FlowDeps(store=self.store, submit=self.submit, now=self.now)
+        return FlowDeps(store=self.store, submit=self.submit, now=self.now, matting=self.matting)
 
     def candidate_png(self, flow: Any, index: int) -> bytes:
         """肉付けの偽の候補。図形に色を載せたもの。index 2 は大きくずらして輪郭を外す。"""
@@ -287,6 +289,9 @@ def test_sheet_and_transparent_outputs_are_real_and_transparent(tmp_path: Path) 
     fake.finish_animate(flow)
     flow = poll(fake, coordinator, flow.id)
     assert flow.state == "succeeded", [(s.name, s.error_code, s.data.get("error_message")) for s in flow.stages]
+    cut = flow.stage("frames").data["cutout"]
+    assert cut["chroma"] == 49 and cut["matte"] == 0 and cut["matting"].startswith("unavailable"), "推定が無い環境ではクロマキー"
+    assert store.get_provenance(flow.outputs["frames"]).parameters["cutout"] == cut
     sheet = Image.open(store.asset_path(flow.outputs["sheet"]))
     assert sheet.mode == "RGBA" and sheet.getchannel("A").getextrema() == (0, 255)
     cell = flow.stage("sheet").data["cell"]
@@ -405,3 +410,123 @@ def test_agent_tools_are_declared_additively_in_addon_json() -> None:
         assert tools[tool]["endpoint"] == endpoint and tools[tool]["schema_path"] == schema
         assert tools[tool]["permission"] == "workflows.run" and (ROOT / schema.lstrip("/")).is_file()
     assert "media.pipeline.start" in tools and "media.pack" in tools, "既存の道具は残る"
+
+
+# ── 動画のコマの背景除去: 形の推定（BiRefNet）→ 使えないコマだけクロマキー ─────────────
+def _run_frames(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, masks) -> Any:
+    """animate まで偽で進め、frames 段の背景除去だけを `masks`（matte_masks の代わり）で動かす。"""
+    from mediaforge import matting
+    from mediaforge.mech_flow import imaging
+
+    store = make_store(tmp_path)
+    fake, coordinator = Fake(store), coordinator_for(store)
+    runtime, weights = Path(__import__("sys").executable), tmp_path / "model.onnx"
+    weights.write_bytes(b"x")
+    fake.matting = lambda: (runtime, weights)
+    monkeypatch.setattr(matting, "matte_masks", masks)
+    flow = start(fake, coordinator, mode="auto", candidates=1)
+    fake.finish_designs(flow)
+    flow = poll(fake, coordinator, flow.id)
+    fake.finish_animate(flow)
+    flow = poll(fake, coordinator, flow.id)
+    assert imaging  # 取り込み確認
+    return store, flow
+
+
+def fake_masks(fail: set[int] = frozenset(), unavailable: bool = False):
+    """推定の代わり: クロマキーの alpha をマスクとして書く（実際の BiRefNet は走らせない）。"""
+    from mediaforge import matting
+    from mediaforge.mech_flow import imaging
+
+    def run(pairs, **kwargs):
+        if unavailable:
+            raise matting.MattingUnavailable("image runtime is not installed")
+        out = []
+        for i, (src, mask) in enumerate(pairs):
+            if i in fail:
+                out.append("onnx failed")
+                continue
+            imaging.key_alpha(Image.open(src).convert("RGB")).save(mask)
+            out.append(None)
+        return out
+
+    return run
+
+
+def test_frames_use_the_estimated_matte_when_available_and_despill_the_edge(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    store, flow = _run_frames(tmp_path, monkeypatch, fake_masks())
+    assert flow.state == "succeeded"
+    cut = flow.stage("frames").data["cutout"]
+    assert cut["matte"] == 49 and cut["chroma"] == 0 and cut["matting"] == "used" and cut["chroma_frames"] == {}
+    assert "matte.birefnet" in store.get_provenance(flow.outputs["frames"]).postprocessing
+    first = Image.open(io.BytesIO(zipfile.ZipFile(store.asset_path(flow.outputs["frames"])).read("frame-0000.png")))
+    assert first.getpixel((2, 2))[3] == 0
+
+
+def test_frames_fall_back_to_chroma_key_for_only_the_frames_the_estimate_failed(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    store, flow = _run_frames(tmp_path, monkeypatch, fake_masks(fail={3, 5}))
+    assert flow.state == "succeeded"
+    cut = flow.stage("frames").data["cutout"]
+    assert (cut["matte"], cut["chroma"]) == (47, 2) and set(cut["chroma_frames"]) == {"3", "5"}
+    assert cut["chroma_frames"]["3"] == "onnx failed"
+    assert "matte.birefnet" in store.get_provenance(flow.outputs["frames"]).postprocessing
+    assert "chroma.key" in store.get_provenance(flow.outputs["frames"]).postprocessing
+
+
+def test_frames_fall_back_entirely_when_the_estimate_route_is_unavailable(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    store, flow = _run_frames(tmp_path, monkeypatch, fake_masks(unavailable=True))
+    assert flow.state == "succeeded"
+    cut = flow.stage("frames").data["cutout"]
+    assert (cut["matte"], cut["chroma"]) == (0, 49) and "image runtime is not installed" in cut["matting"]
+
+
+def test_matte_masks_run_all_frames_in_one_process_and_report_per_frame_failures(tmp_path: Path) -> None:
+    """matte.py の複数枚の取り決め（1 process・1 枚の失敗は他を止めない）を、本物の onnx 無しの偽の worker で確かめる。"""
+    import os
+    import sys
+    from mediaforge import matting
+
+    log = tmp_path / "starts.log"
+    fake_python = tmp_path / "python"
+    fake_python.write_text(f"""#!{sys.executable}
+import json, sys
+from PIL import Image
+open({str(log)!r}, "a").write("start\\n")
+request = json.loads(sys.stdin.readline())
+items = []
+for item in request["items"]:
+    if "0001" in item["image_path"]:
+        items.append({{"ok": False, "message": "boom"}})
+    else:
+        Image.new("L", (4, 4), 255).save(item["mask_path"]); items.append({{"ok": True}})
+print(json.dumps({{"type": "result", "items": items}}))
+""")
+    fake_python.chmod(0o755)
+    weights = tmp_path / "m.onnx"
+    weights.write_bytes(b"x")
+    pairs = [(tmp_path / f"src-{i:04d}.png", tmp_path / f"mask-{i:04d}.png") for i in range(3)]
+    result = matting.matte_masks(pairs, runtime_python=fake_python, model_path=weights, repository_root=tmp_path)
+    assert result == [None, "boom", None]
+    assert log.read_text().count("start") == 1, "3 枚でも process は 1 回"
+    with pytest.raises(matting.MattingUnavailable):
+        matting.matte_masks(pairs, runtime_python=None, model_path=weights, repository_root=tmp_path)
+    assert os.path.exists(pairs[0][1]) and not os.path.exists(pairs[1][1])
+
+
+def test_real_birefnet_matte_batch_when_a_runtime_is_given(tmp_path: Path) -> None:
+    """実物の BiRefNet（CPU・数秒）。画像ランタイムの Python と重みを環境変数で渡したときだけ流れる（書くだけ・既定は skip）。
+
+    MEDIA_FORGE_TEST_MATTE_PYTHON=<rocm-torch の .venv/bin/python> MEDIA_FORGE_TEST_MATTE_WEIGHTS=<.../onnx/model.onnx>
+    """
+    import os
+
+    from mediaforge import matting
+    from mediaforge.mech_flow import imaging
+
+    python, weights = os.environ.get("MEDIA_FORGE_TEST_MATTE_PYTHON"), os.environ.get("MEDIA_FORGE_TEST_MATTE_WEIGHTS")
+    if not python or not weights:
+        pytest.skip("set MEDIA_FORGE_TEST_MATTE_PYTHON / MEDIA_FORGE_TEST_MATTE_WEIGHTS to run the real BiRefNet")
+    spec = proxy.make_spec("ancient", "biped")
+    frames = proxy.drive_frames(spec, "walk", 3)
+    cut, report = imaging.cutout_frames(frames, tmp_path, runtime_python=Path(python), weights=Path(weights))
+    assert len(cut) == 3 and report["matting"] == "used" and report["matte"] + report["chroma"] == 3

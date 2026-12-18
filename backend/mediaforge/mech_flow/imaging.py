@@ -7,10 +7,15 @@
 from __future__ import annotations
 
 import statistics
+from pathlib import Path
 from typing import Any
 
 from PIL import Image, ImageChops, ImageFilter, ImageStat
 
+from .. import matting
+from ..config import REPOSITORY_ROOT
+from ..cutout import apply_matte
+from ..paths import contained
 from .common import BG, H, W
 
 
@@ -60,6 +65,49 @@ def cutout(image: Image.Image) -> Image.Image:
     out = despill(image, alpha).convert("RGBA")
     out.putalpha(alpha)
     return out
+
+
+def cutout_frames(frames: list[Image.Image], work: Path, *, runtime_python: Path | None,
+                  weights: Path | None) -> tuple[list[Image.Image], dict[str, Any]]:
+    """動画のコマの背景を抜く。jobs の `_cut_out` と同じ道: 形の推定（BiRefNet・CPU）→ 使えないコマだけクロマキー。
+
+    推定は全コマを 1 process でまとめて回す（起動を枚数ぶん払わない）。経路ごと使えなければ全コマがクロマキー、
+    一部のコマだけ失敗したらそのコマだけクロマキー。どちらの道でも縁の緑を despill する。
+    戻りの report は、方法ごとのコマ数・退避したコマの番号と理由（段の記録と provenance に残す）。
+    """
+    count = len(frames)
+    methods = ["chroma"] * count
+    reasons: dict[int, str] = {}
+    results: list[Image.Image | None] = [None] * count
+    unavailable: str | None = None
+    root = contained(work, work / "matte")
+    root.mkdir(parents=True, exist_ok=True)
+    pairs = [(root / f"src-{i:04d}.png", root / f"mask-{i:04d}.png") for i in range(count)]
+    try:
+        for frame, (src, _) in zip(frames, pairs):
+            frame.convert("RGBA").save(src)
+        errors = matting.matte_masks(pairs, runtime_python=runtime_python, model_path=weights, repository_root=REPOSITORY_ROOT)
+    except matting.MattingUnavailable as exc:
+        unavailable, errors = str(exc)[:300], ["matting unavailable"] * count
+    for i, (src, mask) in enumerate(pairs):
+        if errors[i] is not None:
+            reasons[i] = str(errors[i])
+        elif apply_matte(src, mask):
+            with Image.open(src) as opened:
+                opened.load()
+                matted = opened.convert("RGBA")
+            results[i] = despill(matted.convert("RGB"), matted.getchannel("A")).convert("RGBA")
+            results[i].putalpha(matted.getchannel("A"))
+            methods[i] = "matte"
+        else:
+            reasons[i] = "matte rejected by apply_matte"
+    for i in range(count):
+        if results[i] is None:
+            results[i] = cutout(frames[i])
+    report = {"matte": methods.count("matte"), "chroma": methods.count("chroma"),
+              "matting": "unavailable: " + unavailable if unavailable else "used",
+              "chroma_frames": {str(i): reasons.get(i, "") for i in range(count) if methods[i] == "chroma"}}
+    return [r for r in results if r is not None], report
 
 
 # ── 採点 ───────────────────────────────────────────────────────────────
