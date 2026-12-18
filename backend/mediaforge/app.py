@@ -1924,6 +1924,9 @@ def create_app(
                 # 画像 1 枚から動かす。持つのは native.wan2.2 の TI2V-5B だけで、
                 # 入っていなければ model_not_installed / capability_not_installed になる。
                 "video.image_to_video": video_capability("video.image_to_video"),
+                # 画像 1 枚 + 動きの手本の動画 1 本から作る（Animate-2）。持つのは
+                # diffusers.wan2.2-animate2 だけ。入力が画像 1 枚 + 動画 1 本のときだけ選ばれる。
+                "video.character_animate": video_capability("video.character_animate"),
                 "3d.image_to_3d": {
                     **(three_d_generator.status() if blender_runtimes.resolve_g8() is not None
                        else {"state": "unavailable", "reason": "runtime_not_installed"}),

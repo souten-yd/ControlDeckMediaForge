@@ -360,6 +360,22 @@ keeps the requested aspect and, rounded down to a multiple of 32, is at most tha
 area; the final normalization scales it into exactly the requested size. A
 request for an input image that the routed model cannot animate is refused
 rather than answered with a text-to-video clip.
+Character animation (`video.character_animate`, additive): put exactly one PNG, JPEG
+or WebP image and exactly one mp4/webm video in `inputs`, in either order. The
+image is the reference character and the video is the motion to follow; `intent`
+describes the scene. The capability is chosen from the kinds of the two inputs,
+not from their number alone. A video input is accepted only in this combination;
+a video alone, two videos, or a video among three or more inputs is refused as
+`unsupported_reference`. `constraints.width`/`height` must be multiples of 16,
+`constraints.frames` (4n+1, up to 161) is cut to what the driving video provides
+at `constraints.fps` (default 16), and `steps` defaults to the model's declared
+value (10). The clip is normalized to mp4 like every other video output, and
+both inputs are recorded as `parent_asset_ids` of the result. It is available
+only when the video runtime, the joyai-diffusers runtime and an installed model
+that declares the capability (`diffusers.wan2.2-animate2`, Wan2.2 Animate-2 14B
+distilled) exist; its VRAM/runtime estimates are NOT MEASURED until a real GPU
+run is recorded in `docs/implementation-status.md`.
+
 The workspace may expose the video form while those capabilities are unavailable,
 but it must keep submission disabled and show the reason; visibility is not
 runtime availability. Video assets add `video/mp4` and

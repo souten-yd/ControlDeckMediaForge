@@ -247,6 +247,36 @@
       "license_notice": "Apache-2.0; main weights are listed, but the official preprocessing assets are not yet a bounded Media Forge bundle. ROCm/gfx1201 is NOT TESTED."
     },
     {
+      "model_id": "Wan-AI/Wan2.2-Animate-2-14B-Distilled-Diffusers",
+      "display_name": "Wan 2.2 Animate-2 14B (distilled)",
+      "domains": [
+        "general",
+        "anime",
+        "illustration",
+        "game2d"
+      ],
+      "media_types": [
+        "video"
+      ],
+      "description": "One reference image plus one driving (motion) video to a clip: the character in the image performs the motion of the video. 10-step distilled build, run by the joyai-diffusers runtime (fp8 weights, bf16 compute).",
+      "approx_download_bytes": 45947569675,
+      "source": {
+        "kind": "huggingface",
+        "repo_id": "Wan-AI/Wan2.2-Animate-2-14B-Distilled-Diffusers",
+        "revision": "59e4141466bcb1bf9733eca1bc78be6891c9fbdf"
+      },
+      "ownership": "external",
+      "supports_lora": false,
+      "max_references": 1,
+      "reference_roles": [
+        "identity"
+      ],
+      "supports_reference_strength": false,
+      "recommended_profiles": [],
+      "gated": false,
+      "license_notice": "Apache-2.0. The VRAM peak and runtime in the registry are estimates (NOT MEASURED) until a real GPU run is recorded."
+    },
+    {
       "model_id": "Lightricks/LTX-2.3",
       "display_name": "LTX 2.3 Distilled 1.1",
       "domains": [

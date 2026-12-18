@@ -34,7 +34,7 @@
       "items": {
         "$ref": "#/$defs/assetInput"
       },
-      "description": "Existing assets this job reads. image.edit needs exactly one, or 2..4 when constraints.edit_mode is 'multi_reference'. Give either an asset_id from a previous Media Forge result, or a grant_id for a file in the current Control Deck project."
+      "description": "Existing assets this job reads. image.edit needs exactly one, or 2..4 when constraints.edit_mode is 'multi_reference'. video.generate takes 0 inputs (text-to-video), 1 image (image-to-video), or exactly 1 image plus 1 mp4/webm driving video in either order (capability video.character_animate: the character in the image performs the motion of the video). Give either an asset_id from a previous Media Forge result, or a grant_id for a file in the current Control Deck project."
     },
     "profile": {
       "type": [

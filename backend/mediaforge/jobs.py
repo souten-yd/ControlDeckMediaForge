@@ -51,7 +51,7 @@ from .models.generation_defaults import (
     snap_to_native,
 )
 from .outpaint import outpaint_plan, validate_outpaint
-from .models.adapters import JOYAI_ADAPTER, JOYAI_MIN_TIMEOUT_SEC, NATIVE_VULKAN_ADAPTERS, VIDEO_ADAPTERS, runtime_installed, with_runtime_availability
+from .models.adapters import ANIMATE2_ADAPTER, ANIMATE2_MIN_TIMEOUT_SEC, JOYAI_ADAPTER, JOYAI_MIN_TIMEOUT_SEC, NATIVE_VULKAN_ADAPTERS, VIDEO_ADAPTERS, runtime_installed, with_runtime_availability
 from .paths import contained
 from .profiles import profile_prompt
 from .reference_set import (
@@ -791,6 +791,19 @@ class JobManager:
         return "general"
 
 
+    def _video_worker_python(self, selected: ModelDescriptor) -> Path:
+        """動画 worker を起動する Python。Animate-2 だけ joyai-diffusers（diffusers 0.43）。"""
+        if self.video_runtime_python is None or not self.video_runtime_python.is_file():
+            raise WorkerFailure("worker_not_installed", "video runtime is not installed")
+        if selected.runtime_adapter != ANIMATE2_ADAPTER:
+            return self.video_runtime_python
+        if self.joyai_runtime_python is None or not self.joyai_runtime_python.is_file():
+            raise WorkerFailure(
+                "worker_not_installed",
+                "JoyAI runtime is not installed (./mf.sh env build joyai-diffusers)",
+            )
+        return self.joyai_runtime_python
+
     @classmethod
     def _is_video_model(cls, selected: ModelDescriptor | None) -> bool:
         return selected is not None and selected.runtime_adapter in VIDEO_ADAPTERS
@@ -800,15 +813,36 @@ class JobManager:
         "image/png": ".png", "image/jpeg": ".jpg", "image/webp": ".webp",
     }
 
+    VIDEO_INPUT_VIDEO_SUFFIXES = {"video/mp4": ".mp4", "video/webm": ".webm"}
+
+    def _is_character_animate(self, job: Job) -> bool:
+        """画像 1 枚 + 動画 1 本（順不同）か。素材の種類で決める。数だけでは決まらない。"""
+        if job.request.operation != "video.generate" or len(job.request.inputs) != 2:
+            return False
+        kinds = []
+        for item in job.request.inputs:
+            try:
+                mime = self.store.get_asset(item.resolved_asset_id).mime_type
+            except (KeyError, ValueError):
+                return False
+            kinds.append(
+                "image" if mime in self.VIDEO_INPUT_IMAGE_SUFFIXES
+                else "video" if mime in self.VIDEO_INPUT_VIDEO_SUFFIXES else "other"
+            )
+        return sorted(kinds) == ["image", "video"]
+
     def _model_capability(self, job: Job) -> str:
         if job.request.operation == "video.generate":
             # 入力の数がそのまま経路を決める（docs/implementation/g7-video-runtime.md）。
             # 画像 1 枚は image-to-video（native.wan2.2 の TI2V-5B が持つ）。
-            # 2 枚以上の multi-keyframe は持つ runtime がまだ無いので、名乗って
+            # 画像 1 枚 + 動画 1 本は character_animate（Animate-2）。
+            # それ以外の 2 枚以上の multi-keyframe は持つ runtime がまだ無いので、名乗って
             # routing に capability_unavailable で断らせる。
             count = len(job.request.inputs)
             if count == 0:
                 return "video.text_to_video"
+            if self._is_character_animate(job):
+                return "video.character_animate"
             return "video.image_to_video" if count == 1 else "video.multi_keyframe"
         if self.store.job_profile_snapshot(job.id).get("reference_asset_ids"):
             return "image.multi_reference_edit"
@@ -1041,16 +1075,21 @@ class JobManager:
                     "invalid_dimensions", "M5 companion image jobs require exact 1280x960 PNG output"
                 )
         if job.request.operation == "video.generate":
+            assets = []
             for item in job.request.inputs:
                 try:
-                    asset = self.store.get_asset(item.resolved_asset_id)
+                    assets.append(self.store.get_asset(item.resolved_asset_id))
                 except KeyError as exc:
                     raise WorkerFailure("asset_not_found", "video input asset was not found") from exc
-                if asset.mime_type not in self.VIDEO_INPUT_IMAGE_SUFFIXES:
-                    raise WorkerFailure(
-                        "unsupported_reference",
-                        "video.generate takes PNG, JPEG or WebP images as inputs",
-                    )
+            # 動画を入力に取れるのは、画像 1 枚 + 動画 1 本（character_animate）だけ。
+            if len(assets) == 2 and self._is_character_animate(job):
+                return
+            if any(asset.mime_type not in self.VIDEO_INPUT_IMAGE_SUFFIXES for asset in assets):
+                raise WorkerFailure(
+                    "unsupported_reference",
+                    "video.generate takes PNG, JPEG or WebP images as inputs; "
+                    "a video input is accepted only as one image plus one mp4/webm driving video",
+                )
             return
         if job.request.operation != "image.edit":
             return
@@ -1597,7 +1636,8 @@ class JobManager:
         if constraints.get("steps") is None:
             constraints["steps"] = selected.default_steps or 30
         if constraints.get("frames") is None:
-            constraints["frames"] = self.DEFAULT_VIDEO_FRAMES
+            # Animate-2 は 49 フレーム（1 区間）で実測した。
+            constraints["frames"] = 49 if selected.runtime_adapter == ANIMATE2_ADAPTER else self.DEFAULT_VIDEO_FRAMES
         if constraints.get("fps") is None:
             constraints["fps"] = self.DEFAULT_VIDEO_FPS
         request["constraints"] = constraints
@@ -2448,9 +2488,7 @@ class JobManager:
         if selected is not None:
             assert selected.local_path is not None
             if self._is_video_model(selected):
-                if self.video_runtime_python is None or not self.video_runtime_python.is_file():
-                    raise WorkerFailure("worker_not_installed", "video runtime is not installed")
-                executable = self.video_runtime_python
+                executable = self._video_worker_python(selected)
                 module = "worker_packs.video.worker"
                 # native の駆動系は python の依存を要さない。場所だけ渡す。
                 if self.native_media_runtime_root is not None:
@@ -2512,6 +2550,8 @@ class JobManager:
                 self.worker_timeout_sec,
                 self._expected_runtime_sec(job, selected) * 3 + 30,
             )
+            if selected.runtime_adapter == ANIMATE2_ADAPTER:
+                timeout_sec = max(timeout_sec, ANIMATE2_MIN_TIMEOUT_SEC)
             if selected.runtime_adapter == JOYAI_ADAPTER:
                 # 初回は 50GB の重みの読み込みに数分、1 歩が約 9 秒（実測）。短い設定でも 10 分は待つ。
                 timeout_sec = max(timeout_sec, JOYAI_MIN_TIMEOUT_SEC)
@@ -2801,6 +2841,22 @@ class JobManager:
         if job.request.operation == "video.generate":
             # 画像 1 枚だけを source として渡す。worker は拒否できる adapter では
             # これを見て断る（黙って text-to-video にしない）。
+            if self._is_character_animate(job):
+                # 画像 1 枚（参照）と動画 1 本（動きの手本）。順番は問わない。
+                inputs_dir = contained(job_root, job_root / "inputs")
+                inputs_dir.mkdir(mode=0o700)
+                result: dict[str, Any] = {}
+                for item in job.request.inputs:
+                    asset_id = item.resolved_asset_id
+                    mime = self.store.get_asset(asset_id).mime_type
+                    if mime in self.VIDEO_INPUT_IMAGE_SUFFIXES:
+                        name, key = f"source{self.VIDEO_INPUT_IMAGE_SUFFIXES[mime]}", "source_path"
+                    else:
+                        name, key = f"driving{self.VIDEO_INPUT_VIDEO_SUFFIXES[mime]}", "driving_path"
+                    destination = contained(inputs_dir, inputs_dir / name)
+                    shutil.copyfile(self.store.asset_path(asset_id), destination)
+                    result[key] = str(destination)
+                return result
             if len(job.request.inputs) != 1:
                 return {}
             inputs_dir = contained(job_root, job_root / "inputs")
@@ -3622,10 +3678,15 @@ class JobManager:
         now = utc_now()
         asset_id = f"asset_{uuid.uuid4().hex}"
         provenance_id = f"prov_{uuid.uuid4().hex}"
+        # 参照画像と動きの手本は、この動画の親である（lineage）。
+        parents = (
+            [item.resolved_asset_id for item in job.request.inputs]
+            if self._is_character_animate(job) else []
+        )
         asset = Asset(
             id=asset_id,
             job_id=job.id,
-            parent_asset_ids=[],
+            parent_asset_ids=parents,
             mime_type="video/mp4",
             width=int(width),
             height=int(height),
@@ -3640,7 +3701,7 @@ class JobManager:
         provenance = Provenance(
             id=provenance_id,
             asset_id=asset_id,
-            parent_asset_ids=[],
+            parent_asset_ids=parents,
             operation=job.request.operation,
             intent=job.request.intent,
             model_id=str(model["id"]),

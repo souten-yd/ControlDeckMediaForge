@@ -26,6 +26,7 @@ import tempfile
 import time
 from typing import Any
 
+from .animate2 import ADAPTER as ANIMATE2_ADAPTER, Animate2Runner
 from .ffmpeg import NormalizeRequest, VideoToolError, normalize, probe
 
 
@@ -33,7 +34,7 @@ MAX_MESSAGE_BYTES = 1024 * 1024
 DIFFUSERS_ADAPTER = "diffusers.wan2.1-t2v"
 NATIVE_H3_ADAPTER = "native.stable-diffusion-cpp-minimax-h3"
 NATIVE_WAN22_ADAPTER = "native.wan2.2"
-ADAPTERS = {DIFFUSERS_ADAPTER, NATIVE_H3_ADAPTER, NATIVE_WAN22_ADAPTER}
+ADAPTERS = {DIFFUSERS_ADAPTER, NATIVE_H3_ADAPTER, NATIVE_WAN22_ADAPTER, ANIMATE2_ADAPTER}
 # 入力画像から動かせる adapter。ここに無いものへ画像が来たら断る。無視して
 # text-to-video を返すと、頼んだ絵と無関係な動画が「成功」として残る。
 IMAGE_INPUT_ADAPTERS = frozenset({NATIVE_WAN22_ADAPTER})
@@ -82,6 +83,7 @@ class VideoWorker:
         self.wan22_source_root = Path(wan22) if wan22 else None
         self._pipeline: Any = None
         self._pipeline_path: Path | None = None
+        self._animate2 = Animate2Runner()
         self.load_sec = 0.0
 
     def _load(self, model_path: Path) -> Any:
@@ -259,6 +261,82 @@ class VideoWorker:
         if model_id != WAN22_IMAGE_MODEL_ID:
             raise ValueError(f"{model_id} cannot take an input image")
         return _contained(self.work_root, raw, "input image")
+
+    def _driving_video(self, payload: dict[str, Any], adapter: str) -> Path | None:
+        """動きの手本の動画を取り出す。受けられない adapter へ来たら黙って捨てず断る。
+
+        Animate-2 は手本を必ず要る。無いまま走らせると、頼んだ動きと無関係な
+        動画が「成功」として残る。
+        """
+        inputs = payload.get("worker_inputs")
+        raw = inputs.get("driving_path") if isinstance(inputs, dict) else None
+        if adapter != ANIMATE2_ADAPTER:
+            if raw is not None:
+                raise ValueError(f"the {adapter} adapter cannot take a driving video")
+            return None
+        if raw is None:
+            raise ValueError("the animate2 adapter needs a driving video")
+        return _contained(self.work_root, raw, "driving video")
+
+    def _generate_animate2(
+        self, model: dict[str, Any], model_path: Path, output_dir: Path, payload: dict[str, Any],
+        *, prompt: str, width: int, height: int, frames: int, steps: int, fps: int,
+        seed: int, driving_video: Path | None,
+    ) -> dict[str, Any]:
+        """参照画像 1 枚 + 手本の動画 1 本から作り、公開する形へ正規化する。"""
+        inputs = payload.get("worker_inputs")
+        raw = inputs.get("source_path") if isinstance(inputs, dict) else None
+        if raw is None or driving_video is None:
+            raise ValueError("the animate2 adapter needs one reference image and one driving video")
+        reference = _contained(self.work_root, raw, "reference image")
+        started = time.monotonic()
+        produced = self._animate2.generate(
+            model_path, image=reference, driving=driving_video, prompt=prompt,
+            width=width, height=height, frames=frames, steps=steps, fps=fps, seed=seed,
+        )
+        generation_sec = time.monotonic() - started
+        if not produced:
+            raise ValueError("the video runtime returned no frames")
+        with tempfile.TemporaryDirectory(prefix="mediaforge-frames-", dir=output_dir) as temporary:
+            frame_root = Path(temporary)
+            # 手本が短いと、頼んだ長さより短く返る。返った数で正規化する。
+            size = produced[0].size
+            self._write_frames(produced, frame_root, size[0], size[1])
+            raw_video = frame_root / "raw.mp4"
+            self._assemble(frame_root, raw_video, fps)
+            output = output_dir / "output-0.mp4"
+            info = normalize(NormalizeRequest(
+                source_path=raw_video, output_path=output, width=width, height=height,
+                frame_rate=fps, duration_sec=len(produced) / fps,
+            ))
+        verified = probe(output)
+        return {
+            "outputs": [{
+                "path": str(output),
+                "mime_type": "video/mp4",
+                "width": verified.width,
+                "height": verified.height,
+                "duration_sec": verified.duration_sec,
+                "frame_rate": verified.frame_rate,
+                "frame_count": verified.frame_count,
+                "seed": seed,
+            }],
+            "model": {
+                "id": str(model["id"]),
+                "version": str(model["version"]),
+                "weights_hash": str(model["weights_hash"]),
+                "license": str(model["license"]),
+                "runtime_adapter": str(model["runtime_adapter"]),
+                "runtime_version": importlib.metadata.version("diffusers"),
+            },
+            "seed": seed,
+            "postprocessing": ["pil.convert.rgb", "ffmpeg.normalize.mp4"],
+            "runtime_metrics": {
+                "load_sec": float(self._animate2.load_sec),
+                "generation_sec": generation_sec,
+                "normalized_codec": info.codec,
+            },
+        }
 
     def _generate_wan22(
         self, model: dict[str, Any], model_path: Path, output_dir: Path, output: Path,
@@ -443,6 +521,13 @@ class VideoWorker:
         negative = str(constraints.get("negative_prompt") or "").strip()
 
         adapter = str(model.get("runtime_adapter"))
+        driving_video = self._driving_video(payload, adapter)
+        if adapter == ANIMATE2_ADAPTER:
+            return self._generate_animate2(
+                model, model_path, output_dir, payload,
+                prompt=prompt, width=width, height=height, frames=frames,
+                steps=steps, fps=fps, seed=seed, driving_video=driving_video,
+            )
         source_image = self._source_image(payload, adapter, model_id)
         output = output_dir / "output-0.mp4"
         if adapter == NATIVE_WAN22_ADAPTER:
