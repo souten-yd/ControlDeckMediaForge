@@ -20585,3 +20585,11 @@ Hugging Face からの LoRA・VAE・embedding は backend が未対応のまま�
   使えない・失敗したコマだけクロマキー、どちらも縁を despill。重みの判定は `matting.matting_weights` に寄せて jobs と共有（`JobManager.matting_runtime`）。
   方法ごとのコマ数・退避したコマと理由は stage の data と provenance（`parameters.cutout`）に残す。NOT TESTED: 実物の BiRefNet（試験は偽の推定。
   実物は `MEDIA_FORGE_TEST_MATTE_PYTHON` / `_WEIGHTS` を渡したときだけ流れる試験を書いた）。
+
+### 動画: 参照画像 + 動きの手本 -> 動画（Wan2.2 Animate-2 14B 蒸留版・`video.character_animate`）
+- `video.generate` に「画像 1 枚 + mp4/webm 1 本（順不同）」を許し、capability を `video.character_animate` にした（追加のみ。動画を入力に取れるのはこの組み合わせだけで、他は今までどおり `unsupported_reference`）。adapter `diffusers.wan2.2-animate2`（`worker_packs/video/animate2.py`）は動画 worker の中で、`runtimes/joyai-diffusers`（diffusers 0.43.0）の Python で起動する。新しい venv は作らない。
+- 台帳 `Wan-AI/Wan2.2-Animate-2-14B-Distilled-Diffusers`（revision `59e4141466bcb1bf9733eca1bc78be6891c9fbdf`・Apache-2.0・external）。weights 11 個の sha256 は手元の写し（/data2tb/hf-models/…）の実ファイルから 1 回だけ計算し、Hub の `lfs_sha256` と全件一致を確認した。`weights_hash` は `sha256:89f1052f0fc343a15ba1b99c59ff471fc9f24f05fa2ca8e95e16eb00013a08bb`。
+- 注意は diffusers の flex BlockMask をやめ、フレームごとの素の SDPA にした（`frame_wise_cached_attention`）。「マスク付き注意の素朴な実装」との数値一致は `tests/test_video_animate2.py` が小さな乱数テンソルで見ている。
+- 実測（2026-12-18・gfx1201・`Animate2Runner` を直接）: 768x512・49 フレーム・10 steps で生成 262 秒（読み込み 27 秒）・torch の最大 21GiB。画質は ComfyUI の int8 と同等（脚が意匠を保って歩く）。台帳は peak 24GB・300 秒・measured にした。
+- 実機で見つけて直したこと: (1) MIOpen（cudnn 経路）の conv3d が 1 回 4.8 秒で、VAE の符号化だけで 20 分を超えた → この process では cudnn を切り VAE は bf16（0.032 秒）。cudnn を切った fp32 は im2col で OOM。(2) 参照の K/V が 40 層で約 16GiB あり transformer と並ぶと溢れる → CPU に置き層ごとに戻す（pin_memory は 1 回で 170 秒かかったので使わない）。(3) VAE の符号化・復号の間は transformer を降ろし、終わったら戻す（区間ごとに呼ばれる）。
+- NOT TESTED: 49 フレームを超える手本（区間分割）、worker 経由の通し（lease・進捗・出力の登録）、画面からの入力（画面は未対応）、本番の hf_home への配置。

@@ -721,6 +721,145 @@
       ]
     },
     {
+      "model_id": "Wan-AI/Wan2.2-Animate-2-14B-Distilled-Diffusers",
+      "family": "wan2.2-animate2",
+      "version": "animate2-14b-distilled",
+      "revision": "59e4141466bcb1bf9733eca1bc78be6891c9fbdf",
+      "weights_hash": "sha256:89f1052f0fc343a15ba1b99c59ff471fc9f24f05fa2ca8e95e16eb00013a08bb",
+      "license": "Apache-2.0",
+      "runtime_adapter": "diffusers.wan2.2-animate2",
+      "capabilities": [
+        "video.character_animate"
+      ],
+      "hardware_backends": [
+        "cuda",
+        "rocm"
+      ],
+      "state": "available",
+      "measurement_confidence": "measured",
+      "policy_rank": {
+        "auto": 0,
+        "fast": 0,
+        "balanced": 0,
+        "quality": 10,
+        "low_vram": 0
+      },
+      "required_files": [
+        "README.md",
+        "configuration.json",
+        "image_encoder/config.json",
+        "image_processor/merges.txt",
+        "image_processor/preprocessor_config.json",
+        "image_processor/special_tokens_map.json",
+        "image_processor/tokenizer.json",
+        "image_processor/tokenizer_config.json",
+        "image_processor/vocab.json",
+        "model_index.json",
+        "modular_model_index.json",
+        "scheduler/scheduler_config.json",
+        "text_encoder/config.json",
+        "text_encoder/model.safetensors.index.json",
+        "tokenizer/special_tokens_map.json",
+        "tokenizer/tokenizer_config.json",
+        "transformer/config.json",
+        "transformer/diffusion_pytorch_model.safetensors.index.json",
+        "vae/config.json"
+      ],
+      "weights": [
+        {
+          "path": "image_encoder/model.safetensors",
+          "size_bytes": 1261596224,
+          "sha256": "e672f7dcb7f46458f8edc218669bc25d7ab1fc48bec53e8bd5b957bc1386a5e4"
+        },
+        {
+          "path": "text_encoder/model-00001-of-00003.safetensors",
+          "size_bytes": 4935812536,
+          "sha256": "a8e861969c7433e707cc5a74065d795d36cca07ec96eb6763eb4083df7248f58"
+        },
+        {
+          "path": "text_encoder/model-00002-of-00003.safetensors",
+          "size_bytes": 4983103192,
+          "sha256": "d57d948ece4837d850b7a859a4415121d57cacf8b9ee1d4db200c67f592902d7"
+        },
+        {
+          "path": "text_encoder/model-00003-of-00003.safetensors",
+          "size_bytes": 1442935480,
+          "sha256": "0da9ee284e21d1406df708788db1d502d95d75f69faa25cd26151bf8829b7c5f"
+        },
+        {
+          "path": "tokenizer/spiece.model",
+          "size_bytes": 4548313,
+          "sha256": "e3909a67b780650b35cf529ac782ad2b6b26e6d1f849d3fbb6a872905f452458"
+        },
+        {
+          "path": "tokenizer/tokenizer.json",
+          "size_bytes": 16837459,
+          "sha256": "20a46ac256746594ed7e1e3ef733b83fbc5a6f0922aa7480eda961743de080ef"
+        },
+        {
+          "path": "transformer/diffusion_pytorch_model-00001-of-00004.safetensors",
+          "size_bytes": 9874593104,
+          "sha256": "ebc182727d948cb61cac929af3b2887e0a4b7c8b683b7356628cf0350d332c0a"
+        },
+        {
+          "path": "transformer/diffusion_pytorch_model-00002-of-00004.safetensors",
+          "size_bytes": 9975379320,
+          "sha256": "e808cf7a7e7aaf358478a2198152f9e3ec8609c66712be397c21b4b7ec7ef501"
+        },
+        {
+          "path": "transformer/diffusion_pytorch_model-00003-of-00004.safetensors",
+          "size_bytes": 9954401600,
+          "sha256": "444eeea631fe6d2df80780f521f6c7716bd079fc177279ba09d2d20479f2dfaf"
+        },
+        {
+          "path": "transformer/diffusion_pytorch_model-00004-of-00004.safetensors",
+          "size_bytes": 2985521520,
+          "sha256": "130fd0a278a06096e483f08b2492ddd86b89fef8676b3d7b30556b3230a9b005"
+        },
+        {
+          "path": "vae/diffusion_pytorch_model.safetensors",
+          "size_bytes": 507591892,
+          "sha256": "d6e524b3fffede1787a74e81b30976dce5400c4439ba64222168e607ed19e793"
+        }
+      ],
+      "measurements": {
+        "resident_vram_bytes": 0,
+        "execution_peak_vram_bytes": 24000000000,
+        "cold_load_peak_vram_bytes": 24000000000,
+        "headroom_vram_bytes": 1073741824,
+        "measured_runtime_sec": 300.0
+      },
+      "runtime_options": {
+        "native_width": 768,
+        "native_height": 512,
+        "default_steps": 10,
+        "video": {
+          "fps": 16,
+          "frame_step": 4,
+          "frame_min": 5,
+          "frame_max": 161,
+          "sizes": [
+            [
+              768,
+              512
+            ],
+            [
+              512,
+              768
+            ],
+            [
+              512,
+              512
+            ]
+          ],
+          "measured_width": 768,
+          "measured_height": 512,
+          "measured_frames": 49,
+          "measured_steps": 10
+        }
+      }
+    },
+    {
       "model_id": "Lightricks/LTX-2.3",
       "family": "ltx-2",
       "version": "2.3-distilled-1.1",

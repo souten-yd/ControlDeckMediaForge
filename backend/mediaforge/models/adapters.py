@@ -65,11 +65,18 @@ VIDEO_ADAPTERS = frozenset({
     # 上流の wan package を使う。テキスト符号化と生成を別 process にする作りで、
     # 評価がその形で実際に動かしている。
     "native.wan2.2",
+    # 参照画像 1 枚 + 動きの手本の動画 1 本 -> 動画。動画 worker の中で動くが、
+    # Python は runtimes/joyai-diffusers（diffusers 0.43）を使う。
+    "diffusers.wan2.2-animate2",
 })
 
 # Diffusers 0.43 の専用 runtime（runtimes/joyai-diffusers）で走る adapter。他の diffusers 系は rocm-torch。
 JOYAI_ADAPTER = "diffusers.joyimage-edit-plus"
 JOYAI_MIN_TIMEOUT_SEC = 600.0
+# Animate-2 は joyai-diffusers の Python で動画 worker を起動する。
+ANIMATE2_ADAPTER = "diffusers.wan2.2-animate2"
+# 43GB の重みの初回読み込みを含む。短い設定でも 30 分は待つ。
+ANIMATE2_MIN_TIMEOUT_SEC = 1800.0
 
 RUNNABLE_ADAPTERS = IMAGE_ADAPTERS | VIDEO_ADAPTERS | MATTING_ADAPTERS
 

@@ -15,6 +15,7 @@ VIDEO_IDS = {
     "Wan-AI/Wan2.2-I2V-A14B",
     "Wan-AI/Wan2.2-T2V-A14B",
     "Wan-AI/Wan2.2-Animate-14B",
+    "Wan-AI/Wan2.2-Animate-2-14B-Distilled-Diffusers",
     "Lightricks/LTX-2.3",
     "zai-org/CogVideoX-2b",
     "Wan-AI/Wan2.1-T2V-1.3B-Diffusers",
@@ -42,6 +43,8 @@ def test_video_candidates_are_pinned_and_never_recommended() -> None:
         "Wan-AI/Wan2.1-T2V-1.3B-Diffusers",
         "unsloth/MiniMax-H3-GGUF",
         "Wan-AI/Wan2.2-TI2V-5B",
+        # 手元の写しで動かす。実機の実測は未（見積りで申告・confidence は low のまま）。
+        "Wan-AI/Wan2.2-Animate-2-14B-Distilled-Diffusers",
     }
     assert all(
         model.state == ("available" if model_id in adopted else "experimental")
@@ -74,6 +77,7 @@ def test_video_candidates_are_pinned_and_never_recommended() -> None:
         # 実測した候補はここでは見ない。測った値を持っているのが正しい。
         if model_id not in {
             wan.model_id, cog.model_id, vace.model_id, t2v.model_id, "unsloth/MiniMax-H3-GGUF",
+            "Wan-AI/Wan2.2-Animate-2-14B-Distilled-Diffusers",
         }
     )
     assert all(not model.recommended_profiles for model in candidates.values())
@@ -105,6 +109,8 @@ def test_only_bounded_complete_video_snapshots_are_managed() -> None:
     }
     assert {model_id for model_id, model in candidates.items() if model.ownership == ModelOwnership.EXTERNAL} == {
         "Wan-AI/Wan2.2-Animate-14B",
+        # 約 46GB は管理下の取得上限 32GB を超える。HF cache の置き方で external。
+        "Wan-AI/Wan2.2-Animate-2-14B-Distilled-Diffusers",
         "Lightricks/LTX-2.3",
         "Wan-AI/Wan2.1-VACE-1.3B-diffusers",
         "tencent/HunyuanVideo-1.5",
