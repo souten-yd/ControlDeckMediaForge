@@ -239,14 +239,18 @@ class Animate2Runner:
             storage_dtype=torch.float8_e4m3fn, compute_dtype=torch.bfloat16
         )
         pipeline.transformer.to(device)
-        # 復号の前に transformer を GPU から降ろす。並ぶと復号の conv3d で OOM した。
+        # 復号の間だけ transformer を GPU から降ろす。並ぶと復号の conv3d で OOM した。
+        # 復号は区間（segment）ごとにノイズ除去の輪の中で呼ばれるので、終わったら必ず戻す。
+        # 戻さないと 2 区間目からのノイズ除去が CPU で走る。
         decode = pipeline.vae.decode
 
         def decode_after_unloading(latents: Any, *args: Any, **kwargs: Any) -> Any:
-            if next(pipeline.transformer.parameters()).device.type != "cpu":
-                pipeline.transformer.to("cpu")
-                torch.cuda.empty_cache()
-            return decode(latents.to(torch.float32), *args, **kwargs)
+            pipeline.transformer.to("cpu")
+            torch.cuda.empty_cache()
+            try:
+                return decode(latents.to(torch.float32), *args, **kwargs)
+            finally:
+                pipeline.transformer.to(device)
 
         pipeline.vae.decode = decode_after_unloading
         self.load_sec = time.monotonic() - started
@@ -264,10 +268,6 @@ class Animate2Runner:
         import torch
 
         pipeline = self._load(model_path)
-        device = torch.device("cuda:0")
-        # 前の実行の復号で降ろした transformer を戻す。
-        if next(pipeline.transformer.parameters()).device.type == "cpu":
-            pipeline.transformer.to(device)
         with tempfile.TemporaryDirectory(prefix="mediaforge-animate2-") as temporary:
             driving_frames = decode_driving_frames(
                 driving, width=width, height=height, fps=fps, limit=frames, work=Path(temporary)
