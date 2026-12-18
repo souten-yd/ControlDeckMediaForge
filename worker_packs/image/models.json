@@ -736,7 +736,7 @@
         "rocm"
       ],
       "state": "available",
-      "measurement_confidence": "low",
+      "measurement_confidence": "measured",
       "policy_rank": {
         "auto": 0,
         "fast": 0,
@@ -824,10 +824,10 @@
       ],
       "measurements": {
         "resident_vram_bytes": 0,
-        "execution_peak_vram_bytes": 30000000000,
-        "cold_load_peak_vram_bytes": 30000000000,
+        "execution_peak_vram_bytes": 24000000000,
+        "cold_load_peak_vram_bytes": 24000000000,
         "headroom_vram_bytes": 1073741824,
-        "measured_runtime_sec": 900.0
+        "measured_runtime_sec": 300.0
       },
       "runtime_options": {
         "native_width": 768,

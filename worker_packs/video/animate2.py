@@ -12,11 +12,14 @@ GPU で実際に走らせて確かめた事実（2026-12、AMD Radeon AI PRO R97
   SDPA に置き換える（`frame_wise_cached_attention`）。BlockMask と同じ softmax になる
 * 重みは fp8 で持ち bf16 で計算する（layerwise casting）。transformer が GPU に丸ごと載る。
   text encoder は group offload（leaf_level）
-* VAE は float32（bf16 は復号が 18 倍遅い・worker.py の実測）。タイル分割は 90 分たっても
-  終わらなかったので使わない。復号の前に transformer を GPU から降ろす（並ぶと
-  復号の conv3d で OOM した）
+* VAE の conv3d は MIOpen（torch の cudnn 経路）を通すと 1 回 4.8 秒かかり、49 フレームの
+  符号化だけで 20 分を超えた。cudnn を切ると bf16 で 0.032 秒（約 150 倍）。fp32 は cudnn を
+  切ると im2col で OOM する。そこでこの process では cudnn を切り、VAE は bf16 で動かす
+  （2026-12-18 実測・gfx1201。worker.py の「bf16 は復号が 18 倍遅い」は MIOpen 経路での値）
+* 復号の間は transformer を GPU から降ろす（並ぶと復号の conv3d で OOM した）。タイル分割は使わない
 
-このファイルの実行（GPU）は、ここでは確かめていない。数値の同値だけを
+2026-12-18 に gfx1201 で Animate2Runner を直接動かし、768x512・49 フレーム・10 steps で
+生成 262 秒・torch の最大 21GiB（ComfyUI の int8 と同じ画質）を確かめた。数値の同値は
 tests/test_video_animate2.py が見ている。
 """
 
@@ -124,8 +127,37 @@ def make_processor_class() -> Any:
     return FrameSdpaProcessor
 
 
+def offload_reference_cache() -> None:
+    """参照の K/V を CPU に置き、使う層の分だけ GPU へ戻す。
+
+    768x512・49 フレームで参照の K/V は 40 層で約 16GiB になり、fp8 の transformer（約 15GiB）と
+    並ぶと 32GiB に収まらなかった（2026-12-18 実測）。1 層ずつ戻せば GPU に要るのは 1 層分。
+    """
+    from diffusers.models.transformers import transformer_wan_animate_2 as wa2
+
+    cache_class = wa2.WanAnimate2KVLayerCache
+    if getattr(cache_class, "_mediaforge_offloaded", False):
+        return
+
+    def store(self: Any, key: Any, value: Any) -> None:
+        self.device = key.device
+        self.key = key.to("cpu")
+        self.value = value.to("cpu")
+
+    def get(self: Any) -> tuple[Any, Any]:
+        if self.key is None:
+            raise RuntimeError("The KV cache is empty. Run the reference pass before the generation pass.")
+        device = getattr(self, "device", self.key.device)
+        return self.key.to(device, non_blocking=True), self.value.to(device, non_blocking=True)
+
+    cache_class.store = store
+    cache_class.get = get
+    cache_class._mediaforge_offloaded = True
+
+
 def install_frame_sdpa(transformer: Any) -> int:
     """BlockMask を作らず、全 block の自己注意をフレームごとの SDPA にする。"""
+    offload_reference_cache()
     processor_class = make_processor_class()
     transformer.create_mask = lambda *args, **kwargs: None
     count = 0
@@ -191,9 +223,18 @@ def to_pil_frames(produced: Any) -> list[Any]:
     import numpy as np
     from PIL import Image
 
-    frames = produced[0] if isinstance(produced, list) and produced and isinstance(
-        produced[0], (list, tuple)
-    ) else produced
+    frames = produced
+    # 戻りは「動画の列」（list の list）か、(batch, frames, H, W, C) の配列・tensor。1 本目を取る。
+    if isinstance(frames, (list, tuple)) and frames and isinstance(frames[0], (list, tuple)):
+        frames = frames[0]
+    elif isinstance(frames, (list, tuple)) and len(frames) == 1 and hasattr(frames[0], "ndim"):
+        frames = frames[0]
+    if hasattr(frames, "detach"):
+        frames = frames.detach().float().cpu().numpy()
+    while hasattr(frames, "ndim") and frames.ndim > 4:
+        frames = frames[0]
+    if hasattr(frames, "ndim") and frames.ndim == 4 and frames.shape[1] in (1, 3) and frames.shape[-1] not in (1, 3):
+        frames = np.transpose(frames, (0, 2, 3, 1))  # (frames, C, H, W) -> (frames, H, W, C)
     result = []
     for item in frames:
         if not isinstance(item, Image.Image):
@@ -226,8 +267,9 @@ class Animate2Runner:
         started = time.monotonic()
         device = torch.device("cuda:0")
         pipeline = ModularPipeline.from_pretrained(str(model_path))
-        # VAE だけ float32（bf16 は復号が 18 倍遅い）。他は bf16 で読む。
-        pipeline.load_components(torch_dtype={"vae": torch.float32, "default": torch.bfloat16})
+        # MIOpen の conv3d は桁違いに遅い（上の注記）。この process の conv は torch の素の実装で回す。
+        torch.backends.cudnn.enabled = False
+        pipeline.load_components(torch_dtype=torch.bfloat16)
         install_frame_sdpa(pipeline.transformer)
         for name in ("vae", "image_encoder"):
             getattr(pipeline, name).to(device)
@@ -239,20 +281,22 @@ class Animate2Runner:
             storage_dtype=torch.float8_e4m3fn, compute_dtype=torch.bfloat16
         )
         pipeline.transformer.to(device)
-        # 復号の間だけ transformer を GPU から降ろす。並ぶと復号の conv3d で OOM した。
-        # 復号は区間（segment）ごとにノイズ除去の輪の中で呼ばれるので、終わったら必ず戻す。
+        # VAE の符号化・復号の間だけ transformer を GPU から降ろす。cudnn を切った conv3d は
+        # im2col の作業域（1 回 7.6GiB）を取り、fp8 の transformer（約 15GiB）と並ぶと OOM した。
+        # どちらも区間（segment）ごとにノイズ除去の輪の中で呼ばれるので、終わったら必ず戻す。
         # 戻さないと 2 区間目からのノイズ除去が CPU で走る。
-        decode = pipeline.vae.decode
+        def with_transformer_unloaded(call: Any) -> Any:
+            def wrapped(tensor: Any, *args: Any, **kwargs: Any) -> Any:
+                pipeline.transformer.to("cpu")
+                torch.cuda.empty_cache()
+                try:
+                    return call(tensor.to(torch.bfloat16), *args, **kwargs)
+                finally:
+                    pipeline.transformer.to(device)
+            return wrapped
 
-        def decode_after_unloading(latents: Any, *args: Any, **kwargs: Any) -> Any:
-            pipeline.transformer.to("cpu")
-            torch.cuda.empty_cache()
-            try:
-                return decode(latents.to(torch.float32), *args, **kwargs)
-            finally:
-                pipeline.transformer.to(device)
-
-        pipeline.vae.decode = decode_after_unloading
+        pipeline.vae.encode = with_transformer_unloaded(pipeline.vae.encode)
+        pipeline.vae.decode = with_transformer_unloaded(pipeline.vae.decode)
         self.load_sec = time.monotonic() - started
         self._pipeline = pipeline
         self._path = model_path

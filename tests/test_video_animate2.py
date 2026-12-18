@@ -319,8 +319,9 @@ def test_the_catalog_entry_is_pinned_and_reproducible() -> None:
     assert {"model_index.json", "modular_model_index.json", "transformer/config.json"} <= set(
         model.required_files
     )
-    # 実機で測るまでは見積り。測ったと名乗らない。
-    assert model.measurement_confidence == "low"
+    # 2026-12-18 に gfx1201 で 768x512・49 フレーム・10 steps を実測（生成 262 秒・torch の最大 21GiB）。
+    assert model.measurement_confidence == "measured"
+    assert model.execution_peak_vram_bytes == 24_000_000_000
 
 
 def test_the_installed_snapshot_is_detected_in_the_hub_layout(tmp_path) -> None:
