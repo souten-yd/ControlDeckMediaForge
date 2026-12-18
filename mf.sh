@@ -658,6 +658,7 @@ Usage:
   ./mf.sh model remove flux2-klein-4b
   ./mf.sh models import <civitai/ID[@VER]|URL|owner/repo[@rev]>... [--accept-license] [--data-dir DIR] [--json] [--url URL] [--direct]
   ./mf.sh models evaluate <model_id>... [--url URL] [--data-dir DIR] [--timeout SEC] [--direct] [--json]
+  ./mf.sh mech-flow start|status|pick|cancel|retry ...   (mech motion flow via the running server; --help)
   ./mf.sh ui-build [--check]
   ./mf.sh bundle build <version> <output-dir>
   ./mf.sh sprite postprocess|model|grid|palettes ...   (pixel-art post-processing, no GPU; --help)
@@ -681,6 +682,14 @@ main() {
       [ -x "$VENV/bin/python" ] || die "先に ./mf.sh test などで .venv を作ってください"
       cd "$REPO_ROOT"
       exec "$VENV/bin/python" "$tool" --config "$REPO_ROOT/testharness.toml" "$@"
+      ;;
+    # メカの動きの流れ（稼働中のサーバーへ頼む。AGENTS.md 13）。
+    mech-flow)
+      shift
+      [ "$#" -ge 1 ] || die "mech-flow requires a subcommand (start|status|pick|cancel|retry; --help)"
+      ensure_env "$VENV" "$REPO_ROOT/requirements.txt" "core"
+      export MEDIA_FORGE_DATA_DIR="${MEDIA_FORGE_DATA_DIR:-$(media_data_dir)}"
+      PYTHONPATH="$REPO_ROOT/backend${PYTHONPATH:+:$PYTHONPATH}" exec "$VENV/bin/python" -m mediaforge.mech_flow_cli "$@"
       ;;
     # ドット絵の後処理（サーバー・GPU・モデル不要）。生成は MCP の media.sprite.generate / animate から。
     sprite)

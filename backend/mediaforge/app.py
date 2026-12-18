@@ -140,6 +140,8 @@ from .asset_pipeline import (
     AssetPipeline, AssetPipelineActionRequest, AssetPipelineRequest, PipelineStage,
 )
 from .asset_pipeline_runner import PipelineCoordinator, PipelineDeps, PipelineStalled
+from .mech_flow.model import MechFlow, MechFlowActionRequest, MechFlowPickRequest, MechFlowRequest
+from .mech_flow.runner import FlowCoordinator, FlowDeps, FlowStalled, new_flow
 from .scene_rig import SceneRigRequest
 from .pixelart import PixelArtError
 from .sprite_outputs import compare_model_assets, postprocess_assets, render_model_assets, render_vfx_assets
@@ -1169,6 +1171,9 @@ def create_app(
                 "agent_tool:media.scene.bake": token_state,
                 "agent_tool:media.pipeline.start": token_state,
                 "agent_tool:media.pipeline.status": token_state,
+                "agent_tool:media.mech.flow.start": token_state,
+                "agent_tool:media.mech.flow.status": token_state,
+                "agent_tool:media.mech.flow.pick": token_state,
                 "agent_tool:media.scene.snapshot": token_state,
                 "agent_tool:media.scene.export": token_state,
                 "agent_tool:media.job.status": token_state,
@@ -3431,6 +3436,123 @@ def create_app(
             raise HTTPException(status_code=422, detail={"code": "invalid_pipeline_id"}) from exc
         return await pipeline_action(value.pipeline_id, value.action, identity,
                                      expected_job_id=value.expected_job_id)
+
+    # ── メカの動きの流れ（mech motion flow）。段の進め方は mech_flow/runner.py ──
+    def mech_flow_deps(identity: HostIdentity | None) -> FlowDeps:
+        """既存の経路（/api/v1/jobs と同じ受付・Host の貸し出しつきの受付）だけを束ねて渡す。"""
+
+        async def submit(value: JobRequest) -> str:
+            if identity is None:
+                require_model_runtime(value)
+                try:
+                    value = apply_asset_brief(value)
+                    return manager.submit(value).id
+                except AssetBriefError as exc:
+                    raise HTTPException(status_code=422, detail={"code": exc.code, "message": str(exc)[:300]}) from exc
+                except ProfileResolutionError as exc:
+                    raise HTTPException(status_code=422, detail={"code": exc.code}) from exc
+            return str((await submit_hosted(value, identity, workload_class="agent-interactive"))["id"])
+
+        return FlowDeps(store=store, submit=submit, now=lambda: utc_now(), matting=manager.matting_runtime)
+
+    mech_flow_coordinator = FlowCoordinator(store.get_mech_flow, store.save_mech_flow)
+
+    def mech_flow_owner(identity: HostIdentity | None) -> str:
+        return preferences.STANDALONE_SUBJECT if identity is None else scene_owner(identity)
+
+    async def mech_flow_start(value: MechFlowRequest, identity: HostIdentity | None) -> dict[str, Any]:
+        if identity is None and await asyncio.to_thread(manager.generates_with_real_models):
+            # 実のモデルでの生成は ControlDeck の GPU 貸し出し（lease）が要る（jobs の host_lease_required）。
+            # Host の身元が無い口（CLI の /local/v1・/api/v1）で始めると、肉付けの段で必ず落ちる。
+            # 段を始めてから落とさず、ここで理由と使える口を返す（models evaluate の local の口と同じ扱い）。
+            raise HTTPException(status_code=409, detail={
+                "code": "host_lease_required",
+                "message": "メカの動きの生成は ControlDeck の GPU 貸し出しが要ります。"
+                           "エージェントの道具 media.mech.flow.start（OpenCode・チャット）から始めてください。"
+                           "status・pick・cancel はこの口でも使えます",
+            })
+        now = utc_now()
+        flow = new_flow(f"mechflow_{uuid.uuid4().hex}", mech_flow_owner(identity), value, now)
+        try:
+            result = await mech_flow_coordinator.start(flow, mech_flow_deps(identity))
+        except (KeyError, HostApiError) as exc:
+            raise HTTPException(status_code=422, detail={"code": getattr(exc, "code", "mech_flow_failed")}) from exc
+        return result.model_dump(mode="json")
+
+    async def mech_flow_action(value: MechFlowActionRequest, identity: HostIdentity | None) -> dict[str, Any]:
+        try:
+            result = await mech_flow_coordinator.action(
+                value.flow_id, mech_flow_owner(identity), value.action, mech_flow_deps(identity),
+                candidate=value.candidate, candidate_asset_id=value.candidate_asset_id,
+                expected_stage=value.expected_stage)
+        except KeyError as exc:
+            raise HTTPException(status_code=404, detail={"code": "mech_flow_not_found"}) from exc
+        except FlowStalled as exc:
+            raise HTTPException(status_code=409, detail={"code": exc.code}) from exc
+        except HostApiError as exc:
+            raise HTTPException(status_code=422, detail={"code": exc.code}) from exc
+        return result.model_dump(mode="json")
+
+    def mech_flow_parsed(model: type[Any], payload: object, code: str) -> Any:
+        try:
+            return model.model_validate(payload)
+        except ValidationError as exc:
+            raise HTTPException(status_code=422, detail={"code": code}) from exc
+
+    @app.post("/addon/v1/agent/mech-flow/start")
+    async def agent_mech_flow_start(request: Request) -> dict[str, Any]:
+        identity = await authorize_host(request)
+        value = mech_flow_parsed(MechFlowRequest, scene_tool_input(await request.json()), "invalid_mech_flow")
+        return await mech_flow_start(value, identity)
+
+    @app.post("/addon/v1/agent/mech-flow/status")
+    async def agent_mech_flow_status(request: Request) -> dict[str, Any]:
+        identity = await authorize_host(request)
+        value = mech_flow_parsed(MechFlowActionRequest, scene_tool_input(await request.json()), "invalid_mech_flow_action")
+        return await mech_flow_action(value, identity)
+
+    @app.post("/addon/v1/agent/mech-flow/pick")
+    async def agent_mech_flow_pick(request: Request) -> dict[str, Any]:
+        identity = await authorize_host(request)
+        picked = mech_flow_parsed(MechFlowPickRequest, scene_tool_input(await request.json()), "invalid_mech_flow_pick")
+        return await mech_flow_action(picked.as_action(), identity)
+
+    @app.post("/api/v1/mech-flows", status_code=202)
+    async def create_mech_flow(payload: dict[str, Any]) -> dict[str, Any]:
+        return await mech_flow_start(mech_flow_parsed(MechFlowRequest, payload, "invalid_mech_flow"), None)
+
+    @app.get("/api/v1/mech-flows")
+    async def list_mech_flows(limit: int = Query(default=20, ge=1, le=100)) -> dict[str, Any]:
+        items = await asyncio.to_thread(store.list_mech_flows, mech_flow_owner(None), limit)
+        return {"items": [item.model_dump(mode="json") for item in items]}
+
+    @app.get("/api/v1/mech-flows/{flow_id}")
+    async def get_mech_flow(flow_id: str) -> dict[str, Any]:
+        """保存されている状態を読むだけ（進めない。進めるのは POST .../action の status）。"""
+        value = mech_flow_parsed(MechFlowActionRequest, {"flow_id": flow_id}, "invalid_mech_flow_id")
+        try:
+            return (await asyncio.to_thread(store.get_mech_flow, value.flow_id, mech_flow_owner(None))).model_dump(mode="json")
+        except KeyError as exc:
+            raise HTTPException(status_code=404, detail={"code": "mech_flow_not_found"}) from exc
+
+    @app.post("/api/v1/mech-flows/{flow_id}/action")
+    async def act_on_mech_flow(flow_id: str, payload: dict[str, Any]) -> dict[str, Any]:
+        value = mech_flow_parsed(MechFlowActionRequest, {**payload, "flow_id": flow_id}, "invalid_mech_flow_action")
+        return await mech_flow_action(value, None)
+
+    @app.post("/local/v1/mech-flows", status_code=202, include_in_schema=False)
+    async def local_mech_flow_start(payload: dict[str, Any], request: Request) -> dict[str, Any]:
+        """`./mf.sh mech-flow start` が稼働中のサーバーへ頼む口（loopback ＋ data dir の鍵）。"""
+        require_local_admin(request)
+        return await mech_flow_start(mech_flow_parsed(MechFlowRequest, payload, "invalid_mech_flow"), None)
+
+    @app.post("/local/v1/mech-flows/{flow_id}/action", include_in_schema=False)
+    async def local_mech_flow_action(flow_id: str, payload: dict[str, Any], request: Request) -> dict[str, Any]:
+        """`./mf.sh mech-flow status|pick` の口。status は 1 歩進める。"""
+        require_local_admin(request)
+        value = mech_flow_parsed(MechFlowActionRequest, {**payload, "flow_id": flow_id}, "invalid_mech_flow_action")
+        return await mech_flow_action(value, None)
+
 
     @app.post("/addon/v1/agent/job/status")
     async def agent_scene_job_status(request: Request) -> dict[str, Any]:

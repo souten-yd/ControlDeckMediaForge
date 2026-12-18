@@ -58,6 +58,37 @@ cannot retry a newer failed attempt. Other actors still receive 404.
 Export failures without a Job, successful Jobs with missing results and unknown
 submission outcomes are not blindly retried. An interrupted retry dispatch is
 persisted before submission and becomes a terminal failure if its Job is unknown.
+
+## Mech motion flow
+
+One mech's "rest-pose picture -> motion video -> transparent sprite sheet" in one run
+(`backend/mediaforge/mech_flow/`, designs in `creative/mech-flow.json`). It does not use the part-assembly
+mech workshop. Stages, in a fixed order: `proxy` (procedural box/bar figure, no GPU: rest-pose PNG on a
+#00b140 background, a 49-frame 16 fps 768x512 mp4 as the motion reference, a part-label PNG) -> `design`
+(one `image.edit` Job per candidate, FLUX.2 Klein 4B, 1..4 candidates, seeds differ, input = the rest-pose
+PNG) -> `pick` (mode `auto` picks by a score of silhouette match / weapon area / flat background;
+mode `confirm` waits for the user) -> `animate` (one `video.generate` Job, inputs = [picked picture,
+reference mp4], i.e. one image + one video, which selects `video.character_animate`) -> `frames` (extract
+frames, cut the background out the way image Jobs do: BiRefNet matte on CPU, one process for all frames, chroma key only for frames the matte cannot serve; edge green is despilled; the per-method frame counts are recorded in the stage data and the provenance; one ZIP of transparent PNGs) -> `sheet` (sprite sheet PNG + Aseprite
+JSON, a transparent webm (apng when this ffmpeg lacks VP9 alpha), and an `asset.pack` bundle ZIP).
+Every product is an Asset with provenance and a lineage to its parent Assets.
+
+| Entry | Contract |
+|---|---|
+| `POST /api/v1/mech-flows` (202) | body `schemas/mech-flow-request.json`; returns the flow record |
+| `GET /api/v1/mech-flows`, `GET /api/v1/mech-flows/{id}` | list / read the saved record (read-only, does not advance) |
+| `POST /api/v1/mech-flows/{id}/action` | body `schemas/mech-flow-action.json`: `status` (advances one step), `pick` (`candidate` 0-based or `candidate_asset_id`), `cancel`, `retry` (`expected_stage`) |
+| `POST /local/v1/mech-flows`, `POST /local/v1/mech-flows/{id}/action` | the same for `./mf.sh mech-flow start|status|pick|cancel|retry`; loopback + the data-dir key (AGENTS.md 13) |
+
+Starting a flow without a Host identity (`/api/v1`, `/local/v1`) is refused with `409 host_lease_required` when installed real models are configured: real generation needs a ControlDeck GPU lease, so start it with the agent tool `media.mech.flow.start` instead. `status`/`pick`/`cancel`/`retry` keep working on every door.
+| agent tools `media.mech.flow.start` / `.status` / `.pick` | `POST /addon/v1/agent/mech-flow/{start,status,pick}` with the `{"input": ...}` envelope; schemas `mech-flow-request.json`, `mech-flow-action.json`, `mech-flow-pick.json`; other actors get 404 |
+
+Like the asset pipeline, a flow advances only when polled (`status`); nothing runs unwatched. A failed
+stage stops the flow; `retry` reruns only that stage (refused while that stage's Jobs still run).
+Cancel stops before the next stage and leaves running Jobs to finish. Error codes in `stages[].error_code`
+are the Job's own code (for example `model_unavailable`) or `frames_empty_after_cutout`,
+`design_scoring_failed`, `mech_flow_stage_failed`.
+
 The `expected_job_id` field is only valid with `action=retry`.
 Pipeline records belong to the Host actor; other actors receive 404. Concurrent
 read/advance/write operations on one pipeline are serialized in the single core
