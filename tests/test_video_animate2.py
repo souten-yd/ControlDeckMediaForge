@@ -443,3 +443,20 @@ print("OK")
     )
     assert completed.returncode == 0, completed.stderr[-1500:]
     assert completed.stdout.strip().endswith("OK")
+
+
+def test_animate2_worker_gets_the_allocator_setting_that_survives_back_to_back_jobs() -> None:
+    """目的: 同じ worker process で続けて作っても VAE の符号化で OOM しない割り当てを渡す。
+    根拠: 既定では 5 本目で「予約済み・未使用 20GiB」でも 7.6GiB が取れず落ちた。512MB を超える塊を
+    分けない設定で 5 本続けて通った（2026-12-18・gfx1201）。jobs は animate2 の worker にだけこれを足す。
+    """
+    import inspect
+
+    from mediaforge import jobs
+    from mediaforge.models.adapters import ANIMATE2_ALLOCATOR_ENV
+
+    for name in ("PYTORCH_HIP_ALLOC_CONF", "PYTORCH_CUDA_ALLOC_CONF"):
+        assert "max_split_size_mb:512" in ANIMATE2_ALLOCATOR_ENV[name]
+    source = inspect.getsource(jobs.JobManager)
+    assert "selected.runtime_adapter == ANIMATE2_ADAPTER" in source
+    assert "environment.update(ANIMATE2_ALLOCATOR_ENV)" in source

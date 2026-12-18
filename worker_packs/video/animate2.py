@@ -246,6 +246,21 @@ def to_pil_frames(produced: Any) -> list[Any]:
     return result
 
 
+def release_gpu_memory() -> None:
+    """参照の切れた tensor を回収してから、使っていない予約を返す。
+
+    同じ process で 4 本目を作ったとき、予約のうち 20GiB が「予約済み・未使用」のまま残り、
+    符号化の conv3d（7.6GiB）が取れずに OOM した（2026-12-18）。前の job の途中の値が
+    循環参照で残ると empty_cache だけでは返らないので、先に gc を回す。
+    """
+    import gc
+
+    import torch
+
+    gc.collect()
+    torch.cuda.empty_cache()
+
+
 class Animate2Runner:
     """読み込みは process が生きている間だけ使い回す（worker.py の方針）。"""
 
@@ -288,7 +303,7 @@ class Animate2Runner:
         def with_transformer_unloaded(call: Any) -> Any:
             def wrapped(tensor: Any, *args: Any, **kwargs: Any) -> Any:
                 pipeline.transformer.to("cpu")
-                torch.cuda.empty_cache()
+                release_gpu_memory()
                 try:
                     return call(tensor.to(torch.bfloat16), *args, **kwargs)
                 finally:
@@ -312,6 +327,7 @@ class Animate2Runner:
         import torch
 
         pipeline = self._load(model_path)
+        release_gpu_memory()
         with tempfile.TemporaryDirectory(prefix="mediaforge-animate2-") as temporary:
             driving_frames = decode_driving_frames(
                 driving, width=width, height=height, fps=fps, limit=frames, work=Path(temporary)
@@ -333,4 +349,8 @@ class Animate2Runner:
             generator=torch.Generator("cpu").manual_seed(seed),
             output="videos",
         )
-        return to_pil_frames(produced)
+        try:
+            return to_pil_frames(produced)
+        finally:
+            del produced
+            release_gpu_memory()

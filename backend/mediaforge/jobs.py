@@ -51,7 +51,7 @@ from .models.generation_defaults import (
     snap_to_native,
 )
 from .outpaint import outpaint_plan, validate_outpaint
-from .models.adapters import ANIMATE2_ADAPTER, ANIMATE2_MIN_TIMEOUT_SEC, JOYAI_ADAPTER, JOYAI_MIN_TIMEOUT_SEC, NATIVE_VULKAN_ADAPTERS, VIDEO_ADAPTERS, runtime_installed, with_runtime_availability
+from .models.adapters import ANIMATE2_ADAPTER, ANIMATE2_ALLOCATOR_ENV, ANIMATE2_MIN_TIMEOUT_SEC, JOYAI_ADAPTER, JOYAI_MIN_TIMEOUT_SEC, NATIVE_VULKAN_ADAPTERS, VIDEO_ADAPTERS, runtime_installed, with_runtime_availability
 from .paths import contained
 from .profiles import profile_prompt
 from .reference_set import (
@@ -2526,6 +2526,8 @@ class JobManager:
                     )
                 if self.wan_source_root is not None:
                     environment["MEDIA_FORGE_WAN22_SOURCE_ROOT"] = str(self.wan_source_root)
+                if selected.runtime_adapter == ANIMATE2_ADAPTER:
+                    environment.update(ANIMATE2_ALLOCATOR_ENV)
             else:
                 if self.image_runtime_python is None or not self.image_runtime_python.is_file():
                     raise WorkerFailure("worker_not_installed", "image runtime is not installed")

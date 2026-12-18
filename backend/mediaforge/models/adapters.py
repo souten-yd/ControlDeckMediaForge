@@ -77,6 +77,13 @@ JOYAI_MIN_TIMEOUT_SEC = 600.0
 ANIMATE2_ADAPTER = "diffusers.wan2.2-animate2"
 # 43GB の重みの初回読み込みを含む。短い設定でも 30 分は待つ。
 ANIMATE2_MIN_TIMEOUT_SEC = 1800.0
+# Animate-2 の worker は同じ process で次々に作る。既定の割り当てでは大きな塊が分けられ、
+# 5 本目の VAE の符号化（7.6GiB を一度に取る）で「予約済み・未使用 20GiB」でも取れず OOM した。
+# 512MB を超える塊を分けない設定で、同じ process で 5 本続けて通った（2026-12-18・gfx1201）。
+ANIMATE2_ALLOCATOR_ENV = {
+    "PYTORCH_HIP_ALLOC_CONF": "max_split_size_mb:512,garbage_collection_threshold:0.8",
+    "PYTORCH_CUDA_ALLOC_CONF": "max_split_size_mb:512,garbage_collection_threshold:0.8",
+}
 
 RUNNABLE_ADAPTERS = IMAGE_ADAPTERS | VIDEO_ADAPTERS | MATTING_ADAPTERS
 
