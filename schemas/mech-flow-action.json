@@ -1,0 +1,74 @@
+{
+ "additionalProperties": false,
+ "description": "流れを見る・候補を選ぶ・止める・失敗した段をやり直す。\n\nstatus は見るだけ（進められるなら 1 歩進む）。pick は confirm の流れが待っている候補を選ぶ\n（candidate は 0 始まり、または candidate_asset_id）。cancel は次の段を始めずに止める（走っている job はそのまま終わる）。\nretry は失敗した段だけやり直す（expected_stage に失敗した段の名前が要る）。",
+ "properties": {
+  "flow_id": {
+   "pattern": "^mechflow_[0-9a-f]{32}$",
+   "title": "Flow Id",
+   "type": "string"
+  },
+  "action": {
+   "default": "status",
+   "enum": [
+    "status",
+    "pick",
+    "cancel",
+    "retry"
+   ],
+   "title": "Action",
+   "type": "string"
+  },
+  "candidate": {
+   "anyOf": [
+    {
+     "maximum": 3,
+     "minimum": 0,
+     "type": "integer"
+    },
+    {
+     "type": "null"
+    }
+   ],
+   "default": null,
+   "title": "Candidate"
+  },
+  "candidate_asset_id": {
+   "anyOf": [
+    {
+     "pattern": "^asset_[0-9a-f]{32}$",
+     "type": "string"
+    },
+    {
+     "type": "null"
+    }
+   ],
+   "default": null,
+   "title": "Candidate Asset Id"
+  },
+  "expected_stage": {
+   "anyOf": [
+    {
+     "enum": [
+      "proxy",
+      "design",
+      "pick",
+      "animate",
+      "frames",
+      "sheet"
+     ],
+     "type": "string"
+    },
+    {
+     "type": "null"
+    }
+   ],
+   "default": null,
+   "title": "Expected Stage"
+  }
+ },
+ "required": [
+  "flow_id"
+ ],
+ "title": "MechFlowActionRequest",
+ "type": "object"
+}

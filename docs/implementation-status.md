@@ -20558,3 +20558,26 @@ Hugging Face からの LoRA・VAE・embedding は backend が未対応のまま�
 ### Game2D: 既存の端末内リグ書き出しで接地を保持（隔離候補）
 - #709 の歩行時の腰補正だけを公式 v0.37.4 から独立。既存の端末内 Canvas リグに適用し、足の軌跡は変更しない。サーバー・Host・新UI・素材経路の追加なし。
 - 架空 96px リグの広い歩幅で最大継ぎ手誤差 2.053px → 1e-6px 未満。Game2D Node テスト16件、フロントビルド・生成物照合を確認。広域Node試験は既存環境の three 不在で3Dファイルが未実行。実ブラウザ・本番・全体試験は未確認。
+
+
+### メカの動きの流れ（mech motion flow）: 簡易図形 → 肉付け → 動画 → コマ → シート（ブランチ ux1/mech-motion-flow）
+
+旧方式（部品を組み立てる。腕が逆・武器が股間・統一感なし）を利用者が却下したので、評価（whole-first）で採った方式を製品へ移した。
+旧メカ工房（PR #712 の `mech*.py`）には依存せず、名前は `mech_flow`。設計の要点は `docs/api.md` の「Mech motion flow」。
+
+* 作ったもの: `backend/mediaforge/mech_flow/`（proxy＝簡易図形・imaging＝背景除去と採点・designs＝意匠の文・runner＝段の進め方・
+  stages＝core の中の段・assets＝provenance と lineage の登録・media＝ffmpeg）、`creative/mech-flow.json`（系統 3 × 型 3 の意匠・
+  実在の銃に似せない架空の武器）、`mech_flow_cli.py`（`./mf.sh mech-flow`）、`/api/v1/mech-flows`・`/local/v1/mech-flows`・
+  エージェントの道具 3 つ、`schemas/mech-flow-*.json`、store の `mech_flows` 表。
+* core の venv に numpy は無いので、評価の numpy / cv2 の処理は PIL だけで書き直した。評価の候補 4 枚（ancient-biped）の採点を
+  評価の `scores.json` と突き合わせ、cov・weapon・green・bg_std・spill が一致することを確かめた。
+* 評価の proxy から変えた所: far_future に飾り 2 つ（背の光輪・肩の翼状の板）を足した。far_future の逆関節は評価の絵では頭が画面の
+  上に出ていたので、脚を 0.78 倍にして収めた。ancient の四脚は評価の形のまま（全脚が前に曲がる）。
+* 確かめたこと（`tests/test_mech_flow.py` 40 件・`tests/test_mech_flow_api.py` 6 件）: 9 機すべてが画面内に収まる・同じ入力で同じコマ・
+  49 コマ 16fps 768x512 の mp4・prompt に架空の武器と「not a real-world firearm」が入り実在の銃の語が入らない・auto は採点で選び
+  confirm は選ぶまで待つ・失敗で先へ進まず retry は失敗した段だけ・全生成物に provenance と親子・実際の app（偽 worker の image.edit）
+  と Host の契約・鍵つきの口・CLI。GPU は使っていない。
+* NOT TESTED: Klein 4B の実際の肉付け（試験は偽 worker）、実際の `video.character_animate`（別ブランチ ux1/video-animate2）、本物の
+  動画からの背景除去の品質（試験は図形の動画）、本番のサーバー・ControlDeck の中継を通した道具の呼び出し、`./mf.sh mech-flow`（mf.sh
+  経由。試験は python の直呼び）、透過 webm の再生。`video.generate` の入力に動画 asset を許す変更が無いと、現在の main では animate の job が
+  `unsupported_reference` で失敗する（jobs.py `_validate_input_assets`）。

@@ -16,6 +16,7 @@ from typing import Any, TypeVar
 from pydantic import BaseModel, ValidationError
 
 from .asset_pipeline import AssetPipeline
+from .mech_flow.model import MechFlow
 from .composer import CreativeCompositionRecord
 from .creative_batches import CreativeBatchRecord
 from .blender_publication import PublicationIdentity, PublicationJournal
@@ -340,6 +341,15 @@ class Store:
                 );
                 CREATE INDEX IF NOT EXISTS idx_asset_pipelines_owner_updated
                     ON asset_pipelines(owner, updated_at DESC);
+                CREATE TABLE IF NOT EXISTS mech_flows (
+                    id TEXT PRIMARY KEY,
+                    owner TEXT NOT NULL,
+                    value_json TEXT NOT NULL,
+                    created_at TEXT NOT NULL,
+                    updated_at TEXT NOT NULL
+                );
+                CREATE INDEX IF NOT EXISTS idx_mech_flows_owner_updated
+                    ON mech_flows(owner, updated_at DESC);
                 CREATE TABLE IF NOT EXISTS scene_recipe_tasks (
                     job_id TEXT PRIMARY KEY REFERENCES jobs(id),
                     operation TEXT NOT NULL,
@@ -1040,6 +1050,34 @@ class Store:
                 (owner, max(1, min(100, limit))),
             ).fetchall()
         return readable_rows(rows, AssetPipeline, "value_json", kind="asset pipeline")
+
+    def save_mech_flow(self, value: MechFlow) -> None:
+        """メカの動きの流れを丸ごと書く（段は 6 つだけなので差分更新は要らない）。"""
+        with self._lock, self._connect() as connection:
+            connection.execute(
+                """INSERT INTO mech_flows (id, owner, value_json, created_at, updated_at)
+                   VALUES (?, ?, ?, ?, ?)
+                   ON CONFLICT(id) DO UPDATE SET value_json = excluded.value_json,
+                                                 updated_at = excluded.updated_at""",
+                (value.id, value.owner, value.model_dump_json(), value.created_at, value.updated_at),
+            )
+
+    def get_mech_flow(self, flow_id: str, owner: str) -> MechFlow:
+        with self._connect() as connection:
+            row = connection.execute(
+                "SELECT value_json FROM mech_flows WHERE id = ? AND owner = ?", (flow_id, owner)).fetchone()
+        if row is None:
+            raise KeyError(flow_id)
+        return MechFlow.model_validate_json(str(row["value_json"]))
+
+    def list_mech_flows(self, owner: str, limit: int = 20) -> list[MechFlow]:
+        with self._connect() as connection:
+            rows = connection.execute(
+                """SELECT value_json FROM mech_flows WHERE owner = ?
+                   ORDER BY updated_at DESC LIMIT ?""",
+                (owner, max(1, min(100, limit))),
+            ).fetchall()
+        return readable_rows(rows, MechFlow, "value_json", kind="mech flow")
 
     def scene_membership(self, asset_ids: Sequence[str]) -> dict[str, dict[str, object]]:
         """どの資産がどのシーンの何版目かを、1 往復でまとめて引く。

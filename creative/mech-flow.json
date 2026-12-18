@@ -1,0 +1,57 @@
+{
+  "schema_version": "media-forge.mech-flow-designs@1",
+  "note": "メカの動きの流れ（mech motion flow）の意匠の目録。休み姿勢の簡易図形を Klein 4B の画像編集で肉付けする文。武器は実在の銃に似せず、系統ごとの架空の機構にする。",
+  "model_id": "black-forest-labs/FLUX.2-klein-4B",
+  "background": "flat solid pure green (#00b140) background, no ground, no shadow, no text",
+  "avoid": "Original design, not resembling any existing franchise robot. Hard-surface mechanical armor only: no bones, no ribs, no skeleton, no internal organs, no flesh, no organic or biological shapes, no translucent human body, no human face, no distorted face, no clockwork gears showing as a box. The weapon is a fictional device, not a real-world firearm.",
+  "template": "Turn this gray figure made of simple shapes into {style}. It is {type}. Keep the exact silhouette, proportions, joint positions and pose of the shapes: each shape becomes a hard armored mechanical part (torso, head, legs, feet, arm, and the long bar becomes the weapon: {weapon}). {silhouette}Strong clear silhouette, solid armor plates, glowing sensor. Strict side view facing right. {avoid} Fully detailed, game concept art, {background}.",
+  "systems": {
+    "far_future": {
+      "label_ja": "超未来",
+      "style": "a sleek ultra-futuristic combat robot with smooth streamlined glossy white ceramic armor plates, thin cyan glowing light strips along the seams, a glowing cyan visor on the head, clean aerodynamic panels, visible metal piston joints and hydraulic actuators at knees, elbows and hips",
+      "weapon": "a barrel-less light projector with a glowing blue-white lens, a fictional energy device that is not a real-world firearm",
+      "silhouette": "Keep the extra shapes too: the thin tall floating ring behind its back becomes a glowing floating halo ring of light, and the large swept-back plate on its shoulders becomes a big wing-like shoulder armor plate. ",
+      "label_en": "sleek ultra-futuristic"
+    },
+    "clockwork": {
+      "label_ja": "軍用重装",
+      "style": "a heavy military combat robot with angular blocky gunmetal-gray armor plates, bright orange accent panels and hazard stripes, a single glowing orange sensor eye behind a slit visor, thick riveted armor, exposed hydraulic pistons and heavy mechanical joints",
+      "weapon": "an angular rail-type launcher with a glowing orange energy-storage coil, a fictional heavy device that is not a real-world firearm",
+      "silhouette": "",
+      "label_en": "heavy military"
+    },
+    "ancient": {
+      "label_ja": "古代文明",
+      "style": "an ancient-civilization combat robot with polished black obsidian armor plates trimmed in gold, glowing gold engraved rune patterns, a gold-glowing visor slit, a majestic dignified angular silhouette, ornate geometric (not organic) plating, mechanical joints with golden rings",
+      "weapon": "a staff-shaped crystal emitter topped with a glowing golden crystal jewel, a fictional relic that is not a real-world firearm",
+      "silhouette": "",
+      "label_en": "ancient-civilization"
+    }
+  },
+  "types": {
+    "biped": {
+      "label_ja": "二脚",
+      "text": "a bipedal robot with two legs and a mechanical arm that holds its weapon in its hand, pointing forward",
+      "label_en": "bipedal"
+    },
+    "quad": {
+      "label_ja": "四脚",
+      "text": "a four-legged walking robot with exactly four separate mechanical legs and its weapon mounted on top of its body as a turret",
+      "label_en": "four-legged"
+    },
+    "reverse": {
+      "label_ja": "逆関節",
+      "text": "a bipedal robot with reverse-joint digitigrade mechanical legs (long backward-angled shins) and a mechanical arm that holds its weapon in its hand, pointing forward",
+      "label_en": "reverse-joint bipedal"
+    }
+  },
+  "animate": {
+    "template": "A {label} {type_label} combat robot in strict side view facing right, {motion}. The camera is static and the robot stays in place at the center of the frame. Keep the exact design, colors and proportions of the reference image. {background}.",
+    "motions": {
+      "idle": "standing in place with a slow subtle breathing sway",
+      "walk": "walking in place with a steady, weighty walk cycle, feet planted firmly on each step",
+      "attack": "raising its weapon forward, firing with a recoil, then returning to the ready stance",
+      "walkAttack": "walking in place while firing its weapon forward with a small recoil on each shot"
+    }
+  }
+}

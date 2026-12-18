@@ -255,6 +255,27 @@
         "permission": "workflows.run"
       },
       {
+        "id": "media.mech.flow.start",
+        "label": "Make a mech's walk or other motion as a transparent sprite sheet in one run",
+        "endpoint": "/addon/v1/agent/mech-flow/start",
+        "schema_path": "/schemas/mech-flow-request.json",
+        "permission": "workflows.run"
+      },
+      {
+        "id": "media.mech.flow.status",
+        "label": "Check a mech motion run, stop it, or retry its failed step",
+        "endpoint": "/addon/v1/agent/mech-flow/status",
+        "schema_path": "/schemas/mech-flow-action.json",
+        "permission": "workflows.run"
+      },
+      {
+        "id": "media.mech.flow.pick",
+        "label": "Pick the look a mech motion run is waiting on",
+        "endpoint": "/addon/v1/agent/mech-flow/pick",
+        "schema_path": "/schemas/mech-flow-pick.json",
+        "permission": "workflows.run"
+      },
+      {
         "id": "media.job.status",
         "label": "Check whether a 3D scene job has finished",
         "endpoint": "/addon/v1/agent/job/status",

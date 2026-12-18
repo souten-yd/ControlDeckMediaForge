@@ -1,0 +1,83 @@
+{
+ "additionalProperties": false,
+ "description": "メカ 1 機の「休み姿勢の絵 → 動きの動画 → スプライトシート・透過動画」を一続きで作る。\n\n系統（system）と型（mech_type）で機体の形と意匠が決まる。簡易図形の休み姿勢を画像編集で肉付けし\n（候補を作って 1 枚選ぶ）、選んだ絵を参照に、簡易図形の動きを手本にして動画を作り、背景を抜いてシートにする。\n\nmode=\"confirm\" は、候補が揃ったところで止まり、`pick` で利用者が 1 枚選ぶまで待つ。\nmode=\"auto\" は、簡易図形の輪郭との一致などの採点で最良の 1 枚を選んで進む。\nどちらも status を呼んだときに 1 歩進む（裏で走り続ける番人は置かない）。",
+ "properties": {
+  "schema_version": {
+   "const": "media-forge.mech-flow@1",
+   "default": "media-forge.mech-flow@1",
+   "title": "Schema Version",
+   "type": "string"
+  },
+  "name": {
+   "maxLength": 120,
+   "minLength": 1,
+   "title": "Name",
+   "type": "string"
+  },
+  "system": {
+   "enum": [
+    "far_future",
+    "clockwork",
+    "ancient"
+   ],
+   "title": "System",
+   "type": "string"
+  },
+  "mech_type": {
+   "enum": [
+    "biped",
+    "quad",
+    "reverse"
+   ],
+   "title": "Mech Type",
+   "type": "string"
+  },
+  "action": {
+   "default": "walk",
+   "enum": [
+    "idle",
+    "walk",
+    "attack",
+    "walkAttack"
+   ],
+   "title": "Action",
+   "type": "string"
+  },
+  "mode": {
+   "default": "confirm",
+   "enum": [
+    "auto",
+    "confirm"
+   ],
+   "title": "Mode",
+   "type": "string"
+  },
+  "candidates": {
+   "default": 4,
+   "maximum": 4,
+   "minimum": 1,
+   "title": "Candidates",
+   "type": "integer"
+  },
+  "seed": {
+   "default": 20261214,
+   "maximum": 2147483548,
+   "minimum": 0,
+   "title": "Seed",
+   "type": "integer"
+  },
+  "extra_prompt": {
+   "default": "",
+   "maxLength": 500,
+   "title": "Extra Prompt",
+   "type": "string"
+  }
+ },
+ "required": [
+  "name",
+  "system",
+  "mech_type"
+ ],
+ "title": "MechFlowRequest",
+ "type": "object"
+}
