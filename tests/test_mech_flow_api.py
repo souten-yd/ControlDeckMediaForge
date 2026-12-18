@@ -168,3 +168,25 @@ def test_cli_summary_lists_the_candidates_while_waiting_for_a_pick() -> None:
     flow["stages"][1].update(data={"scores": [{"total": 1.5}, {"total": 1.7}], "best": 1}, asset_ids=["asset_" + "3" * 32, "asset_" + "4" * 32])
     text = cli.summary(flow)
     assert "#1:1.7" in text and "最良 #1" in text and "#0  asset_" + "3" * 32 in text and "--candidate N" in text
+
+
+def test_hostless_start_is_refused_when_real_models_are_configured(tmp_path: Path) -> None:
+    """実のモデルが構成されているとき、Host の身元の無い口（/api/v1・/local/v1）からは始めない。
+
+    目的: 段を始めてから肉付けの job が host_lease_required で落ちる、を防ぐ（使える口を返す）。
+    根拠: jobs は実のモデルを選ぶと ControlDeck の execution（GPU 貸し出し）を要る。CLI の口には無い。
+    """
+    with TestClient(create_app(fake_settings(tmp_path))) as client:
+        assert client.post("/api/v1/mech-flows", json=BODY).status_code == 202   # 偽の worker の構成では始める
+    with TestClient(create_app(fake_settings(tmp_path / "real"))) as client:
+        import mediaforge.jobs as jobs_module
+        original = jobs_module.JobManager.generates_with_real_models
+        jobs_module.JobManager.generates_with_real_models = lambda self: True
+        try:
+            refused = client.post("/api/v1/mech-flows", json=BODY)
+        finally:
+            jobs_module.JobManager.generates_with_real_models = original
+        assert refused.status_code == 409
+        assert refused.json()["detail"]["code"] == "host_lease_required"
+        assert "media.mech.flow.start" in refused.json()["detail"]["message"]
+        assert client.get("/api/v1/mech-flows").json()["items"] == []

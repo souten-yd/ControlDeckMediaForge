@@ -3461,6 +3461,16 @@ def create_app(
         return preferences.STANDALONE_SUBJECT if identity is None else scene_owner(identity)
 
     async def mech_flow_start(value: MechFlowRequest, identity: HostIdentity | None) -> dict[str, Any]:
+        if identity is None and await asyncio.to_thread(manager.generates_with_real_models):
+            # 実のモデルでの生成は ControlDeck の GPU 貸し出し（lease）が要る（jobs の host_lease_required）。
+            # Host の身元が無い口（CLI の /local/v1・/api/v1）で始めると、肉付けの段で必ず落ちる。
+            # 段を始めてから落とさず、ここで理由と使える口を返す（models evaluate の local の口と同じ扱い）。
+            raise HTTPException(status_code=409, detail={
+                "code": "host_lease_required",
+                "message": "メカの動きの生成は ControlDeck の GPU 貸し出しが要ります。"
+                           "エージェントの道具 media.mech.flow.start（OpenCode・チャット）から始めてください。"
+                           "status・pick・cancel はこの口でも使えます",
+            })
         now = utc_now()
         flow = new_flow(f"mechflow_{uuid.uuid4().hex}", mech_flow_owner(identity), value, now)
         try:

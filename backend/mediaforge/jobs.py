@@ -687,6 +687,35 @@ class JobManager:
                 # 返してしまうと、抱えている VRAM が broker から見えなくなる。
                 await self._release_host_resource(execution)
 
+    def generates_with_real_models(self) -> bool:
+        """導入済みの実のモデルで生成する構成か（偽の worker で回る試験・未導入の構成では False）。
+
+        実のモデルが選ばれると、生成には ControlDeck の execution（GPU 貸し出し）が要る
+        （execute の host_lease_required）。Host の身元の無い口が、始めてから落ちる要求を
+        受けないよう、先に確かめるために使う。
+        """
+        if self.model_manifest is None or self.hf_home is None:
+            return False
+        try:
+            extra_models, extra_catalog, measurements = (
+                self.extra_manifests() if self.extra_manifests is not None else ([], [], {})
+            )
+            models = ModelRegistry.load(
+                self.model_manifest,
+                hf_home=self.hf_home,
+                catalog_manifest=self.model_catalog_manifest,
+                model_store_root=self.model_store_root,
+                extra_models=extra_models,
+                extra_catalog=extra_catalog,
+                measurements=measurements,
+            ).all()
+        except ModelRegistryError:
+            return False
+        return any(
+            item.installed and (item.state.value == "available" or item.usable_unevaluated)
+            for item in models
+        )
+
     def _select_real_model(self, job: Job) -> ModelDescriptor | None:
         if self.model_manifest is None or self.hf_home is None:
             return None

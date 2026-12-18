@@ -79,6 +79,8 @@ Every product is an Asset with provenance and a lineage to its parent Assets.
 | `GET /api/v1/mech-flows`, `GET /api/v1/mech-flows/{id}` | list / read the saved record (read-only, does not advance) |
 | `POST /api/v1/mech-flows/{id}/action` | body `schemas/mech-flow-action.json`: `status` (advances one step), `pick` (`candidate` 0-based or `candidate_asset_id`), `cancel`, `retry` (`expected_stage`) |
 | `POST /local/v1/mech-flows`, `POST /local/v1/mech-flows/{id}/action` | the same for `./mf.sh mech-flow start|status|pick|cancel|retry`; loopback + the data-dir key (AGENTS.md 13) |
+
+Starting a flow without a Host identity (`/api/v1`, `/local/v1`) is refused with `409 host_lease_required` when installed real models are configured: real generation needs a ControlDeck GPU lease, so start it with the agent tool `media.mech.flow.start` instead. `status`/`pick`/`cancel`/`retry` keep working on every door.
 | agent tools `media.mech.flow.start` / `.status` / `.pick` | `POST /addon/v1/agent/mech-flow/{start,status,pick}` with the `{"input": ...}` envelope; schemas `mech-flow-request.json`, `mech-flow-action.json`, `mech-flow-pick.json`; other actors get 404 |
 
 Like the asset pipeline, a flow advances only when polled (`status`); nothing runs unwatched. A failed
