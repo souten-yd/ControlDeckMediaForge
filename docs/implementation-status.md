@@ -20593,3 +20593,13 @@ Hugging Face からの LoRA・VAE・embedding は backend が未対応のまま�
 - 実測（2026-12-18・gfx1201・`Animate2Runner` を直接）: 768x512・49 フレーム・10 steps で生成 262 秒（読み込み 27 秒）・torch の最大 21GiB。画質は ComfyUI の int8 と同等（脚が意匠を保って歩く）。台帳は peak 24GB・300 秒・measured にした。
 - 実機で見つけて直したこと: (1) MIOpen（cudnn 経路）の conv3d が 1 回 4.8 秒で、VAE の符号化だけで 20 分を超えた → この process では cudnn を切り VAE は bf16（0.032 秒）。cudnn を切った fp32 は im2col で OOM。(2) 参照の K/V が 40 層で約 16GiB あり transformer と並ぶと溢れる → CPU に置き層ごとに戻す（pin_memory は 1 回で 170 秒かかったので使わない）。(3) VAE の符号化・復号の間は transformer を降ろし、終わったら戻す（区間ごとに呼ばれる）。
 - NOT TESTED: 49 フレームを超える手本（区間分割）、worker 経由の通し（lease・進捗・出力の登録）、画面からの入力（画面は未対応）、本番の hf_home への配置。
+
+## メカの動きの流れの自動進行（ux1/mech-flow-autorun・0.38.0 の続き）
+
+* 変えたこと: Host の身元のある start（`media.mech.flow.start`）で始めた流れは、サーバーの中の asyncio task（`mech_flow/autorun.py`）が
+  `MEDIA_FORGE_MECH_FLOW_POLL_SEC`（既定 5 秒）ごとに 1 歩ずつ進め、succeeded・failed・canceled・awaiting_pick で止まる。pick・retry を受けると再び進む。
+  流れごとに Host Job を 1 つ持ち（段の名前と割合を出す）、身元は `refresh_job_identity` で、段の job を出す直前と各周回に期限が 120 秒以内なら更新する。
+  cancel は走っている段の job も取り消し、Host Job を終わらせる。起動時に、裏で進めていた流れ（`autorun` かつ running）は `mech_flow_not_resumable` の失敗にする。
+  保存の形は追加のみ（`autorun`・`host_job_id`）。CLI・画面の口（身元なし）は従来どおり status で 1 歩。
+* 確かめたこと: `tests/test_mech_flow_autorun.py` 5 件（偽の ControlDeck・偽の worker）。
+* NOT TESTED: 実の ControlDeck・実モデルでの数分〜十数分の通し、Host が Job の期限切れをどう扱うか（awaiting_pick を長く放置した後の pick は新しい Host Job を作り直す経路）。

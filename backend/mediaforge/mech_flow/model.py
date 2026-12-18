@@ -33,7 +33,8 @@ class MechFlowRequest(BaseModel):
 
     mode="confirm" は、候補が揃ったところで止まり、`pick` で利用者が 1 枚選ぶまで待つ。
     mode="auto" は、簡易図形の輪郭との一致などの採点で最良の 1 枚を選んで進む。
-    どちらも status を呼んだときに 1 歩進む（裏で走り続ける番人は置かない）。
+    Host の身元のある start（エージェントの道具）は、サーバーの中の task が一定の間隔で最後（または pick の待ち）まで進める。
+    それ以外の口（CLI・画面の API）は status を呼んだときに 1 歩進む。
     """
 
     model_config = ConfigDict(extra="forbid")
@@ -75,6 +76,10 @@ class MechFlow(BaseModel):
     # 名前 → asset id（rest・drive・labels・picked・video・frames・sheet・webm・apng・bundle）。
     outputs: dict[str, str] = Field(default_factory=dict)
     state: FlowState = "running"
+    # Host の身元のある start（エージェントの道具）で始めた流れは、サーバーの中の task が裏で進める。
+    # 再起動で task は消えるので、起動時に autorun かつ running の流れを「再開できない」にする（追加のみの項目）。
+    autorun: bool = False
+    host_job_id: str | None = Field(default=None, max_length=128)
     created_at: str
     updated_at: str
 
@@ -102,7 +107,7 @@ class MechFlowActionRequest(BaseModel):
     """流れを見る・候補を選ぶ・止める・失敗した段をやり直す。
 
     status は見るだけ（進められるなら 1 歩進む）。pick は confirm の流れが待っている候補を選ぶ
-    （candidate は 0 始まり、または candidate_asset_id）。cancel は次の段を始めずに止める（走っている job はそのまま終わる）。
+    （candidate は 0 始まり、または candidate_asset_id）。cancel は次の段を始めずに止め、走っている段の job も取り消す。
     retry は失敗した段だけやり直す（expected_stage に失敗した段の名前が要る）。
     """
 
