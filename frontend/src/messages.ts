@@ -33,7 +33,7 @@ registerMessages({
     "purpose.3d.summary": "画像から 3D を作り、できた 3D の編集・取り込み・書き出しを行います。",
 
     "purpose.game2d": "ゲーム素材（2D）",
-    "purpose.game2d.summary": "ゲーム用のドット絵（スプライト）と、その動きのコマを作ります。候補を選び、動きを確かめてから書き出せます。",
+    "purpose.game2d.summary": "ゲーム用の素材の動きを確認・編集します。生成環境があれば、ドット絵（スプライト）や動きのコマも作れます。",
 
     "game2d.steps": "作る手順",
     "game2d.step.1": "何を作るか",
@@ -123,7 +123,9 @@ registerMessages({
     "game2d.frames.n": "{n} コマ",
     "game2d.seed": "シード",
     "game2d.seed.hint": "同じ数字なら同じ候補を作り直せます。空なら毎回変わります。",
-    "game2d.unavailable": "ゲーム素材（2D）を作る機能は、まだこの MediaForge に入っていません。入ると、ここから使えるようになります。",
+    "game2d.local.title": "端末内のアニメーション編集",
+    "game2d.local.hint": "選んだ PNG で動きや発光を確認し、書き出せます。生成モデルは不要で、ここで選んだ画像はサーバーへ送信しません。",
+    "game2d.unavailable": "サーバーでゲーム素材（2D）を生成する機能はまだ利用できません。上の端末内ツールは引き続き使えます。",
     "game2d.tools.title": "道具を入れる",
     "game2d.tools.node": "エフェクトの型（Node.js 22・約 {mb} MB）",
     "game2d.tools.spritekiln": "3D モデルからドット絵（SpriteKiln・約 {mb} MB）",
@@ -503,7 +505,7 @@ registerMessages({
     "purpose.3d.summary": "Creates 3D from an image, then lets you edit, import and export it.",
 
     "purpose.game2d": "Game assets (2D)",
-    "purpose.game2d.summary": "Creates pixel-art sprites for games and their animation frames. Pick a candidate, check the motion, then export.",
+    "purpose.game2d.summary": "Preview and edit motion for game assets. With a generation environment, also create pixel-art sprites and animation frames.",
 
     "game2d.steps": "Steps",
     "game2d.step.1": "What to make",
@@ -593,7 +595,9 @@ registerMessages({
     "game2d.frames.n": "{n} frames",
     "game2d.seed": "Seed",
     "game2d.seed.hint": "The same number reproduces the same candidates. Leave empty to vary each time.",
-    "game2d.unavailable": "Creating 2D game assets is not installed in this MediaForge yet. Once it is, you can use it from here.",
+    "game2d.local.title": "On-device animation editing",
+    "game2d.local.hint": "Preview motion and light effects using your PNGs, then export. No generation model is needed, and images selected here are not sent to the server.",
+    "game2d.unavailable": "Server generation of 2D game assets is not available yet. The on-device tools above still work.",
     "game2d.tools.title": "Install tools",
     "game2d.tools.node": "Effect presets (Node.js 22, about {mb} MB)",
     "game2d.tools.spritekiln": "3D model to pixel art (SpriteKiln, about {mb} MB)",

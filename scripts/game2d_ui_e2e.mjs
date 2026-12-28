@@ -226,7 +226,7 @@ await flow("phone-320-dark-en", { width: 320, height: 700 }, { locale: "en", sch
   await shot(page, "08-順番待ち-phone-ja");
   await page.click("[data-g2d-job] button:has-text('中止')");
   await page.waitForSelector("[data-g2d='form']");
-  check("中止: 設定へ戻り、書いた内容は残る", (await page.inputValue("#g2d-description")) === "木の宝箱" && /中止/.test(await page.innerText(".g2d")));
+  check("中止: 設定へ戻り、書いた内容は残る", (await page.inputValue("#g2d-description")) === "木の宝箱" && /中止/.test(await page.innerText("[data-g2d='form']")));
   check("待ち: コンソールにエラーなし", errors.length === 0, errors.join(" | "));
   await context.close();
 }
@@ -336,15 +336,17 @@ async function realFlow(tag, viewport, { locale = "ja" } = {}) {
 await realFlow("real-pc-ja", { width: 1280, height: 900 });
 await realFlow("real-phone-en", { width: 390, height: 844 }, { locale: "en" });
 
-/* 機能がまだ入っていないサーバー（見本なし）: 普段の入口には出さない。エキスパートで開くと案内だけが出る。 */
+/* 機能がまだ入っていないサーバー（見本なし）: 普段も端末内ツールが使え、生成は出さない。 */
 {
   const { context, page, errors } = await open({ width: 1280, height: 900, demo: null, withoutCapability: true });
-  check("機能が無いあいだ: 普段の入口は 3 つのまま（使えないものを既定で出さない）", (await page.locator("[data-purpose='game2d']").count()) === 0 && (await page.locator("[data-purpose]").count()) === 3);
-  await page.click("[data-fk-expert]");
-  await page.waitForSelector("[data-purpose='game2d'][data-expert='true']");
+  check("生成機能が無いあいだも普段の 2D 入口で端末内ツールが使える", (await page.locator("[data-purpose='game2d']").count()) === 1 && (await page.locator("[data-purpose]").count()) === 4);
   await page.click("[data-purpose='game2d']");
   await page.waitForSelector("[data-g2d='unavailable']");
-  check("機能が無いあいだ: エキスパートで開くと、まだ使えないことと使い方だけを出す（作るボタンは出さない）", (await page.locator("[data-g2d-unavailable]").isVisible()) && (await page.locator("[data-g2d-submit]").count()) === 0);
+  check("生成機能が無いときは案内と端末内ツールを出す（生成ボタンは出さない）", (await page.locator("[data-g2d-unavailable]").isVisible()) &&
+        (await page.locator("[data-g2d-submit], [data-concept-open]").count()) === 0 &&
+        (await page.locator("[data-review-open]").isVisible()) && (await page.locator("[data-ship-open]").isVisible()));
+  await page.click("[data-fk-expert]");
+  check("エキスパートに切り替えた後も端末内ツールは残る", (await page.locator("[data-g2d-local]").isVisible()) && (await page.locator("[data-g2d-submit]").count()) === 0);
   await shot(page, "11-機能がまだ無い-pc-ja");
   check("機能が無いあいだ: コンソールにエラーなし", errors.length === 0, errors.join(" | "));
   await context.close();
