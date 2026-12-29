@@ -77,5 +77,5 @@ export function game2dClient(): Game2dClient {
 }
 /** 見本で動いているか（入口の出し分けに使う。client を作らずに分かる）。 */
 export const game2dDemo = (): boolean => demoSettings() !== null;
-/** 普段の入口に出してよいか: 見本か、サーバーが「使える」と言っているとき。 */
+/** サーバー生成の画面を開けるか: 見本か、サーバーが「使える」と言っているとき。端末内ツールとは独立。 */
 export const game2dUsable = (): boolean => game2dDemo() || ["available", "experimental"].includes(legacy.capabilityState(GAME2D_CAPABILITY));

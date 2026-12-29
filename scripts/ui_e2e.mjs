@@ -53,7 +53,7 @@ const resetPrefs = () => setPrefs({ expert: false, mode: "simple", locale: "", c
 async function open({ width, height, scheme, locale, url = base, prepare }) {
   const context = await browser.newContext({ viewport: { width, height }, colorScheme: scheme, locale: locale === "en" ? "en-US" : "ja-JP", acceptDownloads: true });
   // ゲーム素材（2D）は実サーバーでは使える（scripts/game2d_ui_e2e.mjs が通しで確かめる）。ここは既存の画面の確認なので、
-  // 「機能がまだ無いサーバー」の形（入口はエキスパートの中）で見る。
+  // 「機能がまだ無いサーバー」の形（端末内ツールは利用可）で見る。
   await context.route("**/api/v1/capabilities", async (route) => {
     const response = await route.fetch();
     const json = await response.json();
@@ -105,7 +105,7 @@ if (run("main")) {
   const { context, page, errors } = await open({ width: 1280, height: 860, scheme: "light", locale: "ja" });
   const tag = "pc-light-ja";
   check("殻: 作る / ライブラリ / 状況 と、歯車の設定・エキスパート", (await page.locator(".fk-nav [data-nav]").count()) === 3 && (await page.locator("[data-nav='settings']").count()) === 1 && (await page.locator("[data-fk-expert]").count()) === 1);
-  check("入口は 3 つ（画像を作る・画像を直す・3D）。試験中の動画はエキスパートで開く", (await page.locator("[data-purpose]").count()) === 3 && (await page.locator("[data-fk-expert-more]").count()) === 1);
+  check("入口は 4 つ（画像を作る・画像を直す・3D・ゲーム素材（2D））。試験中の動画はエキスパートで開く", (await page.locator("[data-purpose]").count()) === 4 && (await page.locator("[data-fk-expert-more]").count()) === 1);
   check("3D の入口は 1 つ", (await page.locator("[data-purpose='3d']").count()) === 1 && (await page.locator("[data-nav='web-blender'], #nav-web-blender, #create-media-3d").count()) === 0);
   check("普段は細かい設定を出さない（演出・シーン・キャラ・モデル）", (await page.locator("#director-control, #scene-framing, #profile-choice, #model-choice").evaluateAll((nodes) => nodes.filter((node) => node.offsetParent !== null).length)) === 0);
   check("隠した設定の名前を知らせる", (await page.locator("#create-expert-hint [data-fk-expert-hint]").count()) === 1);
@@ -146,8 +146,8 @@ if (run("main")) {
   await purpose(page, "image");
   await expertOn(page, true);
   check("エキスパート: 動画の入口が出る（試験中の印つき）", (await page.locator("[data-purpose]:not([data-purpose='game2d'])").count()) === 4 && (await page.getAttribute("[data-purpose='video']", "data-expert")) === "true");
-  // ゲーム素材（2D）は、機能がまだ無いサーバーではエキスパートの入口（scripts/game2d_ui_e2e.mjs が通しで確かめる）。
-  check("エキスパート: ゲーム素材（2D）の入口も、機能が無いあいだは試験中の印つき", (await page.getAttribute("[data-purpose='game2d']", "data-expert")) === "true");
+  // ゲーム素材（2D）は生成機能がなくても端末内ツールを使える。
+  check("エキスパート: ゲーム素材（2D）への通常入口は残る", (await page.locator("[data-purpose='game2d']").count()) === 1 && (await page.getAttribute("[data-purpose='game2d']", "data-expert")) !== "true");
   check("エキスパート: 細かい設定が DOM に出る", (await page.locator("#advanced-create").count()) === 1 && (await page.locator("#director-control").isVisible()));
   await shot(page, `04-作る-画像-エキスパート-${tag}`);
   await purpose(page, "video");

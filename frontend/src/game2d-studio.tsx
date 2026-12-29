@@ -717,7 +717,25 @@ function ProjectScreen({ client, options, project }: { client: Game2dClient; opt
 
 /* ── 画面 ─────────────────────────────────────────────────────────────── */
 export function Game2dStudio() {
-  return <><ShipLocalPreview /><Game2dServerStudio /></>;
+  useLocale();
+  ui.use((state) => state.revision);
+  const usable = game2dUsable();
+  const [review, setReview] = useState(false);
+  return <>
+    <div className="fk-stack g2d" data-g2d-local>
+      <h2 className="fk-h2">{t("game2d.local.title")}</h2>
+      <p className="fk-hint">{t("game2d.local.hint")}</p>
+      <ShipLocalPreview />
+      <Row wrap><Button data-review-open aria-expanded={review} aria-controls={review ? "g2d-local-review" : undefined}
+        onClick={() => setReview(!review)}>{t("mech.review")}</Button></Row>
+      {review && <div id="g2d-local-review"><ReviewFrames /></div>}
+    </div>
+    {usable ? <Game2dServerStudio /> :
+      <div className="fk-stack g2d" data-g2d="unavailable">
+        <Notice tone="warn" actions={<Button size="sm" onClick={() => legacy.activate("settings")}>{t("fk.openSettings")}</Button>}><span data-g2d-unavailable>{t("game2d.unavailable")}</span></Notice>
+        <Guide />
+      </div>}
+  </>;
 }
 
 function Game2dServerStudio() {
@@ -731,8 +749,6 @@ function Game2dServerStudio() {
   const list = studio.use((state) => state.list);
   const picking = studio.use((state) => state.picking);
   const open = ui.use((state) => state.game2dOpen);
-  const usable = game2dUsable();
-  const [review, setReview] = useState(false);
   const [concept, setConcept] = useState(false);
   const [tick, setTick] = useState(0);
   const refreshing = useRef(false);
@@ -742,12 +758,11 @@ function Game2dServerStudio() {
     client.options().then((loaded) => studio.set((state) => ({ options: loaded, form: state.form ?? defaultForm(loaded) })), (error) => studio.set({ optionsError: error }));
   };
   useEffect(() => {
-    // 機能がまだ入っていないサーバーへは問い合わせない（入口はエキスパートでだけ開け、案内だけを出す）。
-    if (!usable) return;
+    // 生成可能な間だけこのコンポーネントがマウントされる。
     if (!studio.get().options) loadOptions();
     void loadList(client);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [client, usable]);
+  }, [client]);
   useEffect(() => client.subscribe(() => setTick((value) => value + 1)), [client]);
   // 仕事が終わったら、素材と一覧を取り直す。
   useEffect(() => {
@@ -766,19 +781,10 @@ function Game2dServerStudio() {
   }, [tick, client]);
   // ライブラリから「2D の画面で開く」。
   useEffect(() => {
-    if (!open || !usable) return;
+    if (!open) return;
     ui.set({ game2dOpen: null });
     void openSprite(client, open);
-  }, [open, client, usable]);
-
-  if (!usable) {
-    return (
-      <div className="fk-stack g2d" data-g2d="unavailable">
-        <Notice tone="warn" actions={<Button size="sm" onClick={() => legacy.activate("settings")}>{t("fk.openSettings")}</Button>}><span data-g2d-unavailable>{t("game2d.unavailable")}</span></Notice>
-        <Guide />
-      </div>
-    );
-  }
+  }, [open, client]);
   if (optionsError) return <div className="g2d"><ErrorNotice error={optionsError} actions={<Button size="sm" onClick={loadOptions}>{t("fk.retry")}</Button>} /></div>;
   if (!options || !form) return <p className="fk-hint g2d">{t("fk.loading")}</p>;
 
@@ -799,9 +805,7 @@ function Game2dServerStudio() {
       {client.demo && <Notice tone="info"><span data-g2d-demo-note>{t("game2d.demo.note")}</span></Notice>}
       {!onProject && <Row wrap>
         <Button data-concept-open aria-expanded={concept} onClick={() => setConcept(!concept)}>{t("mech.concept")}</Button>
-        <Button data-review-open aria-expanded={review} onClick={() => setReview(!review)}>{t("mech.review")}</Button>
       </Row>}
-      {!onProject && review && <ReviewFrames />}
       {!onProject && concept && <ConceptArt />}
       <Steps current={current} reach={reach} onGo={go} />
       {onProject

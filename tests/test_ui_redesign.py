@@ -395,11 +395,20 @@ def test_waits_reach_the_shared_job_card():
 def test_game2d_entry_lives_in_create_and_does_not_add_a_second_screen():
     """ゲーム素材（2D）の入口は「作る」の中の 1 つで、既存の画面（画像・3D）と重ならないこと。
 
-    目的: 別アプリ・別のナビを作らず、機能がまだ無いサーバーでは普段の入口に出さないこと（使えないものを既定で出さない）。
-    根拠: 利用者の依頼（2026-12-08）と AGENTS.md の UI ルール。画面の正は docs/design-workspace-ux.md の同名の節。
+    目的: 別アプリ・別のナビを作らず、端末内ツールは生成機能の有無によらず普段の入口から使えること。
+    生成機能が無いときは案内のみで、サーバーによる生成画面をマウントしない。
+    根拠: docs/design-workspace-ux.md の同名の節。実際の両状態は scripts/game2d_local_only_e2e.mjs でも確認する。
     """
     main = (FRONTEND / "src/main.tsx").read_text(encoding="utf-8")
-    assert 'expert: !game2d' in main and 'purpose === "game2d" && <Game2dStudio />' in main
+    assert main.count('{ id: "game2d", label: t("purpose.game2d"), icon: "sparkle" },') == 1
+    assert 'purpose === "game2d" && <Game2dStudio />' in main
+    studio = (FRONTEND / "src/game2d-studio.tsx").read_text(encoding="utf-8")
+    local, server = studio.split("function Game2dServerStudio() {", 1)
+    assert "const usable = game2dUsable();" in local
+    assert "data-g2d-local>" in local and "<ShipLocalPreview />" in local and "<ReviewFrames />" in local
+    assert "{usable ? <Game2dServerStudio /> :" in local and 'data-g2d="unavailable"' in local
+    assert "data-g2d-submit" not in local.split("export function Game2dStudio() {", 1)[1]
+    assert "game2dClient()" in server
     assert "game2d" not in re.findall(r'\{ id: "([a-z0-9]+)", label: t\("fk\.', main)  # ナビには足さない
     workspace = (FRONTEND / "src/legacy/workspace.js").read_text(encoding="utf-8")
     # 中身は React の側（src/game2d-*.tsx）に書き、legacy には入口の切り替えだけを置く。

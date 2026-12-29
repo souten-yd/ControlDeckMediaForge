@@ -6,7 +6,6 @@ import {
   type JobView, type NavItem, type Purpose as KitPurpose,
 } from "@forge/kit";
 import { ActivityView, activeCount } from "./activity";
-import { game2dUsable } from "./game2d-client";
 import { Game2dStudio, game2dWatchingJob } from "./game2d-studio";
 import { ModelImport } from "./model-import";
 import * as legacy from "./legacy/workspace.js";
@@ -46,18 +45,15 @@ function Purposes() {
   const showVideo = expert || everyday;
   // エキスパートを切ったときに、エキスパートだけの入口に取り残されないようにする。
   useEffect(() => { if (purpose === "video" && !showVideo && ui.get().ready) legacy.setPurpose("image"); }, [purpose, showVideo]);
-  // ゲーム素材（2D）は、サーバーにその機能があるときだけ普段の入口に出す。まだ無いあいだはエキスパートで開く（案内だけが出る）。
-  const game2d = game2dUsable();
-  const showGame2d = expert || game2d;
-  useEffect(() => { if (purpose === "game2d" && !showGame2d && ui.get().ready) legacy.setPurpose("image"); }, [purpose, showGame2d]);
+  // ゲーム素材（2D）は生成環境がなくても、端末内の編集・プレビューに使える。
   const items: KitPurpose<Purpose>[] = [
     { id: "image", label: t("purpose.image"), icon: "image" },
     { id: "photo", label: t("purpose.photo"), icon: "edit" },
     ...(showVideo ? [{ id: "video" as const, label: t("purpose.video"), icon: "video", expert: !everyday }] : []),
     { id: "3d", label: t("purpose.3d"), icon: "cube" },
-    ...(showGame2d ? [{ id: "game2d" as const, label: t("purpose.game2d"), icon: "sparkle", expert: !game2d }] : []),
+    { id: "game2d", label: t("purpose.game2d"), icon: "sparkle" },
   ];
-  const hiddenEntries = [...(showVideo ? [] : [t("purpose.video")]), ...(showGame2d ? [] : [t("purpose.game2d")])];
+  const hiddenEntries = showVideo ? [] : [t("purpose.video")];
   return (
     <div className="fk-stack" data-gap="2" data-purposes>
       <PurposeBar label={t("purpose.label")} value={purpose} onChange={(id) => legacy.setPurpose(id)} items={items}
